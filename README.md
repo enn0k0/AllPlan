@@ -23,3 +23,7 @@ npm run build    # Produktions-Build nach dist/
 ```
 
 Kernlogik: `src/scheduler.ts` (Planung + Analyse), UI: `src/App.tsx`, `src/WeekView.tsx`, `src/Panels.tsx`.
+
+## Online-Version
+Jeder Push auf den Standard-Branch baut und veröffentlicht die App automatisch über GitHub Pages
+(`.github/workflows/pages.yml`): https://enn0k0.github.io/AllPlan/
