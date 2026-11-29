@@ -1,0 +1,81 @@
+export type ID = string;
+export type TimeWindow = 'any' | 'morning' | 'afternoon' | 'evening';
+
+/** Fester Termin. Zeiten in Minuten ab Mitternacht. Entweder einmalig (date) oder wöchentlich (weekdays, 0 = Mo). */
+export interface FixedEvent {
+  id: ID;
+  title: string;
+  start: number;
+  end: number;
+  date?: string;
+  weekdays?: number[];
+}
+
+/** Wochenziel, z. B. „3 h Projekt“ (hours) oder „3× Sport“ (sessions). */
+export interface Goal {
+  id: ID;
+  title: string;
+  kind: 'hours' | 'sessions';
+  target: number;
+  sessionMinutes: number;
+  window: TimeWindow;
+  days: number[];
+  color: string;
+}
+
+export interface Task {
+  id: ID;
+  title: string;
+  minutes: number;
+  deadline?: string;
+  priority: 1 | 2 | 3;
+  done: boolean;
+}
+
+export type BlockStatus = 'planned' | 'done' | 'skipped' | 'missed';
+
+/** Vom Assistenten eingeplanter Zeitblock für ein Ziel oder eine Aufgabe. */
+export interface Block {
+  id: ID;
+  weekStart: string;
+  date: string;
+  start: number;
+  end: number;
+  source: { type: 'goal' | 'task'; id: ID };
+  status: BlockStatus;
+  locked?: boolean;
+}
+
+export interface Settings {
+  dayStart: number;
+  dayEnd: number;
+  buffer: number;
+  maxPerDay: number;
+  remindMin: number;
+}
+
+export interface Data {
+  version: 1;
+  events: FixedEvent[];
+  goals: Goal[];
+  tasks: Task[];
+  blocks: Block[];
+  settings: Settings;
+}
+
+export const WINDOWS: Record<TimeWindow, [number, number] | null> = {
+  any: null,
+  morning: [6 * 60, 12 * 60],
+  afternoon: [12 * 60, 17 * 60],
+  evening: [17 * 60, 23 * 60],
+};
+
+export const WINDOW_LABEL: Record<TimeWindow, string> = {
+  any: 'egal',
+  morning: 'morgens',
+  afternoon: 'nachmittags',
+  evening: 'abends',
+};
+
+export const COLORS = ['#2f7de1', '#e0663a', '#2a9d6f', '#9b5de5', '#d4a017', '#d6457a', '#1a9bb0'];
+export const TASK_COLOR = '#6b7280';
