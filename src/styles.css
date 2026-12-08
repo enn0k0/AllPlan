@@ -30,7 +30,7 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: v
 .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface); flex-wrap: wrap; }
-.nav { display: flex; align-items: center; gap: 6px; }
+.nav { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .wk { margin-left: 8px; font-weight: 600; }
 
 .layout { display: grid; grid-template-columns: 1fr 360px; gap: 16px; padding: 16px; align-items: start; }
@@ -41,7 +41,9 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: v
 
 /* Woche */
 .week { min-width: 640px; }
-.week-head, .week-body { display: grid; grid-template-columns: 44px repeat(7, 1fr); }
+.week-head, .week-body { display: grid; grid-template-columns: 44px repeat(var(--n, 7), minmax(0, 1fr)); }
+.week.single { min-width: 0; }
+.week { user-select: none; -webkit-user-select: none; }
 .week-head { position: sticky; top: 0; border-bottom: 1px solid var(--line); background: var(--surface); z-index: 2; }
 .dh { padding: 8px 4px; text-align: center; color: var(--muted); }
 .dh b { color: var(--text); }
@@ -101,3 +103,37 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: v
 .dialog { background: var(--surface); border-radius: var(--radius); padding: 16px 18px; width: min(420px, 100%); box-shadow: 0 10px 40px rgb(0 0 0 / .25); }
 .dialog h3 { text-transform: none; letter-spacing: 0; font-size: 17px; color: var(--text); margin: 0 0 4px; }
 .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 999px; z-index: 20; cursor: pointer; max-width: calc(100% - 32px); }
+
+/* Kalender-Bedienung: Umschalter, Ziehen, Länge ändern, Anlegen */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: none; border-radius: 0; background: var(--surface); color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: #fff; }
+.seg button:hover:not(:disabled):not(.on) { color: var(--text); background: var(--bg); }
+.seg.wide { display: flex; flex-wrap: wrap; margin: 12px 0; }
+.seg.wide button { flex: 1 1 auto; }
+.seg.wide button + button { border-left: 1px solid var(--line); }
+.day { cursor: cell; }
+.item.draggable { cursor: grab; -webkit-touch-callout: none; touch-action: manipulation; }
+.item.dragging { opacity: .35; }
+.item .rs { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: ns-resize; }
+.item .rs::after { content: ''; position: absolute; left: 50%; bottom: 2px; width: 18px; height: 3px; margin-left: -9px; border-radius: 2px;
+  background: currentColor; opacity: 0; transition: opacity .1s; }
+.item:hover .rs::after { opacity: .45; }
+@media (pointer: coarse) {
+  .item .rs { height: 12px; }
+  .item .rs::after { opacity: .35; }
+}
+.item.ghost { left: 0; width: calc(100% - 3px); z-index: 3; pointer-events: none;
+  background: color-mix(in srgb, var(--c, var(--accent)) 30%, var(--surface)); border: 2px dashed var(--c, var(--accent));
+  box-shadow: 0 4px 14px rgb(0 0 0 / .18); }
+.item.ghost.event { border-color: var(--event); }
+.item.ghost .ghost-time { opacity: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+body.dragging, body.dragging * { cursor: grabbing !important; }
+.toast.hint { cursor: pointer; }
+.dialog.create .field { margin-bottom: 10px; }
+@media (max-width: 480px) {
+  .top { padding: 8px 12px; gap: 6px; }
+  .layout { padding: 10px; gap: 10px; }
+  .wk { margin-left: 2px; }
+}

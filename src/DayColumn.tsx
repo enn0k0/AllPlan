@@ -1,0 +1,122 @@
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
+import { eventsOn, titleOf } from './scheduler';
+import { minToHm, Now } from './time';
+import { Block, Data, FixedEvent, TASK_COLOR } from './types';
+
+export type Selection = { kind: 'block'; id: string } | { kind: 'event'; id: string; date: string };
+
+export type Item = { key: string; start: number; end: number; lane: number; lanes: number } & (
+  | { kind: 'event'; ev: FixedEvent }
+  | { kind: 'block'; b: Block }
+);
+
+export type DragMode = 'move' | 'resize';
+
+/** Vorschau während des Ziehens */
+export interface Drag {
+  key: string;
+  kind: 'block' | 'event';
+  id: string;
+  mode: DragMode;
+  /** wöchentlicher Termin: nur die Uhrzeit der Serie ändert sich */
+  series: boolean;
+  title: string;
+  color: string;
+  from: { date: string; start: number; end: number };
+  date: string;
+  start: number;
+  end: number;
+}
+
+export const H = 44; // Pixel pro Stunde
+
+/** Verteilt sich überlappende Einträge eines Tages nebeneinander. */
+function layout(items: Item[]) {
+  items.sort((a, b) => a.start - b.start || b.end - a.end);
+  let cluster: Item[] = [], clusterEnd = -1;
+  const flush = () => { const n = Math.max(...cluster.map(i => i.lane)) + 1; cluster.forEach(i => (i.lanes = n)); cluster = []; };
+  for (const it of items) {
+    if (cluster.length && it.start >= clusterEnd) flush();
+    const laneEnds: number[] = [];
+    cluster.forEach(c => (laneEnds[c.lane] = Math.max(laneEnds[c.lane] ?? -1, c.end)));
+    let lane = laneEnds.findIndex(e => e <= it.start);
+    if (lane < 0) lane = laneEnds.length;
+    it.lane = lane;
+    cluster.push(it);
+    clusterEnd = Math.max(clusterEnd, it.end);
+  }
+  if (cluster.length) flush();
+  return items;
+}
+
+export const colorOf = (data: Data, b: Block) =>
+  (b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color : TASK_COLOR) ?? TASK_COLOR;
+
+interface Props {
+  data: Data;
+  date: string;
+  ws: string;
+  now: Now;
+  lo: number;
+  hi: number;
+  drag: Drag | null;
+  colRef: (el: HTMLDivElement | null) => void;
+  onItemDown: (e: ReactPointerEvent, it: Item, date: string, mode: DragMode) => void;
+  onItemClick: (s: Selection) => void;
+  onEmptyClick: (date: string, clientY: number) => void;
+}
+
+/** Eine Tagesspalte des Kalenders – gemeinsam genutzt von Wochen- und Tagesansicht. */
+export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItemDown, onItemClick, onEmptyClick }: Props) {
+  const y = (m: number) => ((m - lo) / 60) * H;
+  const items: Item[] = [
+    ...eventsOn(d, data.events).map(ev => ({ key: ev.id, kind: 'event' as const, ev, start: ev.start, end: ev.end, lane: 0, lanes: 1 })),
+    ...data.blocks.filter(b => b.date === d && b.weekStart === ws).map(b => ({ key: b.id, kind: 'block' as const, b, start: b.start, end: b.end, lane: 0, lanes: 1 })),
+  ];
+
+  return (
+    <div ref={colRef} className={'day' + (d < now.date ? ' past' : '')} data-date={d}
+      onClick={e => { if (e.target === e.currentTarget) onEmptyClick(d, e.clientY); }}>
+      {layout(items).map(it => {
+        const style: CSSProperties = {
+          top: y(it.start), height: Math.max(16, y(it.end) - y(it.start) - 2),
+          left: `${(it.lane / it.lanes) * 100}%`, width: `calc(${100 / it.lanes}% - 3px)`,
+        };
+        const time = `${minToHm(it.start)}–${minToHm(it.end)}`;
+        const short = it.end - it.start < 45;
+        const dragging = drag?.key === it.key ? ' dragging' : '';
+        const handle = (
+          <i className="rs" aria-hidden onPointerDown={e => { e.stopPropagation(); onItemDown(e, it, d, 'resize'); }} />
+        );
+        if (it.kind === 'event')
+          return (
+            <button key={it.key} className={'item event draggable' + dragging} style={style} title={`${it.ev.title} ${time}`}
+              onPointerDown={e => onItemDown(e, it, d, 'move')}
+              onClick={() => onItemClick({ kind: 'event', id: it.ev.id, date: d })}>
+              <b>{it.ev.weekdays?.length ? '↻ ' : ''}{it.ev.title}</b>{!short && <span>{time}</span>}
+              {handle}
+            </button>
+          );
+        const b = it.b;
+        const movable = b.status === 'planned';
+        return (
+          <button key={it.key} className={`item block ${b.status}` + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)} ${time}`}
+            style={{ ...style, ['--c' as string]: colorOf(data, b) }}
+            onPointerDown={movable ? e => onItemDown(e, it, d, 'move') : undefined}
+            onClick={() => onItemClick({ kind: 'block', id: b.id })}>
+            <b>{b.status === 'done' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}
+            {movable && handle}
+          </button>
+        );
+      })}
+      {drag && drag.date === d && (
+        <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '')}
+          style={{ top: y(drag.start), height: Math.max(16, y(drag.end) - y(drag.start) - 2), ['--c' as string]: drag.color }}>
+          <b>{drag.title}</b>
+          <span className="ghost-time">{minToHm(drag.start)}–{minToHm(drag.end)}{drag.series ? ' · ganze Serie' : ''}</span>
+        </div>
+      )}
+      {d === now.date && now.min >= lo && now.min <= hi && <div className="nowline" style={{ top: y(now.min) }} />}
+    </div>
+  );
+}
