@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, eventsOn, replan, titleOf } from './scheduler';
 import { loadData, saveData } from './store';
-import { addDays, fmtDay, minToHm, nowInfo, weekStartOf, WEEKDAYS } from './time';
+import { fmtDay, minToHm, nowInfo, weekStartOf, WEEKDAYS } from './time';
 import { Block, BlockStatus, Data } from './types';
-import { Selection, WeekView, weekLabel } from './WeekView';
+import { CreateAt, Selection, WeekView } from './WeekView';
+import { CalendarNav, CalView, DayView, defaultView } from './DayView';
+import { CreateDialog } from './CreateDialog';
 import { Assistant, EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
 
 type Tab = 'assistant' | 'goals' | 'events' | 'tasks' | 'settings';
@@ -19,6 +21,10 @@ export default function App() {
   const [sel, setSel] = useState<Selection | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [notify, setNotify] = useState<string>(notifySupport);
+  // Kalender-Bedienung: Ansicht, angezeigter Tag (Tagesansicht), Anlegen-Dialog
+  const [view, setView] = useState<CalView>(defaultView);
+  const [day, setDay] = useState(() => nowInfo().date);
+  const [create, setCreate] = useState<CreateAt | null>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
 
@@ -69,16 +75,15 @@ export default function App() {
     <div className="app">
       <header className="top">
         <h1>AllPlan</h1>
-        <div className="nav">
-          <button onClick={() => setWs(addDays(ws, -7))} aria-label="Vorige Woche">‹</button>
-          <button onClick={() => setWs(weekStartOf(now.date))}>Heute</button>
-          <button onClick={() => setWs(addDays(ws, 7))} aria-label="Nächste Woche">›</button>
-          <span className="wk">{weekLabel(ws)}</span>
-        </div>
+        <CalendarNav view={view} setView={setView} day={day} setDay={setDay} ws={ws} setWs={setWs} today={now.date} />
       </header>
 
       <main className="layout">
-        <section className="cal"><WeekView data={data} ws={ws} now={now} onSelect={setSel} /></section>
+        <section className="cal">
+          {view === 'week'
+            ? <WeekView data={data} ws={ws} now={now} onSelect={setSel} update={update} onCreate={setCreate} />
+            : <DayView data={data} ws={ws} day={day} now={now} onSelect={setSel} update={update} onCreate={setCreate} />}
+        </section>
         <aside className="side">
           <nav className="tabs">
             {TABS.map(([k, l]) => (
@@ -124,6 +129,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {create && <CreateDialog at={create} data={data} update={update} onClose={() => setCreate(null)} />}
 
       {toast && <div className="toast" onClick={() => setToast(null)}>🔔 {toast}</div>}
     </div>
