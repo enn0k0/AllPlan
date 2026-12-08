@@ -1,7 +1,6 @@
 import { ReactNode, useState } from 'react';
-import { eventsOn, goalProgress, Issue, titleOf } from './scheduler';
-import { emptyData, normalize, sampleData } from './store';
-import { fmtDay, fmtDuration, hmToMin, minToHm, Now, uid, WEEKDAYS } from './time';
+import { emptyData, normalize } from './store';
+import { fmtDay, fmtDuration, hmToMin, minToHm, uid, WEEKDAYS } from './time';
 import { COLORS, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
 
 type Update = (fn: (d: Data) => Data) => void;
@@ -26,71 +25,6 @@ function upsert<T extends { id: string }>(list: T[], item: T) {
 }
 
 /* ---------------- Assistent ---------------- */
-
-export function Assistant({ data, ws, now, issues, update, notify, onNotify }: {
-  data: Data; ws: string; now: Now; issues: Issue[]; update: Update; notify: string; onNotify: () => void;
-}) {
-  const empty = !data.goals.length && !data.events.length && !data.tasks.length;
-  const today = [
-    ...eventsOn(now.date, data.events).map(e => ({ key: e.id, title: e.title, start: e.start, end: e.end, color: 'var(--event)' })),
-    ...data.blocks.filter(b => b.date === now.date && b.status === 'planned').map(b => ({
-      key: b.id, title: titleOf(data, b), start: b.start, end: b.end,
-      color: b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color ?? '' : 'var(--task)',
-    })),
-  ].filter(x => x.end > now.min).sort((a, b) => a.start - b.start);
-  const wb = data.blocks.filter(b => b.weekStart === ws);
-
-  return (
-    <div className="panel">
-      {empty && (
-        <div className="card">
-          <p><b>Willkommen!</b> Lege feste <i>Termine</i>, <i>Wochenziele</i> (z. B. 3× Sport, 3 h Projekt) und <i>Aufgaben</i> an.
-            Der Assistent verteilt alles automatisch in deine freie Zeit – ohne Überschneidungen.</p>
-          <button className="primary" onClick={() => update(() => sampleData())}>Beispieldaten laden</button>
-        </div>
-      )}
-
-      <h3>Heute</h3>
-      {today.length ? (
-        <ul className="agenda">
-          {today.slice(0, 6).map((x, i) => (
-            <li key={x.key} className={i === 0 ? 'next' : ''}>
-              <i style={{ background: x.color }} />
-              <span className="t">{minToHm(x.start)}</span>
-              <span>{x.title}{i === 0 && x.start <= now.min ? ' · läuft' : ''}</span>
-            </li>
-          ))}
-        </ul>
-      ) : <p className="muted">Für heute ist nichts mehr geplant.</p>}
-
-      {data.goals.length > 0 && <h3>Wochenziele</h3>}
-      {data.goals.map(g => {
-        const p = goalProgress(g, wb);
-        const unit = (v: number) => (g.kind === 'sessions' ? `${v}×` : fmtDuration(v * 60));
-        return (
-          <div key={g.id} className="goal">
-            <div className="goal-row"><span>{g.title}</span><span className="muted">{unit(p.done)} / {unit(p.target)}</span></div>
-            <div className="bar">
-              <div style={{ width: `${Math.min(100, (p.done / p.target) * 100)}%`, background: g.color }} />
-              <div style={{ width: `${Math.min(100, (p.planned / p.target) * 100)}%`, background: g.color, opacity: 0.35 }} />
-            </div>
-          </div>
-        );
-      })}
-
-      <h3>Hinweise</h3>
-      {issues.length ? (
-        <ul className="issues">{issues.map((i, k) => <li key={k} className={i.level}>{i.text}</li>)}</ul>
-      ) : <p className="muted">Alles im Plan – keine Konflikte.</p>}
-
-      <div className="row">
-        <button onClick={onNotify} disabled={notify !== 'default'}>
-          {notify === 'granted' ? '🔔 Erinnerungen aktiv' : notify === 'denied' ? 'Erinnerungen blockiert' : notify === 'unsupported' ? 'Keine Browser-Erinnerungen' : '🔔 Erinnerungen aktivieren'}
-        </button>
-      </div>
-    </div>
-  );
-}
 
 /* ---------------- Ziele ---------------- */
 

@@ -12,22 +12,22 @@ Legende: ✅ fertig · 🚧 in Arbeit · ⬜ geplant
 - ✅ Lokale Speicherung, Backup per Export/Import
 - ✅ Online über GitHub Pages: https://enn0k0.github.io/AllPlan/
 
-## Phase 1 – Planung & Bedienung (ohne Server) 🚧
+## Phase 1 – Planung & Bedienung (ohne Server) ✅
 **Bedienung**
-- 🚧 Blöcke und Termine per Maus/Finger ziehen und in der Länge ändern
-- 🚧 Klick in freie Stelle → Termin, Aufgabe oder Ziel-Einheit anlegen
-- 🚧 Tagesansicht fürs Handy (Umschalter Woche/Tag)
-- 🚧 Schnelleingabe in normaler Sprache („Zahnarzt Do 14 Uhr 1h“, „Sport 3x pro Woche abends“)
-- 🚧 Rückgängig (Knopf + Strg/Cmd+Z)
+- ✅ Blöcke und Termine per Maus/Finger ziehen und in der Länge ändern
+- ✅ Klick in freie Stelle → Termin, Aufgabe oder Ziel-Einheit anlegen
+- ✅ Tagesansicht fürs Handy (Umschalter Woche/Tag)
+- ✅ Schnelleingabe in normaler Sprache („Zahnarzt Do 14 Uhr 1h“, „Sport 3x pro Woche abends“)
+- ✅ Rückgängig (Knopf + Strg/Cmd+Z)
 
 **Schlauerer Assistent**
-- 🚧 Regeln pro Ziel: nie zwei Tage hintereinander, frühestens/spätestens, Lieblingstage, max. pro Tag
-- 🚧 Tägliche Routinen (z. B. 10 min Meditieren)
-- 🚧 Fahrtzeiten vor/nach Terminen
-- 🚧 Verpasstes in die nächste Woche übertragen
-- 🚧 Freie Tage (an denen nichts automatisch geplant wird)
-- 🚧 Wochenrückblick mit Serien und Vorschlägen zur Zielanpassung
-- 🚧 Tagesbriefing am Morgen
+- ✅ Regeln pro Ziel: nie zwei Tage hintereinander, frühestens/spätestens, Lieblingstage, max. pro Tag
+- ✅ Tägliche Routinen (z. B. 10 min Meditieren)
+- ✅ Fahrtzeiten vor/nach Terminen
+- ✅ Verpasstes in die nächste Woche übertragen
+- ✅ Freie Tage (an denen nichts automatisch geplant wird)
+- ✅ Wochenrückblick mit Serien und Vorschlägen zur Zielanpassung
+- ✅ Tagesbriefing am Morgen
 
 ## Phase 2 – Server, Sync & Apple Kalender ⬜
 Geplante Technik: Cloudflare Workers + D1 (für eine Person voraussichtlich kostenlos).
