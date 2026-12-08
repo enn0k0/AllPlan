@@ -9,18 +9,37 @@ export interface FixedEvent {
   end: number;
   date?: string;
   weekdays?: number[];
+  /** Anfahrt vor dem Termin (min); gilt bei der Planung als belegt. */
+  travelBefore?: number;
+  /** Rückweg nach dem Termin (min); gilt bei der Planung als belegt. */
+  travelAfter?: number;
 }
 
-/** Wochenziel, z. B. „3 h Projekt“ (hours) oder „3× Sport“ (sessions). */
+/**
+ * Wochenziel, z. B. „3 h Projekt“ (hours), „3× Sport“ (sessions) oder eine tägliche Routine (daily:
+ * eine Einheit an jedem erlaubten Tag; target wird dann ignoriert).
+ */
 export interface Goal {
   id: ID;
   title: string;
-  kind: 'hours' | 'sessions';
+  kind: 'hours' | 'sessions' | 'daily';
   target: number;
   sessionMinutes: number;
+  /** Weiche Vorliebe für die Tageszeit. */
   window: TimeWindow;
   days: number[];
   color: string;
+  /** Harte Regel: nie an zwei aufeinanderfolgenden Tagen. */
+  noConsecutive?: boolean;
+  /** Harte Zeitgrenzen (Minuten ab Mitternacht): Blöcke liegen komplett in [earliest, latest]. */
+  earliest?: number;
+  latest?: number;
+  /** Weiche Vorliebe: diese Wochentage (0 = Mo) werden zuerst probiert. */
+  preferredDays?: number[];
+  /** Höchstens so viele Blöcke pro Tag (nur für 'hours'; sonst immer 1). */
+  maxPerDay?: number;
+  /** Fehlbetrag der Vorwoche auf diese Woche übertragen. */
+  carryOver?: boolean;
 }
 
 export interface Task {
@@ -52,6 +71,8 @@ export interface Settings {
   buffer: number;
   maxPerDay: number;
   remindMin: number;
+  /** Wochentage (0 = Mo), an denen keine Ziele und Aufgaben geplant werden. */
+  freeDays?: number[];
 }
 
 export interface Data {
