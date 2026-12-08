@@ -99,11 +99,29 @@ export function GoalsPanel({ data, update }: { data: Data; update: Update }) {
   const [g, setG] = useState<Goal>(blank);
   const set = (p: Partial<Goal>) => setG({ ...g, ...p });
   const editing = data.goals.some(x => x.id === g.id);
+  const daily = g.kind === 'daily';
+  const badRange = g.earliest != null && g.latest != null && g.latest - g.earliest < g.sessionMinutes;
   const save = () => {
-    if (!g.title.trim() || g.target <= 0 || !g.days.length) return;
-    update(d => ({ ...d, goals: upsert(d.goals, { ...g, title: g.title.trim() }) }));
+    if (!g.title.trim() || (!daily && g.target <= 0) || !g.days.length || badRange) return;
+    const clean: Goal = {
+      ...g,
+      title: g.title.trim(),
+      maxPerDay: g.kind === 'hours' && g.maxPerDay ? g.maxPerDay : undefined,
+      preferredDays: g.preferredDays?.length ? g.preferredDays : undefined,
+      carryOver: !daily && g.carryOver ? true : undefined,
+      noConsecutive: g.noConsecutive || undefined,
+    };
+    update(d => ({ ...d, goals: upsert(d.goals, clean) }));
     setG(blank());
   };
+  const check = (label: string, value: boolean | undefined, onChange: (v: boolean) => void) => (
+    <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+      <input type="checkbox" checked={!!value} onChange={e => onChange(e.target.checked)} />{label}
+    </label>
+  );
+  const timeInput = (value: number | undefined, onChange: (v: number | undefined) => void) => (
+    <input type="time" value={value == null ? '' : minToHm(value)} onChange={e => onChange(e.target.value ? hmToMin(e.target.value) : undefined)} />
+  );
   return (
     <div className="panel">
       <ul className="list">
@@ -111,7 +129,7 @@ export function GoalsPanel({ data, update }: { data: Data; update: Update }) {
           <li key={x.id} onClick={() => setG(x)} className={x.id === g.id ? 'sel' : ''}>
             <i style={{ background: x.color }} />
             <span>{x.title}</span>
-            <span className="muted">{x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {WINDOW_LABEL[x.window]}</span>
+            <span className="muted">{x.kind === 'daily' ? `täglich ${x.sessionMinutes} min` : x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {WINDOW_LABEL[x.window]}</span>
           </li>
         ))}
       </ul>
@@ -123,12 +141,13 @@ export function GoalsPanel({ data, update }: { data: Data; update: Update }) {
             <select value={g.kind} onChange={e => set({ kind: e.target.value as Goal['kind'] })}>
               <option value="sessions">Anzahl pro Woche</option>
               <option value="hours">Stunden pro Woche</option>
+              <option value="daily">täglich (Routine)</option>
             </select>
           </Field>
-          <Field label={g.kind === 'sessions' ? 'Wie oft' : 'Stunden'}>
+          {!daily && <Field label={g.kind === 'sessions' ? 'Wie oft' : 'Stunden'}>
             <input type="number" min={0.5} step={g.kind === 'sessions' ? 1 : 0.5} value={g.target} onChange={e => set({ target: Number(e.target.value) })} />
-          </Field>
-          <Field label={g.kind === 'sessions' ? 'Dauer (min)' : 'Blocklänge (min)'}>
+          </Field>}
+          <Field label={g.kind === 'hours' ? 'Blocklänge (min)' : 'Dauer (min)'}>
             <input type="number" min={15} step={15} value={g.sessionMinutes} onChange={e => set({ sessionMinutes: Number(e.target.value) })} />
           </Field>
           <Field label="Tageszeit">
@@ -136,8 +155,17 @@ export function GoalsPanel({ data, update }: { data: Data; update: Update }) {
               {Object.entries(WINDOW_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </Field>
+          <Field label="Frühestens (optional)">{timeInput(g.earliest, earliest => set({ earliest }))}</Field>
+          <Field label="Spätestens (optional)">{timeInput(g.latest, latest => set({ latest }))}</Field>
+          {g.kind === 'hours' && <Field label="Max. Blöcke pro Tag (optional)">
+            <input type="number" min={1} step={1} value={g.maxPerDay ?? ''} onChange={e => set({ maxPerDay: e.target.value ? Math.max(1, Math.round(Number(e.target.value))) : undefined })} />
+          </Field>}
         </div>
+        {badRange && <p className="err">Zwischen „Frühestens“ und „Spätestens“ muss mindestens eine Einheit passen.</p>}
         <Field label="Erlaubte Tage"><DayPicker value={g.days} onChange={days => set({ days })} /></Field>
+        {!daily && <Field label="Bevorzugte Tage (optional)"><DayPicker value={g.preferredDays ?? []} onChange={preferredDays => set({ preferredDays })} /></Field>}
+        {check('Nie an aufeinanderfolgenden Tagen', g.noConsecutive, noConsecutive => set({ noConsecutive }))}
+        {!daily && check('Verpasstes der Vorwoche übertragen', g.carryOver, carryOver => set({ carryOver }))}
         <Field label="Farbe">
           <div className="colors">{COLORS.map(c => <button type="button" key={c} style={{ background: c }} className={c === g.color ? 'on' : ''} onClick={() => set({ color: c })} />)}</div>
         </Field>
@@ -175,7 +203,7 @@ export function EventsPanel({ data, update, today }: { data: Data; update: Updat
           <li key={x.id} onClick={() => setEv(x)} className={(x.id === ev.id ? 'sel ' : '') + (x.date && x.date < today ? 'old' : '')}>
             <i style={{ background: 'var(--event)' }} />
             <span>{x.title}</span>
-            <span className="muted">{x.date ? fmtDay(x.date) : (x.weekdays ?? []).map(w => WEEKDAYS[w]).join(' ')} {minToHm(x.start)}–{minToHm(x.end)}</span>
+            <span className="muted">{x.date ? fmtDay(x.date) : (x.weekdays ?? []).map(w => WEEKDAYS[w]).join(' ')} {minToHm(x.start)}–{minToHm(x.end)}{x.travelBefore || x.travelAfter ? ` · Fahrt ${(x.travelBefore ?? 0) + (x.travelAfter ?? 0)} min` : ''}</span>
           </li>
         ))}
       </ul>
@@ -192,6 +220,8 @@ export function EventsPanel({ data, update, today }: { data: Data; update: Updat
           {!weekly && <Field label="Datum"><input type="date" value={ev.date} onChange={e => set({ date: e.target.value })} /></Field>}
           <Field label="Von"><input type="time" value={minToHm(ev.start)} onChange={e => e.target.value && set({ start: hmToMin(e.target.value) })} /></Field>
           <Field label="Bis"><input type="time" value={minToHm(ev.end)} onChange={e => e.target.value && set({ end: hmToMin(e.target.value) })} /></Field>
+          <Field label="Anfahrt (min)"><input type="number" min={0} step={5} value={ev.travelBefore ?? 0} onChange={e => set({ travelBefore: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
+          <Field label="Rückweg (min)"><input type="number" min={0} step={5} value={ev.travelAfter ?? 0} onChange={e => set({ travelAfter: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
         </div>
         {weekly && <Field label="Tage"><DayPicker value={ev.weekdays ?? []} onChange={weekdays => set({ weekdays })} /></Field>}
         {ev.end <= ev.start && <p className="err">Ende muss nach dem Beginn liegen.</p>}
@@ -282,6 +312,7 @@ export function SettingsPanel({ data, update }: { data: Data; update: Update }) 
         <Field label="Erinnerung vorher (min)"><input type="number" min={0} step={5} value={s.remindMin} onChange={e => set({ remindMin: Number(e.target.value) })} /></Field>
       </div>
       <p className="muted">„Max. geplant pro Tag“ zählt nur Ziele und Aufgaben, nicht feste Termine.</p>
+      <Field label="Freie Tage (keine Ziele und Aufgaben)"><DayPicker value={s.freeDays ?? []} onChange={freeDays => set({ freeDays })} /></Field>
       <h3>Daten</h3>
       <p className="muted">Deine Daten liegen nur in diesem Browser. Mach ab und zu ein Backup.</p>
       <div className="row">

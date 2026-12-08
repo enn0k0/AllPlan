@@ -16,6 +16,35 @@ export function eventsOn(date: string, events: FixedEvent[]) {
     .sort((a, b) => a.start - b.start);
 }
 
+/** Zeitspanne eines Termins inklusive Anfahrt und Rückweg (ohne Puffer). */
+export function eventSpan(e: FixedEvent): { start: number; end: number } {
+  return { start: e.start - Math.max(0, e.travelBefore ?? 0), end: e.end + Math.max(0, e.travelAfter ?? 0) };
+}
+
+/** Wochentage (0 = Mo), an denen ein Ziel geplant werden darf: erlaubte Tage ohne freie Tage. */
+export const goalDays = (g: Goal, freeDays: number[] = []) => g.days.filter(w => !freeDays.includes(w));
+
+/** Grundziel einer Woche ohne Übertrag: bei 'daily' die Zahl der erlaubten (nicht freien) Tage. */
+function baseTarget(g: Goal, freeDays: number[] = []) {
+  return g.kind === 'daily' ? new Set(goalDays(g, freeDays)).size : g.target;
+}
+
+/**
+ * Ziel dieser Woche inklusive Übertrag: Bei carryOver wird der Fehlbetrag der direkten Vorwoche
+ * (Grundziel − erledigt) addiert, aber nur, wenn es dort Blöcke dieses Ziels gab, und höchstens 1× das Grundziel.
+ * Für 'daily' gibt es keinen Übertrag (mehr als eine Einheit pro Tag ist nicht vorgesehen).
+ */
+export function effectiveTarget(data: Data, g: Goal, ws: string): number {
+  const free = data.settings.freeDays ?? [];
+  const base = baseTarget(g, free);
+  if (!g.carryOver || g.kind === 'daily') return base;
+  const prevWs = addDays(ws, -7);
+  const prev = data.blocks.filter(b => b.weekStart === prevWs && isOf(b, 'goal', g.id));
+  if (!prev.length) return base;
+  const short = Math.max(0, base - goalProgress(g, prev, base).done);
+  return base + Math.min(short, base);
+}
+
 /** Entfernt [s, e) aus einer Liste freier Intervalle. */
 export function subtract(ivs: Iv[], s: number, e: number): Iv[] {
   const out: Iv[] = [];
@@ -41,6 +70,7 @@ export function titleOf(d: Data, b: Block) {
  */
 export function planWeek(data: Data, ws: string, now: Now): Block[] {
   const { events, goals, tasks, settings: st } = data;
+  const freeDays = st.freeDays ?? [];
   const days = weekDays(ws);
   const buf = st.buffer;
   const past = (date: string, m: number) => date < now.date || (date === now.date && m <= now.min);
@@ -60,16 +90,22 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   const load: Record<string, number> = {};
   for (const d of days) {
     const lo = d === now.date ? Math.max(st.dayStart, ceil15(now.min)) : st.dayStart;
-    let iv: Iv[] = d < now.date || lo >= st.dayEnd ? [] : [[lo, st.dayEnd]];
-    for (const e of eventsOn(d, events)) iv = subtract(iv, e.start - buf, e.end + buf);
+    // Freie Tage: keine neuen Ziele/Aufgaben (behaltene Blöcke und Termine bleiben unberührt).
+    let iv: Iv[] = d < now.date || lo >= st.dayEnd || freeDays.includes(weekdayOf(d)) ? [] : [[lo, st.dayEnd]];
+    for (const e of eventsOn(d, events)) {
+      const sp = eventSpan(e); // Fahrtzeit gilt als belegt, Puffer kommt hinzu
+      iv = subtract(iv, sp.start - buf, sp.end + buf);
+    }
     for (const b of kept) if (b.date === d && b.status !== 'missed') iv = subtract(iv, b.start - buf, b.end + buf);
     free[d] = iv;
     load[d] = kept.filter(b => b.date === d && counts(b)).reduce((s, b) => s + minutes(b), 0);
   }
 
-  const slot = (d: string, dur: number, win: Iv | null): number | null => {
+  /** Frühester Start für dur Minuten an Tag d innerhalb von win (weich) und hard (hart). */
+  const slot = (d: string, dur: number, win: Iv | null, hard: Iv | null = null): number | null => {
     if (load[d] + dur > st.maxPerDay) return null;
-    for (const [a0, b0] of free[d]) {
+    const ivs = hard ? free[d].map(([a, b]): Iv => [Math.max(a, hard[0]), Math.min(b, hard[1])]).filter(([a, b]) => b > a) : free[d];
+    for (const [a0, b0] of ivs) {
       const a = ceil15(win ? Math.max(a0, win[0]) : a0);
       const b = win ? Math.min(b0, win[1]) : b0;
       if (b - a >= dur) return a;
@@ -115,41 +151,90 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   };
 
   // --- Ziele ---
+  // Reihenfolge der Kandidatentage (für 'hours' und 'sessions'):
+  //   0. bei noConsecutive: Tage, die genug Platz für die restlichen Einheiten lassen (siehe room()),
+  //   1. wenige Blöcke dieses Ziels am Tag (gleichmäßige Verteilung),
+  //   2. bevorzugte Tage (preferredDays, weiche Vorliebe),
+  //   3. großer Abstand zu anderen Blöcken dieses Ziels,
+  //   4. geringe Tageslast, 5. früher in der Woche.
+  // Harte Regeln (erlaubte/freie Tage, noConsecutive, maxPerDay, earliest/latest) filtern vorher bzw. begrenzen den Slot.
+  // Die Tageszeit (window) ist weich: erst innerhalb, dann außerhalb des Fensters (aber innerhalb earliest/latest).
   const placeGoal = (g: Goal) => {
     const mine = () => out.filter(b => isOf(b, 'goal', g.id) && counts(b));
     const have = mine();
+    const target = effectiveTarget(data, g, ws);
+    const allowed = days.filter(d => goalDays(g, freeDays).includes(weekdayOf(d)));
+    const win = WINDOWS[g.window];
+    const hard: Iv | null = g.earliest != null || g.latest != null ? [g.earliest ?? 0, g.latest ?? 24 * 60] : null;
+    const wins = (win ? [win, null] : [null]).map(w => {
+      if (!w || !hard) return w;
+      const c: Iv = [Math.max(w[0], hard[0]), Math.min(w[1], hard[1])];
+      return c[1] > c[0] ? c : null;
+    });
+    // Blöcke dieses Ziels aus angrenzenden Wochen zählen für noConsecutive mit.
+    const outside = data.blocks.filter(b => b.weekStart !== ws && isOf(b, 'goal', g.id) && counts(b)).map(b => b.date);
+    const blocksNeighbour = (d: string, used: Block[]) =>
+      !!g.noConsecutive && [addDays(d, -1), addDays(d, 1)].some(n => outside.includes(n) || used.some(b => b.date === n));
+
+    const tryPlace = (cand: string[], dur: number) => {
+      for (const w of wins) {
+        for (const d of cand) {
+          const s = slot(d, dur, w, hard);
+          if (s !== null) { put(d, s, dur, { type: 'goal', id: g.id }); return true; }
+        }
+      }
+      return false;
+    };
+
+    if (g.kind === 'daily') {
+      // Tägliche Routine: genau eine Einheit an jedem erlaubten Tag, unabhängig von den anderen Tagen.
+      for (const d of allowed) {
+        const used = mine();
+        if (used.some(b => b.date === d) || blocksNeighbour(d, used)) continue;
+        tryPlace([d], g.sessionMinutes);
+      }
+      return;
+    }
+
     const chunks: number[] = [];
     if (g.kind === 'sessions') {
-      for (let i = have.length; i < g.target; i++) chunks.push(g.sessionMinutes);
+      for (let i = have.length; i < target; i++) chunks.push(g.sessionMinutes);
     } else {
-      let rest = Math.round(g.target * 60) - have.reduce((s, b) => s + minutes(b), 0);
+      let rest = Math.round(target * 60) - have.reduce((s, b) => s + minutes(b), 0);
       while (rest >= 15) { const c = Math.min(g.sessionMinutes, rest); chunks.push(c); rest -= c; }
     }
-    const allowed = days.filter(d => g.days.includes(weekdayOf(d)));
-    const win = WINDOWS[g.window];
-    for (const dur of chunks) {
+    const perDay = g.kind === 'hours' ? Math.max(1, g.maxPerDay ?? Infinity) : 1;
+    const pref = (d: string) => (g.preferredDays?.includes(weekdayOf(d)) ? 0 : 1);
+    // Bei noConsecutive mit 1 Einheit pro Tag: wie viele weitere Tage blieben nach diesen Daten noch frei?
+    // (Greedy von vorne ist für eine Tagesfolge optimal.) Dieser Vorausblick hat Vorrang vor allen weichen
+    // Kriterien, damit z. B. der Abstand (Mo, So, Do) nicht die restlichen Einheiten verbaut.
+    const room = (taken: string[]) => {
+      const t = new Set([...taken, ...outside]);
+      let c = 0;
+      for (const d of allowed)
+        if (free[d].length && !t.has(d) && !t.has(addDays(d, -1)) && !t.has(addDays(d, 1))) { t.add(d); c++; }
+      return c;
+    };
+    for (let i = 0; i < chunks.length; i++) {
+      const dur = chunks[i];
       const used = mine();
       const cnt = (d: string) => used.filter(b => b.date === d).length;
       const dist = (d: string) => (used.length ? Math.min(...used.map(b => Math.abs(idx(b.date) - idx(d)))) : 99);
+      const rest = chunks.length - i - 1;
+      // Fehlbetrag an Tagen, wenn d gewählt wird (0 = alle restlichen Einheiten hätten noch Platz).
+      const fits = (d: string) => (g.noConsecutive && perDay === 1 ? Math.max(0, rest - room([...used.map(b => b.date), d])) : 0);
       const cand = allowed
-        .filter(d => g.kind === 'hours' || cnt(d) === 0)
-        .sort((a, b) => cnt(a) - cnt(b) || dist(b) - dist(a) || load[a] - load[b] || idx(a) - idx(b));
-      let ok = false;
-      for (const w of win ? [win, null] : [null]) {
-        for (const d of cand) {
-          const s = slot(d, dur, w);
-          if (s !== null) { put(d, s, dur, { type: 'goal', id: g.id }); ok = true; break; }
-        }
-        if (ok) break;
-      }
-      if (!ok) break;
+        .filter(d => cnt(d) < perDay && !blocksNeighbour(d, used))
+        .sort((a, b) => fits(a) - fits(b) || cnt(a) - cnt(b) || pref(a) - pref(b) || dist(b) - dist(a) || load[a] - load[b] || idx(a) - idx(b));
+      if (!tryPlace(cand, dur)) break;
     }
   };
 
   const urgent = jobs.filter(j => j.t.deadline && j.t.deadline <= weekEnd);
   const later = jobs.filter(j => !(j.t.deadline && j.t.deadline <= weekEnd));
   urgent.forEach(placeTask);
-  goals.forEach(placeGoal);
+  // Tägliche Routinen zuerst: sie sind an feste Tage gebunden und kurz.
+  [...goals.filter(g => g.kind === 'daily'), ...goals.filter(g => g.kind !== 'daily')].forEach(placeGoal);
   later.forEach(placeTask);
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
 }
@@ -166,15 +251,19 @@ export function replan(d: Data, weeks: string[], now: Now): Data {
   return { ...d, blocks };
 }
 
-export function goalProgress(g: Goal, weekBlocks: Block[]) {
+/**
+ * Fortschritt eines Ziels. Einheiten: 'hours' in Stunden, 'sessions'/'daily' in Anzahl.
+ * target: optional das effektive Ziel (z. B. effectiveTarget()); sonst g.target bzw. bei 'daily' die Zahl der erlaubten Tage.
+ */
+export function goalProgress(g: Goal, weekBlocks: Block[], target?: number) {
   let done = 0, planned = 0;
   for (const b of weekBlocks) {
     if (!isOf(b, 'goal', g.id)) continue;
-    const v = g.kind === 'sessions' ? 1 : minutes(b) / 60;
+    const v = g.kind === 'hours' ? minutes(b) / 60 : 1;
     if (b.status === 'done') done += v;
     if (b.status === 'planned') planned += v;
   }
-  return { done, planned, target: g.target };
+  return { done, planned, target: target ?? baseTarget(g) };
 }
 
 export interface Issue { level: 'error' | 'warn' | 'info'; text: string }
@@ -187,23 +276,27 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
 
   for (const d of weekDays(ws)) {
     const evs = eventsOn(d, data.events);
+    const spans = evs.map(eventSpan);
     for (let i = 0; i < evs.length; i++)
       for (let j = i + 1; j < evs.length; j++)
-        if (overlap(evs[i], evs[j]))
-          issues.push({ level: 'error', text: `Überschneidung ${fmtDay(d)}: „${evs[i].title}“ und „${evs[j].title}“.` });
+        if (overlap(spans[i], spans[j]))
+          issues.push({
+            level: 'error',
+            text: `Überschneidung ${fmtDay(d)}: „${evs[i].title}“ und „${evs[j].title}“${overlap(evs[i], evs[j]) ? '' : ' (inkl. Fahrtzeit)'}.`,
+          });
     for (const b of wb)
-      if (b.date === d && b.status === 'planned' && evs.some(e => overlap(e, b)))
+      if (b.date === d && b.status === 'planned' && spans.some(e => overlap(e, b)))
         issues.push({ level: 'warn', text: `${fmtDay(d)}: „${titleOf(data, b)}“ (fixiert) kollidiert mit einem Termin.` });
   }
 
   if (ws >= weekStartOf(now.date)) {
     for (const g of data.goals) {
-      const p = goalProgress(g, wb);
+      const p = goalProgress(g, wb, effectiveTarget(data, g, ws));
       const missing = p.target - p.done - p.planned;
       if (missing > 0.01)
         issues.push({
           level: 'warn',
-          text: `„${g.title}“: ${g.kind === 'sessions' ? `${missing}× ` : fmtDuration(missing * 60) + ' '}passen diese Woche nicht mehr in den Plan.`,
+          text: `„${g.title}“: ${g.kind !== 'hours' ? `${missing}× ` : fmtDuration(missing * 60) + ' '}passen diese Woche nicht mehr in den Plan.`,
         });
     }
   }
