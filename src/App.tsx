@@ -4,7 +4,9 @@ import { loadData, saveData } from './store';
 import { addDays, fmtDay, minToHm, nowInfo, weekStartOf, WEEKDAYS } from './time';
 import { Block, BlockStatus, Data } from './types';
 import { Selection, WeekView, weekLabel } from './WeekView';
-import { Assistant, EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
+import { EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
+import { Assistant } from './Assistant';
+import { useUndo } from './undo';
 
 type Tab = 'assistant' | 'goals' | 'events' | 'tasks' | 'settings';
 const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['events', 'Termine'], ['tasks', 'Aufgaben'], ['settings', '⚙']];
@@ -25,7 +27,8 @@ export default function App() {
   useEffect(() => saveData(data), [data]);
 
   const plan = useCallback((d: Data) => { const n = nowInfo(); return replan(d, [weekStartOf(n.date), ws], n); }, [ws]);
-  const update = useCallback((fn: (d: Data) => Data) => setData(d => plan(fn(d))), [plan]);
+  // Nutzeränderungen laufen über `update` und landen im Rückgängig-Verlauf (der Timer unten nicht)
+  const { update, undo, canUndo } = useUndo(dataRef, setData, plan);
 
   // Neu planen bei Wochenwechsel und regelmäßig (verpasste Blöcke erkennen); Erinnerungen prüfen
   const notified = useRef(new Set<string>());
@@ -69,6 +72,7 @@ export default function App() {
     <div className="app">
       <header className="top">
         <h1>AllPlan</h1>
+        <button className="undo" onClick={undo} disabled={!canUndo} title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button>
         <div className="nav">
           <button onClick={() => setWs(addDays(ws, -7))} aria-label="Vorige Woche">‹</button>
           <button onClick={() => setWs(weekStartOf(now.date))}>Heute</button>
