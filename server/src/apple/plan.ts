@@ -4,7 +4,7 @@
  */
 import type { Block, CalendarExtras, Data } from '../types';
 import { addDays, toDateMin, wallToUtc, weekStartOf } from '../time';
-import { blockToIcs, effectiveExtras } from '../ics/generate';
+import { blockTitle, blockToIcs, effectiveExtras } from '../ics/generate';
 import { alarmMinutesOf, eventInfo, eventTimes } from '../ics/events';
 import { findComponents, parseIcs } from '../ics/parse';
 import { foreignLines } from '../ics/generate';
@@ -21,12 +21,16 @@ export interface Mapping {
   etag: string | null;
   hash: string;
   extras: string[];
+  /** Fingerabdruck der Eingaben beim letzten Schreiben/Prüfen (siehe `blockInput`). */
+  input?: string | null;
 }
 
 export interface Desired {
   block: Block;
+  /** Leer, wenn der Block unverändert ist (Fingerabdruck gleich) – dann wird er auch nicht geschrieben. */
   ics: string;
   hash: string;
+  input: string;
 }
 
 export const writeWindow = (today: string) => ({ from: addDays(today, -WRITE_PAST_DAYS), to: addDays(today, WRITE_FUTURE_DAYS) });
@@ -44,11 +48,41 @@ export async function hashText(s: string): Promise<string> {
   return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))));
 }
 
+/** Erhöhen, wenn sich die ICS-Erzeugung ändert, damit alle Blöcke einmal neu geprüft werden. */
+export const GENERATOR_VERSION = 1;
+
+/** Schneller 64-Bit-Hash (zwei 32-Bit-Spuren, cyrb53-Art) – nur zum Erkennen unveränderter Eingaben. */
+export function quickHash(s: string): string {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Fingerabdruck aller Eingaben von `blockToIcs` (außer DTSTAMP): Block, Titel, wirksame Zusatzfelder,
+ * fremde Zeilen, Zeitzone. Gleicher Fingerabdruck → gleiches ICS, also weder erzeugen noch hashen.
+ */
+export function blockInput(data: Data, b: Block, tz: string, extras: string[] | undefined): string {
+  return quickHash(JSON.stringify([GENERATOR_VERSION, tz, b, blockTitle(data, b), effectiveExtras(data, b), extras ?? []]));
+}
+
 export async function buildDesired(data: Data, today: string, tz: string, mappings: Map<string, Mapping>, now = Date.now()): Promise<Desired[]> {
   const out: Desired[] = [];
   for (const b of blocksToWrite(data, today)) {
-    const { ics, stable } = blockToIcs(data, b, tz, { now, extras: mappings.get(b.id)?.extras });
-    out.push({ block: b, ics, hash: await hashText(stable) });
+    const m = mappings.get(b.id);
+    const input = blockInput(data, b, tz, m?.extras);
+    if (m && m.input === input) {
+      out.push({ block: b, ics: '', hash: m.hash, input });
+      continue;
+    }
+    const { ics, stable } = blockToIcs(data, b, tz, { now, extras: m?.extras });
+    out.push({ block: b, ics, hash: await hashText(stable), input });
   }
   return out;
 }

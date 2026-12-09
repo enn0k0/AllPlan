@@ -1,5 +1,5 @@
 /** CalDAV-Client (iCloud) über eine austauschbare HTTP-Schnittstelle – Tests verwenden ein gefälschtes fetch. */
-import { child, children, DavResponse, escapeXml, getProp, NS, parseMultistatus, textContent } from './xml';
+import { child, children, DavResponse, EtagEntry, escapeXml, getProp, NS, parseEtagList, parseMultistatus, textContent } from './xml';
 
 export interface HttpRequest {
   method: string;
@@ -96,10 +96,15 @@ export class CalDavClient {
     throw new CalDavError('Zu viele Weiterleitungen', 0, url);
   }
 
-  private async multistatus(method: string, url: string, body: string, depth: '0' | '1') {
+  private async multistatusText(method: string, url: string, body: string, depth: '0' | '1') {
     const { res, url: finalUrl } = await this.request(method, url, { headers: { Depth: depth }, body });
     const text = await res.text();
     if (res.status !== 207) throw errorFor(res.status, method, finalUrl, text);
+    return { text, url: finalUrl };
+  }
+
+  private async multistatus(method: string, url: string, body: string, depth: '0' | '1') {
+    const { text, url: finalUrl } = await this.multistatusText(method, url, body, depth);
     return { responses: parseMultistatus(text), url: finalUrl };
   }
 
@@ -137,28 +142,52 @@ export class CalDavClient {
     return calendarsFromMultistatus(responses, url);
   }
 
-  /** REPORT calendar-query: alle VEVENTs, die das UTC-Intervall [startMs, endMs) berühren. */
-  async calendarQuery(calUrl: string, startMs: number, endMs: number): Promise<CalObject[]> {
-    const body =
+  private static queryBody(startMs: number, endMs: number, withData: boolean) {
+    return (
       `${XML_HEAD}<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
-      '<d:prop><d:getetag/><c:calendar-data/></d:prop>' +
+      `<d:prop><d:getetag/>${withData ? '<c:calendar-data/>' : ''}</d:prop>` +
       '<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">' +
       `<c:time-range start="${icalUtc(startMs)}" end="${icalUtc(endMs)}"/>` +
-      '</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>';
-    const { responses, url } = await this.multistatus('REPORT', calUrl, body, '1');
+      '</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>'
+    );
+  }
+
+  private static multigetBody(calUrl: string, hrefs: string[], withData: boolean) {
+    return (
+      `${XML_HEAD}<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+      `<d:prop><d:getetag/>${withData ? '<c:calendar-data/>' : ''}</d:prop>` +
+      hrefs.map(h => `<d:href>${escapeXml(new URL(h, calUrl).pathname)}</d:href>`).join('') +
+      '</c:calendar-multiget>'
+    );
+  }
+
+  /** REPORT calendar-query: alle VEVENTs, die das UTC-Intervall [startMs, endMs) berühren. */
+  async calendarQuery(calUrl: string, startMs: number, endMs: number): Promise<CalObject[]> {
+    const { responses, url } = await this.multistatus('REPORT', calUrl, CalDavClient.queryBody(startMs, endMs, true), '1');
     return objectsFromMultistatus(responses, url);
+  }
+
+  /**
+   * Wie calendarQuery, aber nur href + ETag (ohne calendar-data). Die Antwort ist klein und wird mit dem
+   * sparsamen Leser `parseEtagList` ausgewertet.
+   */
+  async listEtags(calUrl: string, startMs: number, endMs: number): Promise<EtagEntry[]> {
+    const { text } = await this.multistatusText('REPORT', calUrl, CalDavClient.queryBody(startMs, endMs, false), '1');
+    return parseEtagList(text);
   }
 
   /** REPORT calendar-multiget für bekannte Objekt-URLs (404 = gelöscht). */
   async multiget(calUrl: string, hrefs: string[]): Promise<CalObject[]> {
     if (!hrefs.length) return [];
-    const body =
-      `${XML_HEAD}<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
-      '<d:prop><d:getetag/><c:calendar-data/></d:prop>' +
-      hrefs.map(h => `<d:href>${escapeXml(new URL(h, calUrl).pathname)}</d:href>`).join('') +
-      '</c:calendar-multiget>';
-    const { responses, url } = await this.multistatus('REPORT', calUrl, body, '1');
+    const { responses, url } = await this.multistatus('REPORT', calUrl, CalDavClient.multigetBody(calUrl, hrefs, true), '1');
     return objectsFromMultistatus(responses, url);
+  }
+
+  /** calendar-multiget nur mit ETags (404 = gelöscht) – billig, um Änderungen zu erkennen. */
+  async multigetEtags(calUrl: string, hrefs: string[]): Promise<EtagEntry[]> {
+    if (!hrefs.length) return [];
+    const { text } = await this.multistatusText('REPORT', calUrl, CalDavClient.multigetBody(calUrl, hrefs, false), '1');
+    return parseEtagList(text);
   }
 
   /** Legt einen Kalender an (MKCALENDAR). */

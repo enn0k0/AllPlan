@@ -132,7 +132,7 @@ describe('Apple-Routen', () => {
     const { call, loginToken, db } = setup();
     const token = await loginToken();
     const s0 = (await (await call('GET', '/api/apple/status', { token })).json()) as Record<string, unknown>;
-    expect(s0).toMatchObject({ configured: true, connected: false, lastSync: null, calendars: [] });
+    expect(s0).toMatchObject({ configured: true, connected: false, lastSync: null, calendars: [], progress: null });
 
     await call('PUT', '/api/data', { token, body: { baseVersion: 0, data: sampleData() } });
     const sum = (await (await call('POST', '/api/apple/sync', { token })).json()) as Record<string, unknown>;

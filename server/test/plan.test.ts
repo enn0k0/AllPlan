@@ -64,6 +64,25 @@ describe('Diff fürs Schreiben', () => {
     const [e] = await buildDesired(d, TODAY, TZ, new Map());
     expect(e.hash).not.toBe(c.hash);
   });
+
+  it('gleicher Fingerabdruck → kein ICS erzeugt, Hash aus der Zuordnung; Änderung → neu erzeugt', async () => {
+    const d = dataWith([blk('x', '2026-12-10', 600, 660)]);
+    const [first] = await buildDesired(d, TODAY, TZ, new Map());
+    expect(first.ics).toContain('BEGIN:VEVENT');
+    const m = { ...mapping('x', first.hash), input: first.input };
+    const [same] = await buildDesired(d, TODAY, TZ, new Map([['x', m]]));
+    expect(same).toMatchObject({ ics: '', hash: first.hash, input: first.input });
+    expect(diffWrite([same], [m], d, TODAY).update).toEqual([]);
+    // Titel der Quelle geändert → Fingerabdruck anders → neu erzeugt und Update
+    d.goals[0].title = 'Neu';
+    const [changed] = await buildDesired(d, TODAY, TZ, new Map([['x', m]]));
+    expect(changed.input).not.toBe(first.input);
+    expect(changed.ics).toContain('SUMMARY:Neu');
+    expect(diffWrite([changed], [m], d, TODAY).update).toHaveLength(1);
+    // Fremde Zeilen aus Apple ändern ebenfalls den Fingerabdruck
+    const [withExtras] = await buildDesired(d, TODAY, TZ, new Map([['x', { ...m, extras: ['X-FOO:1'] }]]));
+    expect(withExtras.input).not.toBe(changed.input);
+  });
 });
 
 describe('Rückrichtung', () => {

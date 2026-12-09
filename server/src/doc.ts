@@ -53,15 +53,18 @@ export function isDataShape(d: unknown): d is Data {
  * Ändert das Dokument serverseitig (Apple-Abgleich) und speichert es; bei gleichzeitigem Schreiben des Clients
  * wird die Änderung auf die neue Fassung erneut angewendet (bis zu 3 Versuche).
  * `mutate` gibt false zurück, wenn sich nichts geändert hat – dann wird nicht gespeichert.
+ * `initial`: bereits geladenes Dokument für den ersten Versuch (spart erneutes Laden und Kopieren; es wird
+ * dabei direkt verändert und darf danach nicht mehr als unverändert gelten).
  */
 export async function mutateDoc(
   db: Db,
   mutate: (d: Data) => boolean,
+  initial?: StoredDoc,
 ): Promise<{ changed: boolean; version: number; data: Data | null }> {
   for (let attempt = 0; attempt < 3; attempt++) {
-    const cur = await loadDoc(db);
+    const cur = attempt === 0 && initial ? initial : await loadDoc(db);
     if (!cur.data) return { changed: false, version: cur.version, data: null };
-    const copy = structuredClone(cur.data);
+    const copy = attempt === 0 && initial ? cur.data : structuredClone(cur.data);
     if (!mutate(copy)) return { changed: false, version: cur.version, data: cur.data };
     const r = await saveDoc(db, cur.version, copy);
     if (r.ok) return { changed: true, version: r.version, data: copy };

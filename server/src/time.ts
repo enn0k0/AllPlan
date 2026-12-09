@@ -72,12 +72,7 @@ export function isValidTimeZone(tz: string): boolean {
   }
 }
 
-/** Wanduhrzeit eines Zeitpunkts in einer Zeitzone. */
-export function utcToWall(ms: number, tz: string): Wall {
-  if (tz === 'UTC') {
-    const d = new Date(ms);
-    return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds() };
-  }
+function intlWall(ms: number, tz: string): Wall {
   const w: Wall = { y: 0, m: 0, d: 0, h: 0, mi: 0, s: 0 };
   for (const p of formatter(tz).formatToParts(new Date(ms))) {
     switch (p.type) {
@@ -90,6 +85,34 @@ export function utcToWall(ms: number, tz: string): Wall {
     }
   }
   return w;
+}
+
+/**
+ * Zwischenspeicher für UTC-Abstände je Zone und 15-Minuten-Abschnitt. Heutige Zonen haben Abstände in
+ * Vielfachen von 15 Minuten und wechseln nur zu solchen Zeitpunkten; innerhalb eines Abschnitts ist der Abstand
+ * also konstant. Intl.formatToParts ist teuer (einige µs), das spart beim Auswerten von Serien viel CPU-Zeit.
+ */
+const OFFSET_SLOT = 15 * 60_000;
+const offsetCache = new Map<string, Map<number, number>>();
+
+function cachedOffset(ms: number, tz: string): number {
+  let m = offsetCache.get(tz);
+  if (!m) { m = new Map(); offsetCache.set(tz, m); }
+  const slot = Math.floor(ms / OFFSET_SLOT);
+  let off = m.get(slot);
+  if (off === undefined) {
+    if (m.size > 20_000) m.clear();
+    const at = slot * OFFSET_SLOT;
+    off = wallMs(intlWall(at, tz)) - at;
+    m.set(slot, off);
+  }
+  return off;
+}
+
+/** Wanduhrzeit eines Zeitpunkts in einer Zeitzone. */
+export function utcToWall(ms: number, tz: string): Wall {
+  const d = new Date(tz === 'UTC' ? ms : ms + cachedOffset(ms, tz));
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds() };
 }
 
 const wallMs = (w: Wall) => Date.UTC(w.y, w.m - 1, w.d, w.h, w.mi, w.s);

@@ -118,6 +118,9 @@ https://allplan-api.<dein-name>.workers.dev
 
 **Diese Worker-URL notieren** – die App braucht sie später als Server-Adresse.
 
+> **Bei späteren Updates** (ohne GitHub Actions) vor `npx wrangler deploy` neue Tabellen anlegen:
+> `npx wrangler d1 migrations apply allplan --remote` (bereits angewendete Migrationen werden übersprungen).
+
 Kurzer Test (sollte `{"error":"Nicht angemeldet."}` liefern):
 
 ```bash
@@ -160,14 +163,45 @@ späteren Deploys erhalten.
 | --- | --- |
 | 100 000 Anfragen pro Tag | ein paar hundert (App + 96 Cron-Läufe) |
 | 50 Unteranfragen (z. B. an iCloud) pro Aufruf | der Server nutzt höchstens 45; ist mehr zu übertragen (z. B. beim allerersten Abgleich mit vielen Blöcken), folgt der Rest beim nächsten Lauf |
-| 10 ms CPU-Zeit pro Aufruf | reicht für normale Kalender; Wartezeit auf iCloud zählt nicht mit |
+| 10 ms CPU-Zeit pro Aufruf | ausgewertet wird nur, was sich geändert hat, und höchstens `PARSE_BUDGET` je Lauf (siehe unten); Wartezeit auf iCloud zählt nicht mit |
 | D1: 5 GB Speicher, 5 Mio. gelesene / 100 000 geschriebene Zeilen pro Tag | weit darunter |
 | Cron-Trigger | einer wird benutzt (alle 15 Minuten) |
 
-**Mögliche Engstelle:** Liest du sehr viele oder sehr große Kalender (Hunderte Termine mit komplexen
-Wiederholungen), kann ein Abgleich das CPU-Limit von 10 ms überschreiten. Dann steht im Status ein Fehler und im
-Cloudflare-Dashboard „Exceeded CPU Limit“. Abhilfe: weniger Kalender zum Lesen auswählen – oder der bezahlte Tarif
-(5 $/Monat), dort sind 30 s CPU und 1000 Unteranfragen möglich (`SUBREQUEST_BUDGET` dann z. B. auf `500` setzen).
+### CPU-Limit: wie der Server unter 10 ms bleibt
+
+Teuer ist vor allem das **Auswerten** von Terminen (iCalendar lesen, Zeitzonen, Wiederholungen auflösen) – grob
+20–50 µs je Termin bzw. je Vorkommen einer Serie. Ein ganzer privater Kalender auf einmal würde das Limit schnell
+sprengen. Deshalb arbeitet der Abgleich **inkrementell**:
+
+- Jeder gelesene Termin (genauer: jede CalDAV-Ressource, also eine Serie samt ihrer geänderten Vorkommen) wird
+  einzeln in D1 zwischengespeichert – mit ETag und den bereits aufgelösten Vorkommen für *heute − 7* bis
+  *heute + 120 Tage* (das Lesefenster reicht nur bis *heute + 56*).
+- Hat sich ein Kalender geändert (ctag), holt der Server zuerst nur die Liste „Termin + ETag“ (klein und billig)
+  und lädt und wertet dann **nur neue oder geänderte Termine** aus. Gelöschte verschwinden aus dem Cache.
+  Hat sich nichts geändert, wird iCloud für diesen Kalender gar nicht gefragt.
+- Pro Lauf wird höchstens das **Rechenbudget `PARSE_BUDGET`** (in `wrangler.toml`, Standard `100`) verbraucht.
+  Gezählt wird nach Gewicht, nicht nach Zeit (die Uhr steht in Workers während der Ausführung still): ein
+  Einzeltermin wiegt 1, eine Serie so viel wie ihre Vorkommen im Horizont (wöchentlich ≈ 18, werktäglich ≈ 90).
+  100 entspricht etwa 2–4 ms und lässt Puffer für Datendokument, Vergleich und das Schreiben der Blöcke.
+- Was nicht drankommt, folgt beim nächsten Lauf. **Der allererste Abgleich** (oder das erste Lesen eines neu
+  ausgewählten großen Kalenders) **verteilt sich daher auf mehrere Läufe** – bei 300 Terminen und 40 Serien etwa
+  10–15 Läufe, mit dem Cron (alle 15 Minuten) also ein paar Stunden; mit „Jetzt abgleichen“ in der App geht es
+  schneller. Bis dahin zeigt der Status „Abgleich läuft noch (x von y)“, und die schon ausgewerteten Termine sind
+  bereits sichtbar.
+- Serien werden etwa alle zwei Monate aus der gespeicherten (gekürzten) Fassung nachgerechnet, wenn das
+  Lesefenster über ihren Horizont hinauswandert – ohne erneuten Download, aber ebenfalls im Budget.
+- Auch die Gegenrichtung ist sparsam: Für den Kalender „AllPlan“ werden zuerst nur ETags geprüft (und gar nichts,
+  solange sich sein ctag nicht geändert hat); ICS für Blöcke wird nur erzeugt, wenn sich Block, Ziel/Aufgabe oder
+  Zusatzfelder geändert haben.
+
+Im eingeschwungenen Zustand (ein paar geänderte Termine je Viertelstunde) braucht ein Lauf damit nur einen
+Bruchteil des Limits. **Der bezahlte Tarif (5 $/Monat, 30 s CPU, 1000 Unteranfragen) wäre trotzdem nötig**, wenn
+schon das Grundgerüst eines Laufs zu viel kostet – etwa bei einem sehr großen Datendokument (viele tausend Blöcke
+oder Termine im Lesefenster, deren JSON bei jeder Änderung gelesen und geschrieben wird) – oder wenn einzelne
+Ressourcen extrem schwer sind (z. B. eine tägliche Serie mit Hunderten geänderter Vorkommen; eine Ressource wird
+immer am Stück ausgewertet). Anzeichen: „Exceeded CPU Limit“ im Cloudflare-Dashboard trotz kleinem
+`PARSE_BUDGET`. Dann im bezahlten Tarif `PARSE_BUDGET` z. B. auf `5000` und `SUBREQUEST_BUDGET` z. B. auf `500`
+setzen; ohne Bezahltarif hilft ein kleineres `PARSE_BUDGET` (z. B. `50`) oder weniger gelesene Kalender.
 
 ---
 
@@ -201,7 +235,8 @@ Cloudflare-Dashboard „Exceeded CPU Limit“. Abhilfe: weniger Kalender zum Les
 ## Für Entwickler
 
 ```bash
-npm test            # vitest (ICS, RRULE, XML, Diff, Rückrichtung, Auth, Versionierung, Ablauf gegen nachgebautes iCloud)
+npm test            # vitest (ICS, RRULE, XML, Diff, Rückrichtung, Auth, Versionierung, Ablauf gegen nachgebautes iCloud,
+                    #   inkrementeller Abgleich inkl. Benchmark – Zeiten erscheinen in der Ausgabe)
 npm run typecheck   # tsc für src/ und test/
 npx wrangler dev    # lokal; Secrets dafür in server/.dev.vars (nicht einchecken!)
 npm run migrate:local
@@ -220,6 +255,7 @@ Aufbau:
 | `src/ics/events.ts` | Zeitzonen, RRULE, EXDATE, Overrides → `ExternalEvent` |
 | `src/ics/generate.ts` | VEVENT-Erzeugung für Blöcke (VTIMEZONE, VALARM, Faltung) |
 | `src/apple/plan.ts` | reine Logik: Diff, Rückrichtung |
+| `src/apple/read.ts` | inkrementelles Lesen: Cache je Termin, ETag-Liste, Rechenbudget, Horizont |
 | `src/apple/sync.ts` | Ablauf eines Abgleichs |
 | `migrations/` | D1-Schema |
 
