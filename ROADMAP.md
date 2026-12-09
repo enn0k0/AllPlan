@@ -37,7 +37,7 @@ Geplante Technik: Cloudflare Workers + D1 (für eine Person voraussichtlich kost
   - geplante Blöcke in eigenen Kalender „AllPlan“ schreiben
   - Verschiebungen in Apple Kalender übernehmen
 - ⬜ Push-Erinnerungen auch bei geschlossener App
-- ⬜ Installierbare App (PWA): Home-Bildschirm, offline, Update-Hinweis
+- ✅ Installierbare App (PWA): Home-Bildschirm, offline, Update-Hinweis
 
 ## Offene Fragen
 - Soll Apple Kalender die Hauptquelle für feste Termine sein?

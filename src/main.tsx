@@ -2,6 +2,10 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles.css';
+import './pwa.css';
+import { setupPwa } from './pwa';
+
+setupPwa();
 
 // Zoomen auf dem Handy verhindern (iOS Safari ignoriert user-scalable=no im Viewport)
 for (const ev of ['gesturestart', 'gesturechange'])
