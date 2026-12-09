@@ -1,13 +1,15 @@
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
-import { absenceOn, activeEvents, titleOf } from './scheduler';
+import { absenceOn, activeEvents, externalOn, titleOf } from './scheduler';
+import { resolveExtras } from './extras';
 import { minToHm, Now } from './time';
-import { Block, Data, FixedEvent, TASK_COLOR } from './types';
+import { Block, Data, ExternalEvent, FixedEvent, TASK_COLOR } from './types';
 
-export type Selection = { kind: 'block'; id: string } | { kind: 'event'; id: string; date: string };
+export type Selection = { kind: 'block'; id: string } | { kind: 'event'; id: string; date: string } | { kind: 'external'; id: string };
 
 export type Item = { key: string; start: number; end: number; lane: number; lanes: number } & (
   | { kind: 'event'; ev: FixedEvent }
   | { kind: 'block'; b: Block }
+  | { kind: 'external'; x: ExternalEvent }
 );
 
 export type DragMode = 'move' | 'resize';
@@ -70,7 +72,9 @@ interface Props {
 export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItemDown, onItemClick, onEmptyClick }: Props) {
   const y = (m: number) => ((m - lo) / 60) * H;
   const items: Item[] = [
-    ...activeEvents(data, d).map(ev => ({ key: ev.id, kind: 'event' as const, ev, start: ev.start, end: ev.end, lane: 0, lanes: 1 })),
+    ...activeEvents(data, d, { external: false }).map(ev => ({ key: ev.id, kind: 'event' as const, ev, start: ev.start, end: ev.end, lane: 0, lanes: 1 })),
+    // Apple-Termine: immer sichtbar (auch an Abwesenheitstagen), ganztägige stehen im Tageskopf
+    ...externalOn(data, d, false).map(x => ({ key: `ext:${x.id}`, kind: 'external' as const, x, start: x.start, end: Math.max(x.end, x.start + 15), lane: 0, lanes: 1 })),
     ...data.blocks.filter(b => b.date === d && b.weekStart === ws).map(b => ({ key: b.id, kind: 'block' as const, b, start: b.start, end: b.end, lane: 0, lanes: 1 })),
   ];
 
@@ -84,16 +88,29 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         };
         const time = `${minToHm(it.start)}–${minToHm(it.end)}`;
         const short = it.end - it.start < 45;
+        // Ort nur, wenn genug Platz ist (ab 60 min)
+        const loc = (l?: string) => (l && it.end - it.start >= 60 ? <span className="loc">📍 {l}</span> : null);
         const dragging = drag?.key === it.key ? ' dragging' : '';
         const handle = (
           <i className="rs" aria-hidden onPointerDown={e => { e.stopPropagation(); onItemDown(e, it, d, 'resize'); }} />
         );
+        if (it.kind === 'external') {
+          const x = it.x;
+          return (
+            <button key={it.key} className="item ext" style={{ ...style, ['--c' as string]: x.color ?? 'var(--event)' }}
+              title={`${x.title} ${minToHm(x.start)}–${minToHm(x.end)} · aus Apple Kalender: ${x.calendar}${x.location ? ` · ${x.location}` : ''}`}
+              onClick={() => onItemClick({ kind: 'external', id: x.id })}>
+              <b>{x.title}</b>{!short && <span>{minToHm(x.start)}–{minToHm(x.end)}</span>}{loc(x.location)}
+              <i className="apple" aria-label="Apple Kalender">🍎</i>
+            </button>
+          );
+        }
         if (it.kind === 'event')
           return (
             <button key={it.key} className={'item event draggable' + dragging} style={style} title={`${it.ev.title} ${time}`}
               onPointerDown={e => onItemDown(e, it, d, 'move')}
               onClick={() => onItemClick({ kind: 'event', id: it.ev.id, date: d })}>
-              <b>{it.ev.weekdays?.length ? '↻ ' : ''}{it.ev.title}</b>{!short && <span>{time}</span>}
+              <b>{it.ev.weekdays?.length ? '↻ ' : ''}{it.ev.title}</b>{!short && <span>{time}</span>}{loc(it.ev.location)}
               {handle}
             </button>
           );
@@ -104,7 +121,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
             style={{ ...style, ['--c' as string]: colorOf(data, b) }}
             onPointerDown={movable ? e => onItemDown(e, it, d, 'move') : undefined}
             onClick={() => onItemClick({ kind: 'block', id: b.id })}>
-            <b>{b.status === 'done' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}
+            <b>{b.status === 'done' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc(resolveExtras(data, b).location)}
             {movable && handle}
           </button>
         );

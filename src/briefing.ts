@@ -29,7 +29,7 @@ export function buildBriefing(data: Data, now: Now, issues: Issue[]): Briefing {
   const events = activeEvents(data, now.date);
   const blocks = data.blocks.filter(b => b.date === now.date && b.status === 'planned');
   const agenda: AgendaItem[] = [
-    ...events.map(e => ({ key: e.id, kind: 'event' as const, title: e.title, start: e.start, end: e.end, color: 'var(--event)' })),
+    ...events.map(e => ({ key: e.id, kind: 'event' as const, title: e.title, start: e.start, end: e.end, color: e.ext?.color ?? 'var(--event)' })),
     ...blocks.map(b => ({
       key: b.id, kind: 'block' as const, title: titleOf(data, b), start: b.start, end: b.end,
       color: b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color ?? 'var(--task)' : 'var(--task)',

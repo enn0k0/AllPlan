@@ -1,8 +1,22 @@
 export type ID = string;
 export type TimeWindow = 'any' | 'morning' | 'afternoon' | 'evening';
 
+/**
+ * Zusatzfelder für Apple Kalender (siehe server/CLIENT_CONTRACT.md). An einem Block überschreiben sie die Werte
+ * der Quelle (Ziel bzw. Aufgabe) – auch wenn sie leer sind: `location: ''` bzw. `alarms: []` heißt ausdrücklich
+ * „nichts“. Fehlt das Feld (undefined), gilt die Quelle.
+ */
+export interface CalendarExtras {
+  location?: string;
+  /** Mehrzeilig erlaubt. */
+  notes?: string;
+  url?: string;
+  /** Erinnerungen in Minuten vor Beginn, z. B. [10, 60]. */
+  alarms?: number[];
+}
+
 /** Fester Termin. Zeiten in Minuten ab Mitternacht. Entweder einmalig (date) oder wöchentlich (weekdays, 0 = Mo). */
-export interface FixedEvent {
+export interface FixedEvent extends CalendarExtras {
   id: ID;
   title: string;
   start: number;
@@ -23,7 +37,7 @@ export interface FixedEvent {
  * Wochenziel, z. B. „3 h Projekt“ (hours), „3× Sport“ (sessions) oder eine tägliche Routine (daily:
  * eine Einheit an jedem erlaubten Tag; target wird dann ignoriert).
  */
-export interface Goal {
+export interface Goal extends CalendarExtras {
   id: ID;
   title: string;
   kind: 'hours' | 'sessions' | 'daily';
@@ -46,7 +60,7 @@ export interface Goal {
   carryOver?: boolean;
 }
 
-export interface Task {
+export interface Task extends CalendarExtras {
   id: ID;
   title: string;
   minutes: number;
@@ -64,7 +78,7 @@ export interface Task {
 export type BlockStatus = 'planned' | 'done' | 'skipped' | 'missed';
 
 /** Vom Assistenten eingeplanter Zeitblock für ein Ziel oder eine Aufgabe. */
-export interface Block {
+export interface Block extends CalendarExtras {
   id: ID;
   weekStart: string;
   date: string;
@@ -83,6 +97,8 @@ export interface Settings {
   remindMin: number;
   /** Wochentage (0 = Mo), an denen keine Ziele und Aufgaben geplant werden. */
   freeDays?: number[];
+  /** Erinnerungen (min vorher), wenn weder Block noch Quelle `alarms` haben. */
+  defaultAlarms?: number[];
 }
 
 /** Urlaub/Abwesenheit: an diesen Tagen wird nichts automatisch geplant. */
@@ -97,14 +113,56 @@ export interface Absence {
   skipRecurring?: boolean;
 }
 
+/** Termin aus Apple Kalender (vom Server gelesen, nur lesbar). Format wie in server/CLIENT_CONTRACT.md. */
+export interface ExternalEvent {
+  /** eindeutig je Vorkommen und Tag: "<uid>|<Vorkommen-Schlüssel>|<date>" */
+  id: string;
+  /** UID des Termins (bei Serien für alle Vorkommen gleich) */
+  uid: string;
+  /** Anzeigename des Kalenders, z. B. "Privat" */
+  calendar: string;
+  calendarId: string;
+  /** Kalenderfarbe "#RRGGBB" */
+  color?: string;
+  title: string;
+  date: string;
+  start: number;
+  /** 1440 = bis Mitternacht */
+  end: number;
+  /** ganztägig: start 0, end 1440; blockiert die Planung nicht */
+  allDay: boolean;
+  location?: string;
+  notes?: string;
+  url?: string;
+  alarms?: number[];
+}
+
+/** Zusammenfassung einer archivierten Woche (Blöcke älter als 8 Wochen werden durch sie ersetzt). */
+export interface WeekSummary {
+  /** Montag der Woche, 'YYYY-MM-DD' */
+  weekStart: string;
+  /**
+   * Je Ziel (nur Ziele mit Blöcken in dieser Woche): erreicht (Einheiten bzw. Stunden wie goalProgress().done),
+   * das effektive Ziel der Woche (effectiveTarget, z. B. bei Urlaub gekürzt) und die erledigten Minuten.
+   */
+  goals: Record<ID, { done: number; target: number; minutes: number }>;
+  /** Je Aufgabe: erledigte Minuten (nur Aufgaben mit erledigten Blöcken). */
+  tasks: Record<ID, number>;
+}
+
 export interface Data {
-  version: 1;
+  /** Formatversion, siehe CURRENT_VERSION und migrate() in store.ts. */
+  version: 2;
   events: FixedEvent[];
   goals: Goal[];
   tasks: Task[];
   blocks: Block[];
   absences: Absence[];
   settings: Settings;
+  /** Archivierte Wochen (älter als 8 Wochen), aufsteigend nach weekStart. */
+  history: WeekSummary[];
+  /** Termine aus Apple Kalender; gehört dem Server (wird beim Speichern dort ignoriert). */
+  external?: ExternalEvent[];
 }
 
 export const WINDOWS: Record<TimeWindow, [number, number] | null> = {

@@ -3,6 +3,7 @@ import { eventsOn } from './scheduler';
 import { hasException, moveOccurrence, resetOccurrence, skipOccurrence } from './exceptions';
 import { fmtDay, hmToMin, minToHm, WEEKDAYS } from './time';
 import { Data, FixedEvent } from './types';
+import { ExtrasView } from './Details';
 
 interface Props {
   data: Data;
@@ -35,6 +36,7 @@ export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) 
         {' · '}{minToHm(occ.start)}–{minToHm(occ.end)}
         {changed ? ` · Ausnahme (Serie ${minToHm(ev.start)}–${minToHm(ev.end)})` : ''}
       </p>
+      <ExtrasView x={ev} />
       {weekly && !moving && (
         <div className="row">
           <button onClick={() => apply(d => skipOccurrence(d, ev.id, date))}>Nur diesen Termin absagen</button>
