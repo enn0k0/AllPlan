@@ -24,7 +24,7 @@ export function decodeEntities(s: string): string {
   return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (m, e: string) => {
     if (e[0] === '#') {
       const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
     }
     return ENT[e] ?? m;
   });
@@ -184,7 +184,7 @@ export interface EtagEntry {
 }
 
 /** Öffnende Tags der vier benötigten Elemente (beliebiges Präfix) samt direkt folgendem Text. */
-const ETAG_SCAN_RE = /<(?:[A-Za-z_][\w.-]*:)?(response|href|getetag|status)\b([^>]*)>([^<]*)/g;
+const ETAG_SCAN_RE = /<(?:[A-Za-z_][\w.-]*:)?(response|href|getetag|status)\b([^<>]*)>([^<]*)/g;
 
 /**
  * Sparsamer Leser für Multistatus-Antworten, die nur href + getetag enthalten (calendar-query bzw.

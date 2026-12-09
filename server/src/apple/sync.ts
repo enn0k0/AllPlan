@@ -222,7 +222,7 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
     if (!deps.appleId || !deps.applePassword) {
       throw new Error('APPLE_ID und APPLE_APP_PASSWORD sind nicht gesetzt (wrangler secret put …).');
     }
-    client = new CalDavClient(deps.http, { username: deps.appleId, password: deps.applePassword }, deps.budget ?? DEFAULT_BUDGET);
+    client = new CalDavClient(deps.http, { username: deps.appleId, password: deps.applePassword }, deps.budget ?? DEFAULT_BUDGET, deps.root ?? ICLOUD_ROOT);
     const today = todayIn(tz, now);
 
     // 1) Kalender entdecken, „AllPlan“ finden oder anlegen

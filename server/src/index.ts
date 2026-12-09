@@ -1,9 +1,9 @@
 /** AllPlan-API auf Cloudflare Workers + D1. */
 import type { Db } from './db';
 import { kvGet, kvSet, kvDelete } from './db';
-import { bearer, deleteSession, login, verifySession } from './auth';
+import { bearer, deleteSession, login, rateLimitKey, verifySession } from './auth';
 import { DOC_NAME_RE, isDataShape, isPlainObject, loadDoc, MAX_DOC_BYTES, PLANNER, saveDoc } from './doc';
-import { HttpFn, ICLOUD_ROOT, samePath, workerHttp } from './caldav/client';
+import { HttpFn, ICLOUD_ROOT, isICloudUrl, isLoopbackUrl, samePath, workerHttp } from './caldav/client';
 import type { Calendar } from './caldav/client';
 import { AppleSettings, DEFAULT_BUDGET, K, loadAppleSettings, runAppleSync, StoredStatus, SyncSummary } from './apple/sync';
 import { DEFAULT_PARSE_BUDGET } from './apple/read';
@@ -62,10 +62,10 @@ const caldavRoot = (env: Env) => {
   if (!u) return ICLOUD_ROOT;
   try {
     const url = new URL(u);
-    // Sicherheitsnetz: Die Apple-Zugangsdaten dürfen nur an iCloud oder an einen lokalen Test-Nachbau gehen.
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-    const icloud = url.protocol === 'https:' && (url.hostname === 'icloud.com' || url.hostname.endsWith('.icloud.com'));
-    return local || icloud ? url.toString() : ICLOUD_ROOT;
+    // Sicherheitsnetz: Die Apple-Zugangsdaten dürfen nur an iCloud (https) oder an einen lokalen Test-Nachbau gehen.
+    // Der CalDAV-Client prüft das zusätzlich bei jeder einzelnen Anfrage (auch nach Weiterleitungen).
+    if (url.username || url.password) return ICLOUD_ROOT;
+    return isLoopbackUrl(url) || isICloudUrl(url) ? url.toString() : ICLOUD_ROOT;
   } catch {
     return ICLOUD_ROOT;
   }
@@ -101,12 +101,31 @@ class HttpError extends Error {
   }
 }
 
-/** Liest einen JSON-Body mit Größenlimit. */
+/**
+ * Liest einen JSON-Body mit Größenlimit. Gelesen wird stückweise, damit auch ein Body ohne (oder mit falschem)
+ * Content-Length nicht vollständig in den Speicher geladen wird.
+ */
 async function readJson(req: Request, limit = 16_384): Promise<unknown> {
   const len = Number(req.headers.get('Content-Length') ?? '0');
   if (len > limit) throw new HttpError(413, 'Anfrage zu groß.');
-  const buf = await req.arrayBuffer();
-  if (buf.byteLength > limit) throw new HttpError(413, 'Anfrage zu groß.');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (req.body) {
+    const reader = req.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel().catch(() => {});
+        throw new HttpError(413, 'Anfrage zu groß.');
+      }
+      chunks.push(value);
+    }
+  }
+  const buf = new Uint8Array(size);
+  let off = 0;
+  for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
   try {
     return JSON.parse(new TextDecoder().decode(buf));
   } catch {
@@ -138,7 +157,8 @@ export function createApp(opts: { http?: HttpFn; now?: () => number } = {}) {
       method: 'POST', path: '/api/login', auth: false,
       handler: async ({ req, env }) => {
         const body = (await readJson(req)) as { password?: unknown } | null;
-        const ip = req.headers.get('CF-Connecting-IP') ?? 'unbekannt';
+        // CF-Connecting-IP setzt Cloudflare selbst (vom Client nicht fälschbar); IPv6 je /64 zusammengefasst.
+        const ip = rateLimitKey(req.headers.get('CF-Connecting-IP'));
         const r = await login(env.DB, env.APP_PASSWORD, body?.password, ip, now());
         return r.ok ? json({ token: r.token }) : fail(r.status, r.error);
       },

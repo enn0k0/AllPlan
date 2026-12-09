@@ -69,6 +69,9 @@ export function unescapeText(v: string): string {
   return v.replace(/\\([nN,;\\])/g, (_, c: string) => (c === 'n' || c === 'N' ? '\n' : c));
 }
 
+/** Höchste erlaubte Verschachtelungstiefe von Komponenten (VCALENDAR › VEVENT › VALARM = 3). */
+export const MAX_DEPTH = 16;
+
 /** Parst einen iCalendar-Text; liefert die Wurzelkomponenten (meist ein VCALENDAR). */
 export function parseIcs(text: string): Component[] {
   const roots: Component[] = [];
@@ -76,6 +79,9 @@ export function parseIcs(text: string): Component[] {
   for (const line of unfold(text)) {
     const p = parseLine(line);
     if (p.name === 'BEGIN') {
+      // Echte Kalender sind höchstens 3–4 Ebenen tief; tiefere Verschachtelung ist manipuliert und würde das
+      // Zurücksuchen bei END sowie rekursive Auswertungen teuer machen.
+      if (stack.length >= MAX_DEPTH) throw new Error('iCalendar-Daten zu tief verschachtelt');
       const c: Component = { name: p.value.trim().toUpperCase(), props: [], components: [] };
       if (stack.length) stack[stack.length - 1].components.push(c);
       else roots.push(c);
@@ -83,8 +89,9 @@ export function parseIcs(text: string): Component[] {
     } else if (p.name === 'END') {
       const want = p.value.trim().toUpperCase();
       // Tolerant gegenüber fehlerhafter Verschachtelung: bis zur passenden Komponente zurück.
-      const idx = stack.map(c => c.name).lastIndexOf(want);
-      if (idx >= 0) stack.length = idx;
+      for (let k = stack.length - 1; k >= 0; k--) {
+        if (stack[k].name === want) { stack.length = k; break; }
+      }
     } else if (stack.length) {
       stack[stack.length - 1].props.push(p);
     }

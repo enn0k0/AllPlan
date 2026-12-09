@@ -75,6 +75,23 @@ export async function recordFailure(db: Db, ip: string, now = Date.now()): Promi
   ]);
 }
 
+/**
+ * Schlüssel für das Rate-Limit. IPv4: die Adresse. IPv6: nur das /64-Präfix – ein Anschluss bekommt meist ein
+ * ganzes /64 (2^64 Adressen); je Adresse zu zählen, ließe sich durch Adresswechsel beliebig umgehen.
+ */
+export function rateLimitKey(ip: string | null | undefined): string {
+  const a = (ip ?? '').trim().toLowerCase();
+  if (!a) return 'unbekannt';
+  if (!a.includes(':')) return a;
+  if (/^::ffff:\d+\.\d+\.\d+\.\d+$/.test(a)) return a.slice(7); // IPv4 in IPv6-Schreibweise
+  const [head, tail = ''] = a.split('::');
+  const h = head ? head.split(':') : [];
+  const t = a.includes('::') && tail ? tail.split(':') : [];
+  const groups = a.includes('::') ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : h;
+  if (groups.length !== 8 || !groups.every(g => /^[0-9a-f]{1,4}$/.test(g))) return a;
+  return `${groups.slice(0, 4).map(g => g.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
+
 export type LoginResult = { ok: true; token: string } | { ok: false; status: 401 | 429 | 500; error: string };
 
 export async function login(db: Db, expected: string | undefined, password: unknown, ip: string, now = Date.now()): Promise<LoginResult> {

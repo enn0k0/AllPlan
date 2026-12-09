@@ -25,18 +25,33 @@ const WINDOWS_TZ: Record<string, string> = {
   'UTC': 'UTC',
 };
 
+/** Ergebnisse von resolveTzid (Intl-Prüfungen sind teuer, auch die fehlschlagenden). */
+const tzidCache = new Map<string, string>();
+const MAX_TZID_LENGTH = 200;
+
 /** Wandelt eine TZID in eine IANA-Zone um; unbekannte Werte fallen auf die Standardzone zurück. */
 export function resolveTzid(tzid: string, fallback: string): string {
   const t = tzid.trim();
   if (WINDOWS_TZ[t]) return WINDOWS_TZ[t];
-  if (isValidTimeZone(t)) return t;
-  // z. B. "/freeassociation.sourceforge.net/Tzfile/Europe/Berlin" → hinterste gültige Teilfolge
-  const parts = t.split('/').filter(Boolean);
-  for (let i = 0; i < parts.length; i++) {
-    const cand = parts.slice(i).join('/');
-    if (cand.includes('/') && isValidTimeZone(cand)) return cand;
+  // Überlange (manipulierte) TZIDs gar nicht erst prüfen – jede Prüfung kostet Rechenzeit
+  if (t.length > MAX_TZID_LENGTH) return fallback;
+  const key = `${t}\u0000${fallback}`;
+  const hit = tzidCache.get(key);
+  if (hit !== undefined) return hit;
+  let out = fallback;
+  if (isValidTimeZone(t)) out = t;
+  else {
+    // z. B. "/freeassociation.sourceforge.net/Tzfile/Europe/Berlin" → hinterste gültige Teilfolge
+    // (IANA-Namen haben höchstens drei Teile, z. B. America/Argentina/Buenos_Aires)
+    const parts = t.split('/').filter(Boolean);
+    for (let i = Math.max(0, parts.length - 3); i < parts.length; i++) {
+      const cand = parts.slice(i).join('/');
+      if (cand.includes('/') && isValidTimeZone(cand)) { out = cand; break; }
+    }
   }
-  return fallback;
+  if (tzidCache.size > 500) tzidCache.clear();
+  tzidCache.set(key, out);
+  return out;
 }
 
 /** Parst einen einzelnen DATE- oder DATE-TIME-Wert. */
@@ -75,7 +90,15 @@ export interface RRule {
 }
 
 const WD: Record<string, number> = { MO: 0, TU: 1, WE: 2, TH: 3, FR: 4, SA: 5, SU: 6 };
-const nums = (s: string) => s.split(',').map(x => parseInt(x, 10)).filter(x => !Number.isNaN(x));
+/** Obergrenze für Einträge je BY…-Liste (Schutz vor künstlich aufgeblähten Regeln). */
+const MAX_BY = 64;
+/** Ganze Zahlen aus einer Komma-Liste, nur im Bereich [-max, max] ohne 0, ohne Doppelte. */
+const nums = (s: string, max: number) =>
+  [...new Set(s.split(',').map(x => parseInt(x, 10)).filter(x => Number.isInteger(x) && x !== 0 && Math.abs(x) <= max))].slice(0, MAX_BY);
+
+/** Größte erlaubte INTERVAL-/COUNT-Werte; größere Werte sind sinnlos und werden gekappt. */
+const MAX_INTERVAL = 100_000;
+const MAX_COUNT = 1_000_000;
 
 export function parseRRule(value: string, defaultTz: string): RRule | null {
   const map: Record<string, string> = {};
@@ -85,19 +108,26 @@ export function parseRRule(value: string, defaultTz: string): RRule | null {
   }
   const freq = map.FREQ?.toUpperCase();
   if (freq !== 'DAILY' && freq !== 'WEEKLY' && freq !== 'MONTHLY' && freq !== 'YEARLY') return null;
-  const r: RRule = { freq, interval: Math.max(1, parseInt(map.INTERVAL ?? '1', 10) || 1), wkst: WD[map.WKST?.toUpperCase() ?? 'MO'] ?? 0 };
-  if (map.COUNT) r.count = Math.max(0, parseInt(map.COUNT, 10) || 0);
+  const interval = Math.min(MAX_INTERVAL, Math.max(1, parseInt(map.INTERVAL ?? '1', 10) || 1));
+  const r: RRule = { freq, interval, wkst: WD[map.WKST?.toUpperCase() ?? 'MO'] ?? 0 };
+  if (map.COUNT) r.count = Math.min(MAX_COUNT, Math.max(0, parseInt(map.COUNT, 10) || 0));
   if (map.UNTIL) r.until = parseDateValue(map.UNTIL, {}, defaultTz) ?? undefined;
   if (map.BYDAY) {
+    const seen = new Set<string>();
     r.byDay = [];
     for (const t of map.BYDAY.split(',')) {
       const m = /^([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$/i.exec(t.trim());
-      if (m) r.byDay.push({ n: m[1] ? parseInt(m[1], 10) : 0, wd: WD[m[2].toUpperCase()] });
+      if (!m) continue;
+      const e = { n: m[1] ? parseInt(m[1], 10) : 0, wd: WD[m[2].toUpperCase()] };
+      const k = `${e.n}${e.wd}`;
+      if (seen.has(k) || r.byDay.length >= MAX_BY) continue;
+      seen.add(k);
+      r.byDay.push(e);
     }
   }
-  if (map.BYMONTHDAY) r.byMonthDay = nums(map.BYMONTHDAY);
-  if (map.BYMONTH) r.byMonth = nums(map.BYMONTH);
-  if (map.BYSETPOS) r.bySetPos = nums(map.BYSETPOS);
+  if (map.BYMONTHDAY) r.byMonthDay = nums(map.BYMONTHDAY, 31);
+  if (map.BYMONTH) r.byMonth = nums(map.BYMONTH, 12).filter(x => x > 0);
+  if (map.BYSETPOS) r.bySetPos = nums(map.BYSETPOS, 366);
   return r;
 }
 
@@ -117,9 +147,10 @@ function monthDays(y: number, m: number, r: RRule, startDay: { d: number }): num
     if (r.byDay?.length) days = days.filter(d => r.byDay!.some(b => b.wd === wdOf(d)));
   } else if (r.byDay?.length) {
     days = [];
+    const byWd: number[][] = [[], [], [], [], [], [], []];
+    for (let d = first; d < first + dim; d++) byWd[wdOf(d)].push(d);
     for (const b of r.byDay) {
-      const all: number[] = [];
-      for (let d = first; d < first + dim; d++) if (wdOf(d) === b.wd) all.push(d);
+      const all = byWd[b.wd];
       if (b.n === 0) days.push(...all);
       else {
         const pick = b.n > 0 ? all[b.n - 1] : all[all.length + b.n];
@@ -139,10 +170,11 @@ function yearDays(y: number, r: RRule, start: { m: number; d: number }): number[
   if (!r.byMonth?.length && r.byDay?.some(b => b.n !== 0) && !r.byMonthDay?.length) {
     const first = dayNumber(y, 1, 1);
     const last = dayNumber(y, 12, 31);
+    const byWd: number[][] = [[], [], [], [], [], [], []];
+    for (let d = first; d <= last; d++) byWd[wdOf(d)].push(d);
     const out: number[] = [];
     for (const b of r.byDay!) {
-      const all: number[] = [];
-      for (let d = first; d <= last; d++) if (wdOf(d) === b.wd) all.push(d);
+      const all = byWd[b.wd];
       if (b.n === 0) out.push(...all);
       else {
         const pick = b.n > 0 ? all[b.n - 1] : all[all.length + b.n];
@@ -162,6 +194,7 @@ function yearDays(y: number, r: RRule, start: { m: number; d: number }): number[
 }
 
 function applySetPos(days: number[], setPos?: number[]): number[] {
+  if (!setPos?.length && days.length <= 1) return days;
   const sorted = [...new Set(days)].sort((a, b) => a - b);
   if (!setPos?.length) return sorted;
   const out: number[] = [];
@@ -384,6 +417,7 @@ function masterOccurrences(ev: Component, tz: string, fromDay: number, toDay: nu
   const days = expandDays(rule, startDay, toDay + 1, isPastUntil, fromDay - spanDays - 1);
   for (const d of days) {
     if (d + spanDays + 1 < fromDay) continue;
+    if (occ.length >= MAX_ENTRIES) break; // nur bei manipulierten Serien (z. B. tägliche Termine über Jahrhunderte)
     if (st.allDay) push({ allDay: true, day: d });
     else {
       const f = fromDayNumber(d);
@@ -392,6 +426,9 @@ function masterOccurrences(ev: Component, tz: string, fromDay: number, toDay: nu
   }
   return occ;
 }
+
+/** Höchstens so viele Tageseinträge erzeugt eine Auswertung (Lesefenster ≈ 130 Tage). */
+export const MAX_ENTRIES = 2000;
 
 /**
  * Alle VEVENTs eines oder mehrerer Kalenderobjekte (gleiche UID = Serie + Overrides)
@@ -417,7 +454,10 @@ export function eventsFromComponents(
   }
 
   const out: ExternalEvent[] = [];
+  /** Obergrenze für Tageseinträge je Aufruf (eine Ressource): schützt Rechenzeit und Größe des Datendokuments. */
+  const full = () => out.length >= MAX_ENTRIES;
   for (const [uid, comps] of byUid) {
+    if (full()) break;
     const masters = comps.filter(c => !prop(c, 'RECURRENCE-ID'));
     const overrides = comps.filter(c => prop(c, 'RECURRENCE-ID'));
     const overridden = new Set<string>();
@@ -437,6 +477,7 @@ export function eventsFromComponents(
     }
 
     for (const o of occs) {
+      if (full()) break;
       const info = eventInfo(o.ev);
       const base = {
         uid, calendar: opts.calendar, calendarId: opts.calendarId,
@@ -461,8 +502,11 @@ export function eventsFromComponents(
         out.push({ id: `${uid}|${o.key}|${p.date}`, ...base, date: p.date, start: p.min, end: p.min, allDay: false });
         continue;
       }
-      let cur = o.startMs;
-      while (cur < o.endMs) {
+      // Nur den Teil im Fenster zerlegen: ein (manipulierter) Termin über Jahrhunderte darf nicht Tag für Tag
+      // durchlaufen werden. winStart/winEnd sind Tagesgrenzen in tz, die Zerlegung bleibt also gleich.
+      let cur = Math.max(o.startMs, winStart);
+      const stop = Math.min(o.endMs, winEnd);
+      while (cur < stop) {
         const p = toDateMin(cur, tz);
         const nextDay = dayStartUtc(addDays(p.date, 1), tz);
         const segEnd = Math.min(o.endMs, nextDay);

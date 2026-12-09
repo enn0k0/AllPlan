@@ -7,7 +7,7 @@ const enc = new TextEncoder();
 
 /** TEXT-Escapes nach RFC 5545 3.3.11. */
 export function escapeText(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n');
+  return s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n');
 }
 
 /** Faltet eine Inhaltszeile auf höchstens 75 Oktette je Zeile, ohne UTF-8-Zeichen zu zerteilen. */
@@ -88,9 +88,15 @@ export function blockTitle(data: Data, b: Block): string {
   return b.status === 'done' ? `✓ ${t}` : t;
 }
 
+/** Erinnerungen höchstens so viele Minuten vorher (4 Wochen) und höchstens so viele je Termin. */
+const MAX_ALARM_MIN = 40_320;
+const MAX_ALARMS = 10;
+
 const cleanAlarms = (a: unknown): number[] | undefined =>
   Array.isArray(a)
-    ? [...new Set(a.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0).map(Math.round))].sort((x, y) => x - y)
+    ? [...new Set(a.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= MAX_ALARM_MIN).map(Math.round))]
+      .sort((x, y) => x - y)
+      .slice(0, MAX_ALARMS)
     : undefined;
 
 /** Wirksame Zusatzangaben: Block-Feld vor Quelle; Erinnerungen notfalls aus settings.defaultAlarms. */
@@ -120,7 +126,8 @@ export interface BlockIcs {
   stable: string;
 }
 
-export const blockUid = (blockId: string) => `allplan-${blockId}`;
+/** UID des Kalenderobjekts; Steuerzeichen (Zeilenumbrüche) werden entfernt, damit keine Zeilen eingeschleust werden. */
+export const blockUid = (blockId: string) => `allplan-${String(blockId).replace(/[\x00-\x1f\x7f]/g, '')}`;
 
 /**
  * Erzeugt das VCALENDAR für einen Block. `extras` sind unveränderte Rohzeilen fremder Eigenschaften
@@ -139,7 +146,7 @@ export function blockToIcs(data: Data, b: Block, tz: string, opts: { now?: numbe
   ];
   if (x.location) ev.push(`LOCATION:${escapeText(x.location)}`);
   if (x.notes) ev.push(`DESCRIPTION:${escapeText(x.notes)}`);
-  if (x.url) ev.push(`URL:${x.url.replace(/[\r\n]/g, '')}`);
+  if (x.url) ev.push(`URL:${x.url.replace(/[\x00-\x1f\x7f]/g, '')}`);
   ev.push(`X-ALLPLAN-BLOCK:${escapeText(b.id)}`);
   ev.push(...(opts.extras ?? []));
   for (const m of x.alarms ?? []) {

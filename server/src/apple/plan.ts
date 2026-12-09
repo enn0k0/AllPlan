@@ -36,11 +36,29 @@ export interface Desired {
 export const writeWindow = (today: string) => ({ from: addDays(today, -WRITE_PAST_DAYS), to: addDays(today, WRITE_FUTURE_DAYS) });
 export const readWindow = (today: string) => ({ from: addDays(today, -READ_PAST_DAYS), to: addDays(today, READ_FUTURE_DAYS) });
 
+/** Block-IDs, die als Dateiname und UID in iCloud landen (App: UUIDs bzw. Base36). */
+const BLOCK_ID_RE = /^[A-Za-z0-9_.-]{1,128}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Nur wohlgeformte Blöcke werden geschrieben: Die Daten kommen vom Client und landen als ICS-Zeilen und
+ * Dateinamen in iCloud (keine Zeilenumbrüche o. Ä. in UID/DTSTART, keine absurden Zeiten).
+ */
+export function isWritableBlock(b: Block): boolean {
+  return (
+    typeof b?.id === 'string' && BLOCK_ID_RE.test(b.id) &&
+    typeof b.date === 'string' && DATE_RE.test(b.date) &&
+    Number.isInteger(b.start) && b.start >= 0 && b.start < 1440 &&
+    Number.isInteger(b.end) && b.end >= 0 && b.end <= 2880 &&
+    !!b.source && typeof b.source === 'object' && typeof b.source.id === 'string'
+  );
+}
+
 /** Blöcke, die im Kalender „AllPlan“ stehen sollen. */
 export function blocksToWrite(data: Data, today: string): Block[] {
   const w = writeWindow(today);
-  return (data.blocks ?? []).filter(
-    b => (b.status === 'planned' || b.status === 'done') && b.date >= w.from && b.date <= w.to && typeof b.start === 'number' && typeof b.end === 'number',
+  return (Array.isArray(data.blocks) ? data.blocks : []).filter(
+    b => (b?.status === 'planned' || b?.status === 'done') && isWritableBlock(b) && b.date >= w.from && b.date <= w.to,
   );
 }
 

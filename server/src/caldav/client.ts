@@ -47,6 +47,31 @@ export interface CalObject {
 
 export const ICLOUD_ROOT = 'https://caldav.icloud.com/';
 
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** https und Host icloud.com bzw. *.icloud.com (auch mit Port, z. B. p42-caldav.icloud.com:443). */
+export function isICloudUrl(u: URL): boolean {
+  const h = u.hostname.toLowerCase();
+  return u.protocol === 'https:' && (h === 'icloud.com' || h.endsWith('.icloud.com'));
+}
+
+export const isLoopbackUrl = (u: URL) => (u.protocol === 'http:' || u.protocol === 'https:') && LOOPBACK.has(u.hostname.toLowerCase());
+
+/**
+ * Wohin die Apple-Zugangsdaten gehen dürfen: immer nur zu iCloud (https). Ist der Einstieg selbst ein lokaler
+ * Test-Nachbau (Entwicklung, APPLE_CALDAV_URL), zusätzlich zu lokalen Adressen (localhost, 127.0.0.1, [::1]).
+ */
+export function credentialTarget(root: string): (url: string) => boolean {
+  let local = false;
+  try { local = isLoopbackUrl(new URL(root)); } catch { /* ungültig → nur iCloud */ }
+  return url => {
+    let u: URL;
+    try { u = new URL(url); } catch { return false; }
+    if (u.username || u.password) return false;
+    return isICloudUrl(u) || (local && isLoopbackUrl(u));
+  };
+}
+
 function b64(s: string): string {
   const bytes = new TextEncoder().encode(s);
   let bin = '';
@@ -64,12 +89,17 @@ export class CalDavClient {
   private readonly auth: string;
   requests = 0;
 
+  /** Prüft vor jeder Anfrage (auch nach Weiterleitungen und bei URLs aus Server-Antworten) das Ziel. */
+  private readonly allowed: (url: string) => boolean;
+
   constructor(
     private readonly http: HttpFn,
     creds: { username: string; password: string },
     private readonly budget = Infinity,
+    root = ICLOUD_ROOT,
   ) {
     this.auth = `Basic ${b64(`${creds.username}:${creds.password}`)}`;
+    this.allowed = credentialTarget(root);
   }
 
   get remaining() {
@@ -80,6 +110,11 @@ export class CalDavClient {
   async request(method: string, url: string, opts: { headers?: Record<string, string>; body?: string } = {}) {
     let current = url;
     for (let hop = 0; hop <= 5; hop++) {
+      // Nie Zugangsdaten an fremde Hosts schicken – auch nicht, wenn iCloud (oder ein manipulierter Upstream)
+      // per Weiterleitung, calendar-home-set oder href dorthin verweist.
+      if (!this.allowed(current)) {
+        throw new CalDavError(`Unzulässiges Ziel für den Kalenderzugriff (nur iCloud über https): ${safeOrigin(current)}`, 0, current);
+      }
       if (this.requests >= this.budget) throw new BudgetError('Kontingent an Netzwerkanfragen für diesen Lauf erschöpft');
       this.requests++;
       const headers: Record<string, string> = { Authorization: this.auth, 'User-Agent': 'AllPlan/1.0', ...opts.headers };
@@ -249,6 +284,11 @@ export class CalDavClient {
   }
 }
 
+/** Nur Schema und Host – für Fehlermeldungen (kein Pfad, keine Zugangsdaten). */
+function safeOrigin(url: string): string {
+  try { return new URL(url).origin; } catch { return '(ungültige Adresse)'; }
+}
+
 function firstProp(rs: DavResponse[], ns: string, local: string) {
   for (const r of rs) {
     const p = getProp(r, ns, local);
@@ -276,7 +316,9 @@ export function calendarsFromMultistatus(responses: DavResponse[], baseUrl: stri
     const name = textContent(getProp(r, NS.DAV, 'displayname')).trim() || decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() ?? '');
     const cal: Calendar = { url, name, components: components.length ? components : ['VEVENT'] };
     const color = textContent(getProp(r, NS.APPLE, 'calendar-color')).trim();
-    if (color) cal.color = color.length === 9 && color.startsWith('#') ? color.slice(0, 7) : color;
+    // Nur echte Hex-Farben übernehmen – der Wert landet in der App in CSS (z. B. kein url(…) zum Nachladen).
+    const hex = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/.test(color) ? color.slice(0, 7) : undefined;
+    if (hex) cal.color = hex;
     const ctag = textContent(getProp(r, NS.CS, 'getctag')).trim();
     if (ctag) cal.ctag = ctag;
     out.push(cal);

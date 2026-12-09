@@ -105,6 +105,12 @@ npx wrangler secret put APPLE_APP_PASSWORD  # das app-spezifische Passwort aus S
 
 > Falls der Worker noch nicht existiert, fragt Wrangler, ob er ihn anlegen soll – mit „Yes“ bestätigen.
 
+> **Wichtig – `APP_PASSWORD` stark wählen:** Die Worker-Adresse ist öffentlich erreichbar, und das Passwort ist der
+> einzige Schutz deiner Daten (und indirekt deines Kalenders). Das Rate-Limit bremst Rateversuche nur je Anschluss
+> (IPv4-Adresse bzw. IPv6-/64-Netz); wer viele Adressen hat, kann es umgehen. Nimm deshalb **mindestens 20 zufällige
+> Zeichen** – am einfachsten erzeugt mit `openssl rand -base64 24` – und speichere es in deinem Passwort-Manager.
+> Ein Wort, ein Name oder ein Passwort, das du anderswo benutzt, ist nicht geeignet.
+
 ## Schritt 6: Deployen
 
 ```bash
@@ -148,7 +154,8 @@ Ohne fertige App kannst du den Server auch per `curl` bedienen – siehe [CLIENT
 ## Automatisch deployen mit GitHub Actions (optional)
 
 Die Datei `.github/workflows/deploy-server.yml` testet den Server bei jedem Push, der `server/` ändert, und
-deployt ihn, **wenn** folgende Repository-Secrets gesetzt sind
+deployt ihn – nur von den Branches `main` und `claude/eloquent-archimedes-xkyavp` (dieselben wie für die App in
+`pages.yml`), nie von anderen Branches – **wenn** folgende Repository-Secrets gesetzt sind
 (GitHub → Repository → Settings → Secrets and variables → Actions):
 
 | Name | Art | Inhalt |
@@ -220,7 +227,15 @@ setzen; ohne Bezahltarif hilft ein kleineres `PARSE_BUDGET` (z. B. `50`) oder we
   dein Apple-Konto, deine Zahlungsdaten oder iCloud Drive.
 - Das **AllPlan-Passwort** wird nie gespeichert; die App erhält nach der Anmeldung ein zufälliges Token, von dem
   der Server nur einen SHA-256-Hash speichert. Tokens laufen nach 90 Tagen ab. Nach 10 Fehlversuchen pro Stunde
-  wird eine IP-Adresse für die Anmeldung gesperrt.
+  wird eine IP-Adresse (bei IPv6 das ganze /64-Netz) für die Anmeldung gesperrt. Die App speichert das Token im
+  `localStorage` des Browsers; eine Content-Security-Policy (meta-Tag im Build, siehe `vite.config.ts`) verhindert,
+  dass eingeschleuste Skripte laufen und es auslesen könnten.
+- Die Apple-Zugangsdaten schickt der Server **nur an iCloud** (`https://*.icloud.com`) – auch wenn eine Antwort
+  per Weiterleitung oder absoluter Adresse auf einen anderen Host verweist (die Anfrage wird dann abgebrochen).
+  `APPLE_CALDAV_URL` ist nur für lokale Tests gedacht und akzeptiert ausschließlich iCloud oder localhost.
+- Fremde Termine (z. B. Einladungen mit manipuliertem Inhalt) werden mit festen Obergrenzen ausgewertet
+  (Verschachtelung, Wiederholungsregeln, Einträge je Termin), damit ein einzelner Termin den Abgleich nicht
+  lahmlegen kann; Titel, Ort und Notiz zeigt die App nur als Text, Links nur mit `http(s)://`.
 - Deine **Planer-Daten** und die gelesenen Kalendertermine liegen in deiner D1-Datenbank bei Cloudflare
   (verschlüsselt auf dem Datenträger). Nur Anfragen mit gültigem Token dürfen sie lesen; Browser-Anfragen sind
   nur von den in `ALLOWED_ORIGINS` eingetragenen Adressen erlaubt.
