@@ -97,6 +97,10 @@ describe('SyncClient', () => {
     expect(normalizeServerUrl('http://localhost:8787/api/')).toBe('http://localhost:8787');
     expect(() => normalizeServerUrl('')).toThrow(/Server-Adresse/);
     expect(() => normalizeServerUrl('http://')).toThrow(/ungültig/);
+    expect(normalizeServerUrl('http://127.0.0.1:8787')).toBe('http://127.0.0.1:8787');
+    // kein Klartext-Passwort über das Netz und keine Zugangsdaten in der Adresse
+    expect(() => normalizeServerUrl('http://allplan.example.workers.dev')).toThrow(/https/);
+    expect(() => normalizeServerUrl('https://a:b@allplan.example.workers.dev')).toThrow(/Zugangsdaten/);
   });
 
   it('Login mit falschem Passwort zeigt die Meldung des Servers und speichert nichts', async () => {

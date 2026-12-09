@@ -160,6 +160,11 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
   A.on('response', r => { if (r.url().startsWith(WORKER)) responses.A.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`); });
   B.on('response', r => { if (r.url().startsWith(WORKER)) responses.B.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`); });
   for (const [n, p] of [['A', A], ['B', B]]) p.on('pageerror', e => log(`  [${n} pageerror] ${e.message}`));
+  // Verstöße gegen die Content-Security-Policy (meta-Tag im Build) sammeln – am Ende darf es keine geben
+  const cspViolations = [];
+  for (const [n, p] of [['A', A], ['B', B]]) {
+    p.on('console', m => { if (/Content Security Policy/i.test(m.text())) cspViolations.push(`${n}: ${m.text()}`); });
+  }
   await A.goto(APP_URL);
   await B.goto(APP_URL);
   TOKEN = (await api(WORKER, 'POST', '/api/login', { password: PW })).json.token;
@@ -428,6 +433,14 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await waitFor(async () => (await fakeLogLen()) > n0, 'Cron fragt den Nachbau an', 15000);
     const st = await waitFor(async () => { const s = (await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json; return s.lastError === null && s.lastSync && s; }, 'Status nach Cron');
     return `lastSync ${st.lastSync}`;
+  });
+
+  await step('CSP: Content-Security-Policy aktiv, keine Verstöße', async () => {
+    const meta = await A.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
+    assert(meta && meta.includes("script-src 'self'"), 'CSP-meta-Tag fehlt');
+    assert(!cspViolations.length, cspViolations.join('\n'));
+    const sw = await A.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()));
+    return `Service Worker registriert: ${sw}`;
   });
 
   if (VERBOSE) log('\nAnfragen A:', responses.A.join('\n'), '\nAnfragen B:', responses.B.join('\n'));

@@ -1,5 +1,7 @@
 name: Server testen und deployen
 
+# Tests laufen bei jedem Push (alle Branches); deployt wird nur von den Branches, von denen auch die App
+# veröffentlicht wird (siehe pages.yml) – nie von Feature-Branches. Pull Requests aus Forks lösen nichts aus.
 on:
   push:
     paths:
@@ -22,6 +24,8 @@ jobs:
         working-directory: server
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -36,6 +40,7 @@ jobs:
       # Deploy nur, wenn das Secret CLOUDFLARE_API_TOKEN gesetzt ist – sonst endet der Job hier grün.
       - name: Deploy-Voraussetzungen prüfen
         id: check
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/eloquent-archimedes-xkyavp'
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           D1_ID: ${{ vars.D1_DATABASE_ID }}
@@ -57,7 +62,7 @@ jobs:
 
       - name: D1-Migrationen anwenden
         if: steps.check.outputs.deploy == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0 (Commit fest, da die Action das API-Token sieht)
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -66,7 +71,7 @@ jobs:
 
       - name: Worker deployen
         if: steps.check.outputs.deploy == 'true'
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0 (Commit fest, da die Action das API-Token sieht)
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

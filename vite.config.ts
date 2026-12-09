@@ -1,12 +1,44 @@
-import { defineConfig } from 'vite';
+import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+
+/**
+ * Content-Security-Policy für den Build (GitHub Pages kann keine HTTP-Header setzen → meta-Tag). Nur im Build,
+ * weil der Entwicklungsserver Inline-Skripte (React Refresh) braucht.
+ * - script-src 'self': kein Inline-Skript, kein eval – eingeschleustes HTML (z. B. aus einem Kalendertitel) könnte
+ *   kein Skript ausführen, selbst wenn es irgendwo als HTML statt als Text landen sollte.
+ * - connect-src https: – die Server-Adresse gibt der Nutzer selbst ein (workers.dev oder eigene Domain);
+ *   http nur für lokale Tests.
+ * - style-src 'unsafe-inline': React setzt style-Attribute (Farben, Positionen); Stile können kein Skript ausführen.
+ * frame-ancestors wirkt im meta-Tag nicht (nur als HTTP-Header).
+ */
+export const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+  "frame-src 'none'",
+].join('; ');
+
+const csp = (): Plugin => ({
+  name: 'allplan-csp',
+  apply: 'build',
+  transformIndexHtml: html => html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
+});
 
 // base './' damit die App auch unter einem Unterpfad (z. B. GitHub Pages) läuft
 export default defineConfig({
   base: './',
   plugins: [
     react(),
+    csp(),
     VitePWA({
       // Neue Versionen erst nach Bestätigung aktivieren (Hinweis in src/pwa.ts)
       registerType: 'prompt',

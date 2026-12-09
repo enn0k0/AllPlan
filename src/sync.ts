@@ -86,13 +86,22 @@ export function errorText(e: unknown): string {
   return e instanceof Error && e.message ? e.message : 'Unbekannter Fehler.';
 }
 
-/** Server-Adresse vereinheitlichen: https:// ergänzen, abschließende Schrägstriche und /api entfernen. */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+
+/**
+ * Server-Adresse vereinheitlichen: https:// ergänzen, abschließende Schrägstriche und /api entfernen.
+ * Unverschlüsseltes http:// nur für lokale Tests (localhost) – sonst gingen Passwort und Token im Klartext übers Netz.
+ */
 export function normalizeServerUrl(s: string): string {
   let t = s.trim();
   if (!t) throw new Error('Bitte die Server-Adresse eingeben.');
   if (!/^https?:\/\//i.test(t)) t = `https://${t}`;
   let u: URL;
   try { u = new URL(t); } catch { throw new Error('Die Server-Adresse ist ungültig.'); }
+  if (u.username || u.password) throw new Error('Die Server-Adresse darf keine Zugangsdaten enthalten.');
+  if (u.protocol === 'http:' && !LOCAL_HOSTS.has(u.hostname)) {
+    throw new Error('Die Server-Adresse muss mit https:// beginnen (http:// nur für localhost).');
+  }
   return `${u.origin}${u.pathname}`.replace(/\/+$/, '').replace(/\/api$/, '');
 }
 
