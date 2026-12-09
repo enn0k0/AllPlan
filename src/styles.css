@@ -186,3 +186,16 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
 .exc li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .exc li.old { opacity: .55; }
 .exc li button { margin-left: auto; padding: 2px 8px; font-size: 12px; }
+
+/* Urlaub und Abwesenheit */
+.day.absent {
+  background-image: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px var(--h)),
+    repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 9%, transparent) 0 6px, transparent 6px 14px);
+}
+.dh.absent { background: color-mix(in srgb, var(--warn) 7%, var(--surface)); }
+.dh .abs { display: block; font-size: 11px; color: var(--warn); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.absence-line { color: var(--warn); }
+.quick-preview.k-absence { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); }
+.absences { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 4px; }
+.absences .form { margin-top: 12px; }
+.abs-check { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }

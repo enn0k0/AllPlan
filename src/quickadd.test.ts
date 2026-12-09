@@ -179,3 +179,42 @@ describe('Vorschau und Übernehmen', () => {
     expect(d.tasks[0]).toMatchObject({ id: 't1', title: 'Bericht' });
   });
 });
+
+describe('Abwesenheit', () => {
+  const abs = (s: string) => {
+    const r = p(s);
+    expect(r?.kind, s).toBe('absence');
+    return (r as Extract<QuickResult, { kind: 'absence' }>).item;
+  };
+  it('Zeitraum mit Bindestrich über den Jahreswechsel', () => {
+    expect(abs('Urlaub 20.12.-3.1.')).toEqual({ title: 'Urlaub', from: '2026-12-20', to: '2027-01-03' });
+    expect(abs('Urlaub 20.12. – 3.1.').to).toBe('2027-01-03');
+  });
+  it('„vom … bis …“', () => {
+    expect(abs('Urlaub vom 20.12. bis 3.1.')).toEqual({ title: 'Urlaub', from: '2026-12-20', to: '2027-01-03' });
+    expect(abs('Skiurlaub vom 2.2.2027 bis zum 9.2.2027')).toEqual({ title: 'Skiurlaub', from: '2027-02-02', to: '2027-02-09' });
+    expect(abs('Messe vom 14.12. bis 16.12.')).toEqual({ title: 'Messe', from: '2026-12-14', to: '2026-12-16' });
+  });
+  it('einzelne Tage', () => {
+    expect(abs('Krank heute')).toEqual({ title: 'Krank', from: '2026-12-08', to: '2026-12-08' });
+    expect(abs('krank morgen')).toEqual({ title: 'Krank', from: '2026-12-09', to: '2026-12-09' });
+    expect(abs('Urlaub am Fr')).toEqual({ title: 'Urlaub', from: '2026-12-11', to: '2026-12-11' });
+  });
+  it('relativ und Wochentag', () => {
+    expect(abs('abwesend morgen bis Fr')).toEqual({ title: 'Abwesend', from: '2026-12-09', to: '2026-12-11' });
+    expect(abs('Urlaub Mo-Fr')).toEqual({ title: 'Urlaub', from: '2026-12-14', to: '2026-12-18' });
+    expect(abs('Ferien ab heute bis Do')).toEqual({ title: 'Ferien', from: '2026-12-08', to: '2026-12-10' });
+  });
+  it('ungültig oder kein Urlaub', () => {
+    expect(p('Urlaub morgen bis heute')).toBeNull(); // Ende vor Beginn
+    expect(p('Urlaub')).toBeNull();
+    expect(p('Bericht bis 15.12. 90min')?.kind).toBe('task');
+    expect(p('Arzt wegen krank morgen 9 Uhr')?.kind).toBe('event'); // mit Uhrzeit → Termin
+  });
+  it('Vorschau und Übernehmen', () => {
+    expect(describeQuick(p('Urlaub 20.12.-3.1.')!)).toBe('Abwesenheit: Urlaub · So 20.12. – So 3.1. · wöchentliche Termine entfallen');
+    expect(describeQuick(p('Krank heute')!)).toBe('Abwesenheit: Krank · Di 8.12. · wöchentliche Termine entfallen');
+    const d = applyQuick(emptyData(), p('Urlaub 20.12.-3.1.')!, 'a1');
+    expect(d.absences).toEqual([{ id: 'a1', title: 'Urlaub', from: '2026-12-20', to: '2027-01-03' }]);
+  });
+});

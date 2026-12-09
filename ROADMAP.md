@@ -29,6 +29,12 @@ Legende: ✅ fertig · 🚧 in Arbeit · ⬜ geplant
 - ✅ Wochenrückblick mit Serien und Vorschlägen zur Zielanpassung
 - ✅ Tagesbriefing am Morgen
 
+## Phase 1b – Alltagstauglichkeit ✅
+- ✅ Aufgaben über mehrere Tage verteilen (Blocklänge, Tageszeit, „am Stück“ optional), möglichst vor dem Deadline-Tag
+- ✅ Ausnahmen bei Serien: einzelnes Vorkommen absagen oder verschieben
+- ✅ Urlaub/Abwesenheit: keine automatische Planung, wöchentliche Termine entfallen, Ziele anteilig gekürzt
+- ✅ Handy: kein Zoomen, Wischen zwischen Tagen
+
 ## Phase 2 – Server, Sync & Apple Kalender ⬜
 Geplante Technik: Cloudflare Workers + D1 (für eine Person voraussichtlich kostenlos).
 - ⬜ Login und Abgleich zwischen iPhone und Mac

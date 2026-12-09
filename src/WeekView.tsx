@@ -1,5 +1,5 @@
 import { PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
-import { eventsOn, titleOf, weekDays } from './scheduler';
+import { absenceOn, activeEvents, titleOf, weekDays } from './scheduler';
 import { clamp, floor15, snap15, startGesture } from './dnd';
 import { colorOf, DayColumn, Drag, DragMode, H, Item, Selection } from './DayColumn';
 import { addDays, minToHm, Now, parseISODate, weekdayOf, WEEKDAYS } from './time';
@@ -29,7 +29,7 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
   const st = data.settings;
   let lo = Math.floor(st.dayStart / 60) * 60, hi = Math.ceil(st.dayEnd / 60) * 60;
   for (const d of days)
-    for (const e of eventsOn(d, data.events)) { lo = Math.min(lo, Math.floor(e.start / 60) * 60); hi = Math.max(hi, Math.ceil(e.end / 60) * 60); }
+    for (const e of activeEvents(data, d)) { lo = Math.min(lo, Math.floor(e.start / 60) * 60); hi = Math.max(hi, Math.ceil(e.end / 60) * 60); }
   const y = (m: number) => ((m - lo) / 60) * H;
   const hours = Array.from({ length: (hi - lo) / 60 }, (_, i) => lo / 60 + i);
 
@@ -128,11 +128,15 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
     <div className={'week' + (single ? ' single' : '')} onPointerDownCapture={() => { suppressUntil.current = 0; }} style={{ ['--h' as string]: `${H}px`, ['--n' as string]: days.length }}>
       <div className="week-head">
         <div />
-        {days.map(d => (
-          <div key={d} className={'dh' + (d === now.date ? ' today' : '')}>
-            {WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b>
-          </div>
-        ))}
+        {days.map(d => {
+          const away = absenceOn(data, d);
+          return (
+            <div key={d} className={'dh' + (d === now.date ? ' today' : '') + (away ? ' absent' : '')}>
+              {WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b>
+              {away && <span className="abs" title={away.title}>🏖 {away.title}</span>}
+            </div>
+          );
+        })}
       </div>
       <div className="week-body" style={{ height: y(hi) }}>
         <div className="times">

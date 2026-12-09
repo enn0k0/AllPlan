@@ -1,11 +1,12 @@
-import { COLORS, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
+import { Absence, COLORS, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, toISODate, uid, weekdayOf, WEEKDAYS } from './time';
 
 /** Ergebnis der Schnelleingabe (noch ohne ID; Ziele bekommen ihre Farbe erst beim Übernehmen). */
 export type QuickResult =
   | { kind: 'event'; item: Omit<FixedEvent, 'id'> }
   | { kind: 'goal'; item: Omit<Goal, 'id' | 'color'> }
-  | { kind: 'task'; item: Omit<Task, 'id'> };
+  | { kind: 'task'; item: Omit<Task, 'id'> }
+  | { kind: 'absence'; item: Omit<Absence, 'id'> };
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 
@@ -72,6 +73,45 @@ function clock(h: string, m?: string): number | null {
   return hh * 60 + mm;
 }
 
+// --- Abwesenheit: „Urlaub 20.12.-3.1.“, „Urlaub vom 20.12. bis 3.1.“, „Krank heute“, „abwesend morgen bis Fr“ ---
+const ABS_WORD = re(`${L}(?:urlaub|ferien|krank(?:geschrieben|gemeldet)?|abwesend|abwesenheit|verreist|elternzeit)${R}`);
+const NEXT_W = '(?:nächste[nrs]?|naechste[nrs]?|kommende[nrs]?)';
+const DAY_TOK = `(?:\\d{1,2}\\.\\d{1,2}\\.(?:\\d{4}|\\d{2})?|${L}(?:übermorgen|uebermorgen|morgen|heute)${R}|${L}(?:${NEXT_W}\\s+)?${WD}\\.?${R})`;
+const ABS_RANGE = re(`${L}(vom\\s+|von\\s+|ab\\s+|am\\s+)?(${DAY_TOK})(?:\\s*(?:-|–|bis(?:\\s+(?:zum|einschließlich|einschl\\.))?)\\s*(${DAY_TOK}))?`);
+
+/** Datum eines Tages-Ausdrucks: Zahlen und Wochentage ab `base` (nicht davor), „heute/morgen“ ab heute. */
+function resolveDay(tok: string, today: string, base: string): string | null {
+  const t = tok.trim();
+  let m = /^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?$/.exec(t);
+  if (m) return numDate(base, m[1], m[2], m[3]);
+  m = re(`^${REL}$`).exec(t);
+  if (m) return relDate(today, m[1]);
+  m = re(`^(?:(${NEXT_W})\\s+)?(${WD})\\.?$`).exec(t);
+  if (m) return nextWeekday(base, dayIndex(m[2]), !!m[1]);
+  return null;
+}
+
+/**
+ * Erkennt Abwesenheiten. Nötig ist ein Stichwort (Urlaub, krank, abwesend …) oder die Form „vom <Datum> bis <Datum>“,
+ * und keine Uhrzeit. Liefert undefined, wenn der Text keine Abwesenheit ist, null bei ungültigem Zeitraum.
+ */
+function parseAbsence(text: string, today: string): QuickResult | null | undefined {
+  let s = ` ${text.replace(/\s+/g, ' ').trim()} `;
+  if (/\d:\d{2}|(?<![\p{L}])uhr(?![\p{L}])/iu.test(s)) return undefined;
+  const word = ABS_WORD.test(s);
+  const m = ABS_RANGE.exec(s);
+  if (!m) return undefined;
+  const numeric = (x?: string) => !!x && /^\d/.test(x.trim());
+  if (!word && !(m[1]?.toLowerCase().startsWith('vom') && numeric(m[2]) && numeric(m[3]))) return undefined;
+  const from = resolveDay(m[2], today, today);
+  const to = m[3] ? resolveDay(m[3], today, from ?? today) : from;
+  if (!from || !to || to < from) return null;
+  s = s.slice(0, m.index) + ` ${MARK} ` + s.slice(m.index + m[0].length);
+  let title = cleanTitle(s);
+  title = title ? title[0].toUpperCase() + title.slice(1) : 'Abwesend';
+  return { kind: 'absence', item: { title, from, to } };
+}
+
 /**
  * Versteht kurze deutsche Sätze wie „Zahnarzt Do 14 Uhr 1h“, „jeden Mo und Mi 18-19 Uhr Chor“,
  * „Sport 3x pro Woche abends 60min“, „Projekt 4h pro Woche“ oder „Bericht bis 15.12. 90min wichtig“.
@@ -81,6 +121,8 @@ export function parseQuick(text: string, now: Now): QuickResult | null {
   let s = ` ${text.replace(/\s+/g, ' ').trim()} `;
   if (!s.trim()) return null;
   const today = now.date;
+  const absence = parseAbsence(text, today);
+  if (absence !== undefined) return absence;
   const take = (r: RegExp): RegExpExecArray | null => {
     const m = r.exec(s);
     if (m) s = s.slice(0, m.index) + ` ${MARK} ` + s.slice(m.index + m[0].length);
@@ -260,6 +302,11 @@ function cleanTitle(s: string): string {
 
 /** Kurze Vorschau, z. B. „Termin: Zahnarzt · Do 10.12. 14:00–15:00“. */
 export function describeQuick(r: QuickResult): string {
+  if (r.kind === 'absence') {
+    const a = r.item;
+    const span = a.from === a.to ? fmtDay(a.from) : `${fmtDay(a.from)} – ${fmtDay(a.to)}`;
+    return `Abwesenheit: ${a.title} · ${span}${a.skipRecurring === false ? '' : ' · wöchentliche Termine entfallen'}`;
+  }
   if (r.kind === 'event') {
     const e = r.item;
     const time = `${minToHm(e.start)}–${minToHm(e.end)}`;
@@ -293,6 +340,7 @@ function daysLabel(days: number[]) {
 /** Übernimmt ein Ergebnis in die Daten. Ziele bekommen reihum eine Farbe aus COLORS. */
 export function applyQuick(d: Data, r: QuickResult, id: string = uid()): Data {
   if (r.kind === 'event') return { ...d, events: [...d.events, { ...r.item, id }] };
+  if (r.kind === 'absence') return { ...d, absences: [...(d.absences ?? []), { ...r.item, id }] };
   if (r.kind === 'goal') return { ...d, goals: [...d.goals, { ...r.item, id, color: COLORS[d.goals.length % COLORS.length] }] };
   return { ...d, tasks: [...d.tasks, { ...r.item, id }] };
 }

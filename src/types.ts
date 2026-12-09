@@ -85,12 +85,25 @@ export interface Settings {
   freeDays?: number[];
 }
 
+/** Urlaub/Abwesenheit: an diesen Tagen wird nichts automatisch geplant. */
+export interface Absence {
+  id: ID;
+  title: string;
+  /** Erster Tag, 'YYYY-MM-DD' (inklusive). */
+  from: string;
+  /** Letzter Tag, 'YYYY-MM-DD' (inklusive). */
+  to: string;
+  /** Standard true: wöchentliche Termine (z. B. Arbeit) entfallen in dieser Zeit. */
+  skipRecurring?: boolean;
+}
+
 export interface Data {
   version: 1;
   events: FixedEvent[];
   goals: Goal[];
   tasks: Task[];
   blocks: Block[];
+  absences: Absence[];
   settings: Settings;
 }
 

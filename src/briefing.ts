@@ -1,6 +1,6 @@
-import { eventsOn, Issue, titleOf } from './scheduler';
+import { absenceOn, activeEvents, Issue, titleOf } from './scheduler';
 import { addDays, fmtDay, minToHm, Now } from './time';
-import { Data, Task } from './types';
+import { Absence, Data, Task } from './types';
 
 export interface AgendaItem { key: string; kind: 'event' | 'block'; title: string; start: number; end: number; color: string }
 
@@ -15,6 +15,8 @@ export interface Briefing {
   /** Offene Aufgaben mit Deadline bis einschließlich in 3 Tagen (auch überfällige). */
   deadlines: Task[];
   warnings: number;
+  /** Abwesenheit (Urlaub, krank …), die heute gilt. */
+  absence?: Absence;
 }
 
 export function greeting(min: number) {
@@ -24,7 +26,7 @@ export function greeting(min: number) {
 }
 
 export function buildBriefing(data: Data, now: Now, issues: Issue[]): Briefing {
-  const events = eventsOn(now.date, data.events);
+  const events = activeEvents(data, now.date);
   const blocks = data.blocks.filter(b => b.date === now.date && b.status === 'planned');
   const agenda: AgendaItem[] = [
     ...events.map(e => ({ key: e.id, kind: 'event' as const, title: e.title, start: e.start, end: e.end, color: 'var(--event)' })),
@@ -44,6 +46,7 @@ export function buildBriefing(data: Data, now: Now, issues: Issue[]): Briefing {
     blockCount: blocks.length,
     deadlines,
     warnings: issues.filter(i => i.level === 'error' || i.level === 'warn').length,
+    absence: absenceOn(data, now.date),
   };
 }
 
@@ -60,11 +63,18 @@ export function deadlineLabel(t: Task, today: string) {
 /** Kurzfassung, z. B. für die Browser-Benachrichtigung. */
 export function briefingText(b: Briefing, today: string): string {
   const lines = [`${plural(b.eventCount, 'fester Termin', 'feste Termine')} heute.`];
+  if (b.absence) lines.unshift(absenceLine(b.absence, today));
   const blocks = b.agenda.filter(a => a.kind === 'block');
   if (blocks.length) lines.push(`Geplant: ${blocks.map(a => `${minToHm(a.start)} ${a.title}`).join(', ')}`);
   if (b.deadlines.length) lines.push(`Deadlines: ${b.deadlines.map(t => `${t.title} (${deadlineLabel(t, today)})`).join(', ')}`);
   if (b.warnings) lines.push(`${plural(b.warnings, 'Warnung', 'Warnungen')} im Plan.`);
   return lines.join('\n');
+}
+
+/** z. B. „Heute: 🏖 Urlaub (bis So 3.1.) – es wird nichts automatisch geplant.“ */
+export function absenceLine(a: Absence, today: string) {
+  const until = a.to > today ? ` (bis ${fmtDay(a.to)})` : a.from < today ? ' (letzter Tag)' : '';
+  return `Heute: 🏖 ${a.title}${until} – es wird nichts automatisch geplant.`;
 }
 
 const KEY = 'allplan:briefing-notified';

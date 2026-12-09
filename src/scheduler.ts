@@ -1,4 +1,4 @@
-import { Block, Data, FixedEvent, Goal, Task, WINDOWS } from './types';
+import { Absence, Block, Data, FixedEvent, Goal, Task, WINDOWS } from './types';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
 
 type Iv = [number, number];
@@ -23,6 +23,21 @@ export function eventsOn(date: string, events: FixedEvent[]) {
     .sort((a, b) => a.start - b.start);
 }
 
+/** Die (zuerst eingetragene) Abwesenheit, in die der Tag fällt. */
+export function absenceOn(data: Pick<Data, 'absences'>, date: string): Absence | undefined {
+  return (data.absences ?? []).find(a => a.from <= date && date <= a.to);
+}
+
+/**
+ * Termine, die an diesem Tag tatsächlich stattfinden: wie eventsOn, aber an Abwesenheitstagen ohne
+ * wöchentliche Termine (außer die Abwesenheit hat skipRecurring: false). Einmalige Termine bleiben.
+ */
+export function activeEvents(data: Pick<Data, 'events' | 'absences'>, date: string) {
+  const evs = eventsOn(date, data.events);
+  const skip = (data.absences ?? []).some(a => a.from <= date && date <= a.to && a.skipRecurring !== false);
+  return skip ? evs.filter(e => !!e.date) : evs;
+}
+
 /** Zeitspanne eines Termins inklusive Anfahrt und Rückweg (ohne Puffer). */
 export function eventSpan(e: FixedEvent): { start: number; end: number } {
   return { start: e.start - Math.max(0, e.travelBefore ?? 0), end: e.end + Math.max(0, e.travelAfter ?? 0) };
@@ -37,19 +52,39 @@ function baseTarget(g: Goal, freeDays: number[] = []) {
 }
 
 /**
+ * Grundziel der Woche ws unter Berücksichtigung von Abwesenheiten: anteilig gekürzt um
+ * erlaubte Tage ohne Abwesenheit / erlaubte Tage ('sessions' gerundet, 'hours' auf 0,5 h gerundet);
+ * bei 'daily' zählen Abwesenheitstage einfach nicht mit.
+ */
+function weekBase(data: Data, g: Goal, ws: string) {
+  const free = data.settings.freeDays ?? [];
+  const allowed = weekDays(ws).filter(d => goalDays(g, free).includes(weekdayOf(d)));
+  const avail = allowed.filter(d => !absenceOn(data, d)).length;
+  if (g.kind === 'daily') return avail;
+  if (avail === allowed.length) return baseTarget(g, free);
+  const raw = (g.target * avail) / allowed.length;
+  return g.kind === 'sessions' ? Math.max(0, Math.round(raw)) : Math.max(0, Math.round(raw * 2) / 2);
+}
+
+/**
  * Ziel dieser Woche inklusive Übertrag: Bei carryOver wird der Fehlbetrag der direkten Vorwoche
- * (Grundziel − erledigt) addiert, aber nur, wenn es dort Blöcke dieses Ziels gab, und höchstens 1× das Grundziel.
+ * (deren Grundziel − erledigt) addiert, aber nur, wenn es dort Blöcke dieses Ziels gab, und höchstens 1× das Ziel.
  * Für 'daily' gibt es keinen Übertrag (mehr als eine Einheit pro Tag ist nicht vorgesehen).
+ * Abwesenheiten kürzen das Grundziel anteilig (siehe weekBase); ist die ganze Woche abwesend, ist das Ziel 0.
+ * Eine Abwesenheitswoche ohne Blöcke erzeugt keinen Übertrag für die Woche danach.
  */
 export function effectiveTarget(data: Data, g: Goal, ws: string): number {
-  const free = data.settings.freeDays ?? [];
-  const base = baseTarget(g, free);
+  const base = weekBase(data, g, ws);
   if (!g.carryOver || g.kind === 'daily') return base;
+  const free = data.settings.freeDays ?? [];
+  const allowed = weekDays(ws).filter(d => goalDays(g, free).includes(weekdayOf(d)));
+  if (allowed.length && allowed.every(d => absenceOn(data, d))) return 0;
   const prevWs = addDays(ws, -7);
   const prev = data.blocks.filter(b => b.weekStart === prevWs && isOf(b, 'goal', g.id));
   if (!prev.length) return base;
-  const short = Math.max(0, base - goalProgress(g, prev, base).done);
-  return base + Math.min(short, base);
+  const prevBase = weekBase(data, g, prevWs);
+  const short = Math.max(0, prevBase - goalProgress(g, prev, prevBase).done);
+  return base + Math.min(short, baseTarget(g, free));
 }
 
 /** Entfernt [s, e) aus einer Liste freier Intervalle. */
@@ -76,7 +111,7 @@ export function titleOf(d: Data, b: Block) {
  * vergangene geplante Blöcke werden als „verpasst“ markiert, alles andere wird in freie Zeit gelegt.
  */
 export function planWeek(data: Data, ws: string, now: Now): Block[] {
-  const { events, goals, tasks, settings: st } = data;
+  const { goals, tasks, settings: st } = data;
   const freeDays = st.freeDays ?? [];
   const days = weekDays(ws);
   const buf = st.buffer;
@@ -97,9 +132,10 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   const load: Record<string, number> = {};
   for (const d of days) {
     const lo = d === now.date ? Math.max(st.dayStart, ceil15(now.min)) : st.dayStart;
-    // Freie Tage: keine neuen Ziele/Aufgaben (behaltene Blöcke und Termine bleiben unberührt).
-    let iv: Iv[] = d < now.date || lo >= st.dayEnd || freeDays.includes(weekdayOf(d)) ? [] : [[lo, st.dayEnd]];
-    for (const e of eventsOn(d, events)) {
+    // Freie Tage und Abwesenheiten: keine neuen Ziele/Aufgaben (behaltene Blöcke und Termine bleiben unberührt).
+    const off = freeDays.includes(weekdayOf(d)) || !!absenceOn(data, d);
+    let iv: Iv[] = d < now.date || lo >= st.dayEnd || off ? [] : [[lo, st.dayEnd]];
+    for (const e of activeEvents(data, d)) {
       const sp = eventSpan(e); // Fahrtzeit gilt als belegt, Puffer kommt hinzu
       iv = subtract(iv, sp.start - buf, sp.end + buf);
     }
@@ -341,7 +377,15 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
   const overlap = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start < b.end && b.start < a.end;
 
   for (const d of weekDays(ws)) {
-    const evs = eventsOn(d, data.events);
+    const evs = activeEvents(data, d);
+    const away = absenceOn(data, d);
+    if (away)
+      for (const e of evs)
+        if (e.date)
+          issues.push({
+            level: 'info',
+            text: `Termin „${e.title}“ (${fmtDay(d)}) liegt in ${/urlaub/i.test(away.title) ? 'deinem Urlaub' : `deiner Abwesenheit „${away.title}“`}.`,
+          });
     const spans = evs.map(eventSpan);
     for (let i = 0; i < evs.length; i++)
       for (let j = i + 1; j < evs.length; j++)
