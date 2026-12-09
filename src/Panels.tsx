@@ -296,7 +296,7 @@ export function SettingsPanel({ data, update }: { data: Data; update: Update }) 
         „wie oben“: nur die In-App-Erinnerung, in Apple Kalender keine.</p>
       <Field label="Freie Tage (keine Ziele und Aufgaben)"><DayPicker value={s.freeDays ?? []} onChange={freeDays => set({ freeDays })} /></Field>
       <h3>Daten</h3>
-      <p className="muted">Deine Daten liegen nur in diesem Browser. Mach ab und zu ein Backup.</p>
+      <p className="muted">Ohne Anmeldung liegen deine Daten nur in diesem Browser. Mach ab und zu ein Backup.</p>
       <div className="row">
         <button onClick={exportJson}>Backup exportieren</button>
         <label className="button">Backup importieren<input type="file" accept="application/json" hidden onChange={e => importJson(e.target.files?.[0])} /></label>
