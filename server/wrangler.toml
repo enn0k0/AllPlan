@@ -1,0 +1,27 @@
+name = "allplan-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+# Für den Login-Hash und crypto.randomUUID reichen die Standard-APIs; nodejs_compat ist nicht nötig.
+
+# Abgleich mit iCloud alle 15 Minuten
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+ALLOWED_ORIGINS = "https://enn0k0.github.io,http://localhost:5173,http://localhost:4173"
+TIMEZONE = "Europe/Berlin"
+
+# Secrets (NIE hier eintragen, sondern mit `npx wrangler secret put <NAME>` setzen):
+#   APP_PASSWORD        – Passwort für die Anmeldung in der App
+#   APPLE_ID            – Apple-ID (E-Mail-Adresse)
+#   APPLE_APP_PASSWORD  – app-spezifisches Passwort von account.apple.com
+
+[[d1_databases]]
+binding = "DB"
+database_name = "allplan"
+# Platzhalter: nach `npx wrangler d1 create allplan` die ausgegebene database_id hier eintragen.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[observability]
+enabled = true

@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import { blockToIcs, effectiveExtras, escapeText, foldLine, foreignLines } from '../src/ics/generate';
+import { findComponents, parseIcs, textOf, unfold } from '../src/ics/parse';
+import { alarmMinutesOf, eventsFromIcs } from '../src/ics/events';
+import type { Block } from '../src/types';
+import { sampleData } from './helpers/data';
+
+const enc = new TextEncoder();
+
+describe('ICS-Erzeugung', () => {
+  it('escaped TEXT-Werte', () => {
+    expect(escapeText('a,b;c\\d\ne')).toBe('a\\,b\\;c\\\\d\\ne');
+  });
+
+  it('faltet lange Zeilen auf höchstens 75 Oktette, ohne UTF-8 zu zerteilen', () => {
+    const line = `DESCRIPTION:${'äöü€'.repeat(40)}`;
+    const folded = foldLine(line);
+    const parts = folded.split('\r\n');
+    expect(parts.length).toBeGreaterThan(2);
+    for (const p of parts) expect(enc.encode(p).length).toBeLessThanOrEqual(75);
+    expect(parts.slice(1).every(p => p.startsWith(' '))).toBe(true);
+    expect(unfold(folded)).toEqual([line]);
+  });
+
+  it('erzeugt VEVENT mit TZID, VTIMEZONE, Titel, Ort und Erinnerungen', () => {
+    const d = sampleData();
+    const { ics, stable } = blockToIcs(d, d.blocks[0], 'Europe/Berlin', { now: Date.UTC(2026, 11, 9, 12) });
+    expect(ics).toContain('BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin');
+    expect(ics).toContain('DTSTART;TZID=Europe/Berlin:20261210T180000\r\n');
+    expect(ics).toContain('DTEND;TZID=Europe/Berlin:20261210T190000\r\n');
+    expect(ics).toContain('UID:allplan-b1\r\n');
+    expect(ics).toContain('SUMMARY:Sport\\, Laufen\\; draußen\r\n');
+    expect(ics).toContain('LOCATION:Stadtpark\r\n');
+    expect(ics).toContain('DTSTAMP:20261209T120000Z');
+    expect(ics).toContain('BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT10M\r\n');
+    expect(stable).not.toContain('DTSTAMP');
+    expect(ics.endsWith('END:VCALENDAR\r\n')).toBe(true);
+    // Rundreise über den eigenen Parser
+    const [e] = eventsFromIcs([ics], { tz: 'Europe/Berlin', from: '2026-12-01', to: '2026-12-31', calendar: 'AllPlan', calendarId: 'x' });
+    expect(e).toMatchObject({ uid: 'allplan-b1', title: 'Sport, Laufen; draußen', date: '2026-12-10', start: 1080, end: 1140, location: 'Stadtpark', alarms: [10] });
+  });
+
+  it('erledigte Blöcke bekommen ✓, Standard-Erinnerung greift, Notiz aus der Aufgabe', () => {
+    const d = sampleData();
+    const { ics } = blockToIcs(d, d.blocks[1], 'Europe/Berlin');
+    expect(ics).toContain('SUMMARY:✓ Steuer');
+    expect(ics).toContain('DESCRIPTION:Belege sortieren');
+    expect(ics).toContain('TRIGGER:-PT5M');
+  });
+
+  it('Block-Felder gehen vor; leere Werte bedeuten ausdrücklich „nichts“', () => {
+    const d = sampleData();
+    const b: Block = { ...d.blocks[0], location: '', alarms: [], notes: 'Nur heute', url: 'https://x.example/' };
+    expect(effectiveExtras(d, b)).toEqual({ notes: 'Nur heute', url: 'https://x.example/', alarms: [] });
+    const { ics } = blockToIcs(d, b, 'Europe/Berlin');
+    expect(ics).not.toContain('LOCATION');
+    expect(ics).not.toContain('VALARM');
+    expect(ics).toContain('URL:https://x.example/');
+    // ohne Alarme irgendwo und ohne defaultAlarms: kein VALARM
+    const d2 = sampleData();
+    d2.settings = {};
+    expect(blockToIcs(d2, d2.blocks[1], 'Europe/Berlin').ics).not.toContain('VALARM');
+  });
+
+  it('andere Zeitzonen werden als UTC geschrieben; Ende 1440 = Mitternacht', () => {
+    const d = sampleData();
+    const b: Block = { ...d.blocks[0], start: 23 * 60, end: 1440 };
+    const { ics } = blockToIcs(d, b, 'America/New_York');
+    expect(ics).not.toContain('VTIMEZONE');
+    expect(ics).toContain('DTSTART:20261211T040000Z');
+    expect(ics).toContain('DTEND:20261211T050000Z');
+    expect(blockToIcs(d, b, 'Europe/Berlin').ics).toContain('DTEND;TZID=Europe/Berlin:20261211T000000');
+  });
+
+  it('übernimmt fremde Zeilen unverändert und ordnet sie in das VEVENT ein', () => {
+    const d = sampleData();
+    const { ics } = blockToIcs(d, d.blocks[0], 'Europe/Berlin', { extras: ['X-APPLE-TRAVEL-ADVISORY-BEHAVIOR:AUTOMATIC', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;VALUE=DATE-TIME:20261210T070000Z', 'END:VALARM'] });
+    const [ev] = findComponents(parseIcs(ics), 'VEVENT');
+    expect(ev.props.some(p => p.name === 'X-APPLE-TRAVEL-ADVISORY-BEHAVIOR')).toBe(true);
+    expect(ev.components.filter(c => c.name === 'VALARM')).toHaveLength(2);
+  });
+
+  it('foreignLines behält nur nicht verwaltete Eigenschaften und Komponenten', () => {
+    const remote = [
+      'BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'UID:allplan-b1', 'DTSTAMP:20261209T100000Z', 'DTSTART;TZID=Europe/Berlin:20261210T180000',
+      'DTEND;TZID=Europe/Berlin:20261210T190000', 'SUMMARY:Sport', 'LOCATION:Park', 'X-ALLPLAN-BLOCK:b1', 'SEQUENCE:2',
+      'X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-TITLE=Park:geo:52.5,13.4', 'ATTENDEE;CN=Anna:mailto:anna@example.com',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;VALUE=DATE-TIME:20261210T070000Z', 'END:VALARM',
+      'END:VEVENT', 'END:VCALENDAR',
+    ].join('\r\n');
+    const [ev] = findComponents(parseIcs(remote), 'VEVENT');
+    expect(textOf(ev, 'LOCATION')).toBe('Park');
+    expect(foreignLines(ev, a => alarmMinutesOf(a) !== null)).toEqual([
+      'X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-TITLE=Park:geo:52.5,13.4',
+      'ATTENDEE;CN=Anna:mailto:anna@example.com',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;VALUE=DATE-TIME:20261210T070000Z', 'END:VALARM',
+    ]);
+  });
+});

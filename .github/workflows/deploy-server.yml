@@ -1,0 +1,74 @@
+name: Server testen und deployen
+
+on:
+  push:
+    paths:
+      - 'server/**'
+      - '.github/workflows/deploy-server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-server
+  cancel-in-progress: false
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      # Deploy nur, wenn das Secret CLOUDFLARE_API_TOKEN gesetzt ist – sonst endet der Job hier grün.
+      - name: Deploy-Voraussetzungen prüfen
+        id: check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          D1_ID: ${{ vars.D1_DATABASE_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN ist nicht gesetzt – Tests sind gelaufen, Deploy wird übersprungen."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if grep -q '00000000-0000-0000-0000-000000000000' wrangler.toml; then
+            if [ -n "$D1_ID" ]; then
+              sed -i "s/00000000-0000-0000-0000-000000000000/$D1_ID/" wrangler.toml
+            else
+              echo "::error::In server/wrangler.toml steht noch die Platzhalter-database_id. Echte ID eintragen oder die Repository-Variable D1_DATABASE_ID setzen."
+              exit 1
+            fi
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+
+      - name: D1-Migrationen anwenden
+        if: steps.check.outputs.deploy == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: server
+          command: d1 migrations apply allplan --remote
+
+      - name: Worker deployen
+        if: steps.check.outputs.deploy == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: server
+          command: deploy

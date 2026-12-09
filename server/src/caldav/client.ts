@@ -1,0 +1,254 @@
+/** CalDAV-Client (iCloud) über eine austauschbare HTTP-Schnittstelle – Tests verwenden ein gefälschtes fetch. */
+import { child, children, DavResponse, escapeXml, getProp, NS, parseMultistatus, textContent } from './xml';
+
+export interface HttpRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body?: string;
+}
+
+export interface HttpResponse {
+  status: number;
+  headers: { get(name: string): string | null };
+  text(): Promise<string>;
+}
+
+export type HttpFn = (req: HttpRequest) => Promise<HttpResponse>;
+
+/** Echte Netzwerkanbindung im Worker; Weiterleitungen werden selbst behandelt (Authorization bleibt erhalten). */
+export const workerHttp: HttpFn = req =>
+  fetch(req.url, { method: req.method, headers: req.headers, body: req.body, redirect: 'manual' });
+
+export class CalDavError extends Error {
+  constructor(message: string, readonly status: number, readonly url?: string) {
+    super(message);
+  }
+}
+
+/** Ausgeschöpftes Kontingent an Unteranfragen (Workers Free: 50 je Aufruf). */
+export class BudgetError extends Error {}
+
+export interface Calendar {
+  url: string;
+  name: string;
+  color?: string;
+  ctag?: string;
+  components: string[];
+}
+
+export interface CalObject {
+  href: string;
+  url: string;
+  etag?: string;
+  data?: string;
+  status: number;
+}
+
+export const ICLOUD_ROOT = 'https://caldav.icloud.com/';
+
+function b64(s: string): string {
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+const XML_HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
+
+export function icalUtc(ms: number): string {
+  return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+}
+
+export class CalDavClient {
+  private readonly auth: string;
+  requests = 0;
+
+  constructor(
+    private readonly http: HttpFn,
+    creds: { username: string; password: string },
+    private readonly budget = Infinity,
+  ) {
+    this.auth = `Basic ${b64(`${creds.username}:${creds.password}`)}`;
+  }
+
+  get remaining() {
+    return this.budget - this.requests;
+  }
+
+  /** Führt eine Anfrage aus und folgt Weiterleitungen (max. 5) mit gleicher Methode, Kopfzeilen und Inhalt. */
+  async request(method: string, url: string, opts: { headers?: Record<string, string>; body?: string } = {}) {
+    let current = url;
+    for (let hop = 0; hop <= 5; hop++) {
+      if (this.requests >= this.budget) throw new BudgetError('Kontingent an Netzwerkanfragen für diesen Lauf erschöpft');
+      this.requests++;
+      const headers: Record<string, string> = { Authorization: this.auth, 'User-Agent': 'AllPlan/1.0', ...opts.headers };
+      if (opts.body !== undefined && !headers['Content-Type']) headers['Content-Type'] = 'application/xml; charset=utf-8';
+      const res = await this.http({ method, url: current, headers, body: opts.body });
+      if ([301, 302, 303, 307, 308].includes(res.status)) {
+        const loc = res.headers.get('Location');
+        if (!loc) return { res, url: current };
+        current = new URL(loc, current).toString();
+        continue;
+      }
+      return { res, url: current };
+    }
+    throw new CalDavError('Zu viele Weiterleitungen', 0, url);
+  }
+
+  private async multistatus(method: string, url: string, body: string, depth: '0' | '1') {
+    const { res, url: finalUrl } = await this.request(method, url, { headers: { Depth: depth }, body });
+    const text = await res.text();
+    if (res.status !== 207) throw errorFor(res.status, method, finalUrl, text);
+    return { responses: parseMultistatus(text), url: finalUrl };
+  }
+
+  /** current-user-principal → calendar-home-set. Liefert absolute URLs. */
+  async discover(root = ICLOUD_ROOT): Promise<{ principal: string; home: string }> {
+    const p1 = await this.multistatus(
+      'PROPFIND', root,
+      `${XML_HEAD}<d:propfind xmlns:d="DAV:"><d:prop><d:current-user-principal/></d:prop></d:propfind>`,
+      '0',
+    );
+    const cup = firstProp(p1.responses, NS.DAV, 'current-user-principal');
+    const principalHref = textContent(child(cup, NS.DAV, 'href')).trim();
+    if (!principalHref) throw new CalDavError('Kein current-user-principal gefunden', 0, root);
+    const principal = new URL(principalHref, p1.url).toString();
+
+    const p2 = await this.multistatus(
+      'PROPFIND', principal,
+      `${XML_HEAD}<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-home-set/></d:prop></d:propfind>`,
+      '0',
+    );
+    const hs = firstProp(p2.responses, NS.CALDAV, 'calendar-home-set');
+    const homeHref = textContent(child(hs, NS.DAV, 'href')).trim();
+    if (!homeHref) throw new CalDavError('Kein calendar-home-set gefunden', 0, principal);
+    return { principal, home: new URL(homeHref, p2.url).toString() };
+  }
+
+  /** Kalender unter dem calendar-home-set. */
+  async listCalendars(home: string): Promise<Calendar[]> {
+    const { responses, url } = await this.multistatus(
+      'PROPFIND', home,
+      `${XML_HEAD}<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:ic="http://apple.com/ns/ical/">` +
+        '<d:prop><d:displayname/><d:resourcetype/><c:supported-calendar-component-set/><cs:getctag/><ic:calendar-color/></d:prop></d:propfind>',
+      '1',
+    );
+    return calendarsFromMultistatus(responses, url);
+  }
+
+  /** REPORT calendar-query: alle VEVENTs, die das UTC-Intervall [startMs, endMs) berühren. */
+  async calendarQuery(calUrl: string, startMs: number, endMs: number): Promise<CalObject[]> {
+    const body =
+      `${XML_HEAD}<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+      '<d:prop><d:getetag/><c:calendar-data/></d:prop>' +
+      '<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">' +
+      `<c:time-range start="${icalUtc(startMs)}" end="${icalUtc(endMs)}"/>` +
+      '</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>';
+    const { responses, url } = await this.multistatus('REPORT', calUrl, body, '1');
+    return objectsFromMultistatus(responses, url);
+  }
+
+  /** REPORT calendar-multiget für bekannte Objekt-URLs (404 = gelöscht). */
+  async multiget(calUrl: string, hrefs: string[]): Promise<CalObject[]> {
+    if (!hrefs.length) return [];
+    const body =
+      `${XML_HEAD}<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">` +
+      '<d:prop><d:getetag/><c:calendar-data/></d:prop>' +
+      hrefs.map(h => `<d:href>${escapeXml(new URL(h, calUrl).pathname)}</d:href>`).join('') +
+      '</c:calendar-multiget>';
+    const { responses, url } = await this.multistatus('REPORT', calUrl, body, '1');
+    return objectsFromMultistatus(responses, url);
+  }
+
+  /** Legt einen Kalender an (MKCALENDAR). */
+  async mkcalendar(url: string, name: string, color?: string): Promise<void> {
+    const body =
+      `${XML_HEAD}<c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:ic="http://apple.com/ns/ical/"><d:set><d:prop>` +
+      `<d:displayname>${escapeXml(name)}</d:displayname>` +
+      (color ? `<ic:calendar-color>${escapeXml(color)}</ic:calendar-color>` : '') +
+      '<c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>' +
+      '</d:prop></d:set></c:mkcalendar>';
+    const { res } = await this.request('MKCALENDAR', url, { body });
+    const text = await res.text();
+    if (res.status !== 201 && res.status !== 200) throw errorFor(res.status, 'MKCALENDAR', url, text);
+  }
+
+  /**
+   * Schreibt ein Kalenderobjekt. Ohne etag: nur anlegen (If-None-Match: *), mit etag: nur ändern,
+   * wenn unverändert (If-Match). Liefert Status und neuen ETag (falls vom Server gemeldet).
+   */
+  async put(url: string, ics: string, etag?: string): Promise<{ status: number; etag?: string }> {
+    const headers: Record<string, string> = { 'Content-Type': 'text/calendar; charset=utf-8' };
+    if (etag) headers['If-Match'] = etag;
+    else headers['If-None-Match'] = '*';
+    const { res } = await this.request('PUT', url, { headers, body: ics });
+    const text = await res.text();
+    if (res.status === 412) return { status: 412 };
+    if (res.status < 200 || res.status >= 300) throw errorFor(res.status, 'PUT', url, text);
+    return { status: res.status, etag: res.headers.get('ETag') ?? undefined };
+  }
+
+  async delete(url: string, etag?: string): Promise<number> {
+    const headers: Record<string, string> = {};
+    if (etag) headers['If-Match'] = etag;
+    const { res } = await this.request('DELETE', url, { headers });
+    const text = await res.text();
+    if (res.status === 404 || res.status === 410 || res.status === 412) return res.status;
+    if (res.status < 200 || res.status >= 300) throw errorFor(res.status, 'DELETE', url, text);
+    return res.status;
+  }
+}
+
+function firstProp(rs: DavResponse[], ns: string, local: string) {
+  for (const r of rs) {
+    const p = getProp(r, ns, local);
+    if (p) return p;
+  }
+  return undefined;
+}
+
+export function errorFor(status: number, method: string, url: string, body = ''): CalDavError {
+  if (status === 401) return new CalDavError('iCloud hat die Anmeldung abgelehnt (401). Apple-ID oder app-spezifisches Passwort prüfen.', 401, url);
+  if (status === 403) return new CalDavError(`iCloud verweigert den Zugriff (403) bei ${method}.`, 403, url);
+  const snippet = body.replace(/\s+/g, ' ').slice(0, 200);
+  return new CalDavError(`${method} ${new URL(url).pathname} fehlgeschlagen: HTTP ${status}${snippet ? ` – ${snippet}` : ''}`, status, url);
+}
+
+/** Kalender aus einer PROPFIND-Antwort (Depth 1) herausfiltern. */
+export function calendarsFromMultistatus(responses: DavResponse[], baseUrl: string): Calendar[] {
+  const out: Calendar[] = [];
+  for (const r of responses) {
+    const rt = getProp(r, NS.DAV, 'resourcetype');
+    if (!child(rt, NS.CALDAV, 'calendar')) continue;
+    const compSet = getProp(r, NS.CALDAV, 'supported-calendar-component-set');
+    const components = children(compSet, NS.CALDAV, 'comp').map(c => (c.attrs.name ?? '').toUpperCase()).filter(Boolean);
+    const url = new URL(r.href, baseUrl).toString();
+    const name = textContent(getProp(r, NS.DAV, 'displayname')).trim() || decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() ?? '');
+    const cal: Calendar = { url, name, components: components.length ? components : ['VEVENT'] };
+    const color = textContent(getProp(r, NS.APPLE, 'calendar-color')).trim();
+    if (color) cal.color = color.length === 9 && color.startsWith('#') ? color.slice(0, 7) : color;
+    const ctag = textContent(getProp(r, NS.CS, 'getctag')).trim();
+    if (ctag) cal.ctag = ctag;
+    out.push(cal);
+  }
+  return out;
+}
+
+export function objectsFromMultistatus(responses: DavResponse[], baseUrl: string): CalObject[] {
+  return responses.map(r => {
+    const etag = textContent(getProp(r, NS.DAV, 'getetag')).trim() || undefined;
+    const dataEl = getProp(r, NS.CALDAV, 'calendar-data');
+    const data = dataEl ? textContent(dataEl) : undefined;
+    return { href: r.href, url: new URL(r.href, baseUrl).toString(), etag, data, status: r.status };
+  });
+}
+
+/** Vergleicht zwei Ressourcen-URLs unabhängig von Host-Varianten und Prozent-Kodierung des Pfads. */
+export function samePath(a: string, b: string): boolean {
+  const norm = (u: string) => {
+    const p = new URL(u, 'https://x.invalid/').pathname;
+    try { return decodeURIComponent(p); } catch { return p; }
+  };
+  return norm(a) === norm(b);
+}
