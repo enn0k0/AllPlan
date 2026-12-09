@@ -1,4 +1,4 @@
-import { Absence, Block, Data, FixedEvent, Goal, Task, WINDOWS } from './types';
+import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, Task, WINDOWS } from './types';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
 
 type Iv = [number, number];
@@ -28,14 +28,41 @@ export function absenceOn(data: Pick<Data, 'absences'>, date: string): Absence |
   return (data.absences ?? []).find(a => a.from <= date && date <= a.to);
 }
 
+/** Termin für Planung und Anzeige: ein fester Termin oder ein zeitgebundener Apple-Termin (dann mit `ext`). */
+export type CalEvent = FixedEvent & { ext?: ExternalEvent };
+
+/** Präfix der ids von Apple-Terminen in activeEvents(). */
+export const EXT_PREFIX = 'ext:';
+
 /**
- * Termine, die an diesem Tag tatsächlich stattfinden: wie eventsOn, aber an Abwesenheitstagen ohne
- * wöchentliche Termine (außer die Abwesenheit hat skipRecurring: false). Einmalige Termine bleiben.
+ * Apple-Termine an diesem Tag (nach Beginn sortiert). allDay: true = nur ganztägige, false = nur zeitgebundene,
+ * undefined = alle. Unabhängig von Abwesenheiten (sie bleiben immer sichtbar).
  */
-export function activeEvents(data: Pick<Data, 'events' | 'absences'>, date: string) {
-  const evs = eventsOn(date, data.events);
-  const skip = (data.absences ?? []).some(a => a.from <= date && date <= a.to && a.skipRecurring !== false);
-  return skip ? evs.filter(e => !!e.date) : evs;
+export function externalOn(data: Pick<Data, 'external'>, date: string, allDay?: boolean): ExternalEvent[] {
+  return (data.external ?? [])
+    .filter(x => x.date === date && (allDay === undefined || !!x.allDay === allDay))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+}
+
+/** Ein zeitgebundener Apple-Termin als (nur lesbarer) CalEvent. */
+export const externalAsEvent = (x: ExternalEvent): CalEvent => ({
+  id: EXT_PREFIX + x.id, title: x.title, date: x.date, start: x.start, end: Math.max(x.start, x.end),
+  location: x.location, notes: x.notes, url: x.url, alarms: x.alarms, ext: x,
+});
+
+/**
+ * Termine, die an diesem Tag tatsächlich stattfinden und die Zeit belegen: wie eventsOn, aber an
+ * Abwesenheitstagen ohne wöchentliche Termine (außer die Abwesenheit hat skipRecurring: false). Einmalige Termine bleiben.
+ * Dazu kommen zeitgebundene Apple-Termine (data.external, nicht ganztägig) – außer an Abwesenheitstagen
+ * (dort blockieren sie nicht zusätzlich; angezeigt werden sie trotzdem, siehe externalOn).
+ * Mit `{ external: false }` nur die eigenen festen Termine.
+ */
+export function activeEvents(data: Pick<Data, 'events' | 'absences' | 'external'>, date: string, opts: { external?: boolean } = {}): CalEvent[] {
+  const evs: CalEvent[] = eventsOn(date, data.events);
+  const away = (data.absences ?? []).filter(a => a.from <= date && date <= a.to);
+  const own = away.some(a => a.skipRecurring !== false) ? evs.filter(e => !!e.date) : evs;
+  if (opts.external === false || away.length || !data.external?.length) return own;
+  return [...own, ...externalOn(data, date, false).map(externalAsEvent)].sort((a, b) => a.start - b.start);
 }
 
 /** Zeitspanne eines Termins inklusive Anfahrt und Rückweg (ohne Puffer). */
@@ -81,9 +108,11 @@ export function effectiveTarget(data: Data, g: Goal, ws: string): number {
   if (allowed.length && allowed.every(d => absenceOn(data, d))) return 0;
   const prevWs = addDays(ws, -7);
   const prev = data.blocks.filter(b => b.weekStart === prevWs && isOf(b, 'goal', g.id));
-  if (!prev.length) return base;
+  // Bereits archivierte Vorwoche: Ergebnis aus data.history
+  const arch = prev.length ? undefined : (data.history ?? []).find(w => w.weekStart === prevWs)?.goals[g.id];
+  if (!prev.length && !arch) return base;
   const prevBase = weekBase(data, g, prevWs);
-  const short = Math.max(0, prevBase - goalProgress(g, prev, prevBase).done);
+  const short = Math.max(0, prevBase - (arch ? arch.done : goalProgress(g, prev, prevBase).done));
   return base + Math.min(short, baseTarget(g, free));
 }
 
@@ -118,13 +147,14 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   const past = (date: string, m: number) => date < now.date || (date === now.date && m <= now.min);
 
   const kept: Block[] = [];
-  const reuse = new Map<string, string>();
+  // Verworfene geplante Blöcke: ihre ids werden für neue Blöcke derselben Quelle wiederverwendet (siehe assignIds).
+  const discarded: Block[] = [];
   for (const b of data.blocks) {
     if (b.weekStart !== ws || !sourceExists(data, b)) continue;
     if (b.status !== 'planned') kept.push(b);
     else if (past(b.date, b.end)) kept.push({ ...b, status: 'missed' });
     else if (b.locked || past(b.date, b.start)) kept.push(b);
-    else reuse.set(`${b.source.id}|${b.date}|${b.start}|${b.end}`, b.id);
+    else discarded.push(b);
   }
   const out = [...kept];
 
@@ -158,8 +188,8 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   const put = (d: string, start: number, dur: number, source: Block['source']) => {
     free[d] = subtract(free[d], start - buf, start + dur + buf);
     load[d] += dur;
-    const id = reuse.get(`${source.id}|${d}|${start}|${start + dur}`) ?? uid();
-    out.push({ id, weekStart: ws, date: d, start, end: start + dur, source, status: 'planned' });
+    out.push({ id: '', weekStart: ws, date: d, start, end: start + dur, source, status: 'planned' }); // id: siehe assignIds
+
   };
   const idx = (d: string) => days.indexOf(d);
 
@@ -175,6 +205,7 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
         else if (b.status === 'planned' && b.weekStart < ws && !past(b.date, b.end)) used += minutes(b);
       }
       for (const b of kept) if (isOf(b, 'task', t.id) && b.status === 'planned') used += minutes(b);
+      for (const w of data.history ?? []) used += w.tasks[t.id] ?? 0; // archivierte Wochen
       return { t, rest: Math.max(0, t.minutes - used) };
     })
     .filter(j => j.rest > 0)
@@ -338,7 +369,38 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   // Tägliche Routinen zuerst: sie sind an feste Tage gebunden und kurz.
   [...goals.filter(g => g.kind === 'daily'), ...goals.filter(g => g.kind !== 'daily')].forEach(placeGoal);
   later.forEach(placeTask);
+  assignIds(out, discarded);
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+}
+
+const byTime = (a: Block, b: Block) => a.date.localeCompare(b.date) || a.start - b.start;
+
+/**
+ * Stabile ids: Neue Blöcke (id '') bekommen die ids verworfener geplanter Blöcke derselben Quelle, damit der Server
+ * Apple-Termine aktualisieren kann, statt sie zu löschen und neu anzulegen. Zuerst exakt gleiche Zeitpunkte, dann
+ * der Reihe nach (nach Datum/Beginn); erst wenn keine mehr übrig sind, neue ids. Block-Zusatzfelder
+ * (Ort, Notiz, Link, Erinnerungen) wandern mit der id mit.
+ */
+function assignIds(out: Block[], discarded: Block[]) {
+  const pool = new Map<string, Block[]>();
+  const key = (b: Block) => `${b.source.type}|${b.source.id}`;
+  for (const b of [...discarded].sort(byTime)) pool.set(key(b), [...(pool.get(key(b)) ?? []), b]);
+  const fresh = out.filter(b => b.id === '').sort(byTime);
+  const take = (b: Block, old: Block) => {
+    b.id = old.id;
+    for (const f of ['location', 'notes', 'url', 'alarms'] as const) if (old[f] !== undefined) (b as Block)[f] = old[f] as never;
+  };
+  for (const b of fresh) {
+    const list = pool.get(key(b));
+    const i = list?.findIndex(o => o.date === b.date && o.start === b.start && o.end === b.end) ?? -1;
+    if (i >= 0) take(b, list!.splice(i, 1)[0]);
+  }
+  for (const b of fresh) {
+    if (b.id) continue;
+    const old = pool.get(key(b))?.shift();
+    if (old) take(b, old);
+    else b.id = uid();
+  }
 }
 
 /** Plant die aktuelle und ggf. die angezeigte Woche neu. Vergangene Wochen bleiben unverändert. */
@@ -381,22 +443,34 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
     const away = absenceOn(data, d);
     if (away)
       for (const e of evs)
-        if (e.date)
+        if (e.date && !e.ext)
           issues.push({
             level: 'info',
             text: `Termin „${e.title}“ (${fmtDay(d)}) liegt in ${/urlaub/i.test(away.title) ? 'deinem Urlaub' : `deiner Abwesenheit „${away.title}“`}.`,
           });
     const spans = evs.map(eventSpan);
     for (let i = 0; i < evs.length; i++)
-      for (let j = i + 1; j < evs.length; j++)
-        if (overlap(spans[i], spans[j]))
-          issues.push({
-            level: 'error',
-            text: `Überschneidung ${fmtDay(d)}: „${evs[i].title}“ und „${evs[j].title}“${overlap(evs[i], evs[j]) ? '' : ' (inkl. Fahrtzeit)'}.`,
-          });
-    for (const b of wb)
-      if (b.date === d && b.status === 'planned' && spans.some(e => overlap(e, b)))
-        issues.push({ level: 'warn', text: `${fmtDay(d)}: „${titleOf(data, b)}“ (fixiert) kollidiert mit einem Termin.` });
+      for (let j = i + 1; j < evs.length; j++) {
+        const [a, b] = [evs[i], evs[j]];
+        if (a.ext && b.ext) continue; // beide aus Apple Kalender: dort zu klären
+        if (!overlap(spans[i], spans[j])) continue;
+        const extra = overlap(a, b) ? '' : ' (inkl. Fahrtzeit)';
+        if (a.ext || b.ext) {
+          const [own, x] = a.ext ? [b, a] : [a, b];
+          issues.push({ level: 'warn', text: `Überschneidung ${fmtDay(d)}: „${own.title}“ mit Apple-Termin „${x.title}“ (${x.ext!.calendar})${extra}.` });
+        } else issues.push({ level: 'error', text: `Überschneidung ${fmtDay(d)}: „${a.title}“ und „${b.title}“${extra}.` });
+      }
+    for (const b of wb) {
+      if (b.date !== d || b.status !== 'planned') continue;
+      const hit = evs.find((_, i) => overlap(spans[i], b));
+      if (hit)
+        issues.push({
+          level: 'warn',
+          text: hit.ext
+            ? `${fmtDay(d)}: „${titleOf(data, b)}“ (fixiert) kollidiert mit Apple-Termin „${hit.title}“ (${hit.ext.calendar}).`
+            : `${fmtDay(d)}: „${titleOf(data, b)}“ (fixiert) kollidiert mit einem Termin.`,
+        });
+    }
   }
 
   if (ws >= weekStartOf(now.date)) {
@@ -415,7 +489,8 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
     if (t.done || !t.deadline) continue;
     const got = data.blocks
       .filter(b => isOf(b, 'task', t.id) && counts(b) && b.date <= t.deadline!)
-      .reduce((s, b) => s + minutes(b), 0);
+      .reduce((s, b) => s + minutes(b), 0)
+      + (data.history ?? []).filter(w => w.weekStart <= t.deadline!).reduce((s, w) => s + (w.tasks[t.id] ?? 0), 0);
     if (got >= t.minutes) continue;
     if (t.deadline < now.date) issues.push({ level: 'error', text: `Aufgabe „${t.title}“ ist überfällig (Deadline ${fmtDay(t.deadline)}).` });
     else if (t.deadline <= addDays(ws, 6))

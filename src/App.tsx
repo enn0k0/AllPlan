@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { activeEvents, analyze, replan, titleOf } from './scheduler';
+import { analyze, replan } from './scheduler';
 import { loadData, saveData } from './store';
-import { addDays, fmtDay, minToHm, nowInfo, weekStartOf } from './time';
+import { addDays, minToHm, nowInfo, weekStartOf } from './time';
 import { useSwipe } from './swipe';
-import { Block, BlockStatus, Data } from './types';
+import { Data } from './types';
+import { archiveOld } from './archive';
+import { dueReminders } from './extras';
+import { BlockDialog, ExternalDialog } from './BlockDialog';
 import { CreateAt, Selection, WeekView } from './WeekView';
 import { CalendarNav, CalView, DayView, defaultView } from './DayView';
 import { CreateDialog } from './CreateDialog';
@@ -36,7 +39,7 @@ export default function App() {
 
   useEffect(() => saveData(data), [data]);
 
-  const plan = useCallback((d: Data) => { const n = nowInfo(); return replan(d, [weekStartOf(n.date), ws], n); }, [ws]);
+  const plan = useCallback((d: Data) => { const n = nowInfo(); return replan(archiveOld(d, n.date), [weekStartOf(n.date), ws], n); }, [ws]);
   // Nutzeränderungen laufen über `update` und landen im Rückgängig-Verlauf (der Timer unten nicht)
   const { update, undo, canUndo } = useUndo(dataRef, setData, plan);
   // Server-Sync: Serverstände werden ohne Rückgängig-Eintrag übernommen; ein Rückgängig ist eine normale Änderung
@@ -52,15 +55,9 @@ export default function App() {
       setNow(n);
       setData(d => plan(d));
       const d = dataRef.current;
-      const items = [
-        ...activeEvents(d, n.date).map(e => ({ key: `e${e.id}${n.date}`, title: e.title, start: e.start })),
-        ...d.blocks.filter(b => b.date === n.date && b.status === 'planned').map(b => ({ key: `b${b.id}`, title: titleOf(d, b), start: b.start })),
-      ];
-      for (const it of items) {
-        const diff = it.start - n.min;
-        if (diff < 0 || diff > d.settings.remindMin || notified.current.has(it.key)) continue;
-        notified.current.add(it.key);
-        const msg = `${it.title} um ${minToHm(it.start)}`;
+      // Erinnerungen: alarms von Block/Quelle/Termin, sonst settings.defaultAlarms bzw. remindMin
+      for (const it of dueReminders(d, n, notified.current)) {
+        const msg = `${it.title} ${it.date === n.date ? '' : 'morgen '}um ${minToHm(it.start)}`;
         setToast(msg);
         if (notifySupport() === 'granted') new Notification('AllPlan', { body: msg });
       }
@@ -75,12 +72,7 @@ export default function App() {
   const issues = useMemo(() => analyze(data, ws, now), [data, ws, now]);
   const block = sel?.kind === 'block' ? data.blocks.find(b => b.id === sel.id) : undefined;
   const ev = sel?.kind === 'event' ? data.events.find(e => e.id === sel.id) : undefined;
-
-  const setBlock = (b: Block, p: Partial<Block>) => {
-    update(d => ({ ...d, blocks: d.blocks.map(x => (x.id === b.id ? { ...x, ...p } : x)) }));
-    setSel(null);
-  };
-  const status = (s: BlockStatus) => ({ planned: 'geplant', done: 'erledigt', skipped: 'verschoben', missed: 'verpasst' })[s];
+  const ext = sel?.kind === 'external' ? data.external?.find(e => e.id === sel.id) : undefined;
 
   return (
     <div className="app">
@@ -124,21 +116,11 @@ export default function App() {
         </aside>
       </main>
 
-      {(block || ev) && (
+      {(block || ev || ext) && (
         <div className="overlay" onClick={() => setSel(null)}>
           <div className="dialog" onClick={e => e.stopPropagation()}>
-            {block && <>
-              <h3>{titleOf(data, block)}</h3>
-              <p className="muted">{fmtDay(block.date)} · {minToHm(block.start)}–{minToHm(block.end)} · {status(block.status)}{block.locked ? ' · fixiert' : ''}</p>
-              <div className="row">
-                {block.status !== 'done' && <button className="primary" onClick={() => setBlock(block, { status: 'done' })}>✓ Erledigt</button>}
-                {block.status === 'planned' && <button onClick={() => setBlock(block, { status: 'skipped', locked: false })} title="Der Assistent sucht einen anderen Zeitpunkt">Verschieben</button>}
-                {block.status === 'planned' && <button onClick={() => setBlock(block, { locked: !block.locked })}>{block.locked ? 'Lösen' : '📌 Fixieren'}</button>}
-                {block.status !== 'planned' && block.status !== 'missed' && <button onClick={() => setBlock(block, { status: 'planned' })}>Zurücksetzen</button>}
-                {block.status === 'skipped' && <button className="danger" onClick={() => { update(d => ({ ...d, blocks: d.blocks.filter(x => x.id !== block.id) })); setSel(null); }}>Entfernen</button>}
-              </div>
-              <p className="muted small">„Verschieben“ gibt den Zeitpunkt frei; der Assistent plant den Block an anderer Stelle neu. „Fixieren“ verhindert, dass er umgeplant wird.</p>
-            </>}
+            {block && <BlockDialog key={block.id} data={data} block={block} update={update} onClose={() => setSel(null)} />}
+            {ext && <ExternalDialog ev={ext} onClose={() => setSel(null)} />}
             {ev && sel?.kind === 'event' && (
               <EventDialog key={`${ev.id}|${sel.date}`} data={data} ev={ev} date={sel.date} update={update}
                 onClose={() => setSel(null)} onEdit={() => { setTab('events'); setSel(null); }} />

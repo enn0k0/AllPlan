@@ -1,5 +1,7 @@
 import { ReactNode, useState } from 'react';
-import { emptyData, normalize } from './store';
+import { emptyData, migrate } from './store';
+import { cleanExtras } from './extras';
+import { AlarmPicker, DetailsSection } from './Details';
 import { exceptionsOf, resetOccurrence } from './exceptions';
 import { fmtDay, fmtDuration, hmToMin, minToHm, uid, WEEKDAYS } from './time';
 import { COLORS, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
@@ -39,7 +41,7 @@ export function GoalsPanel({ data, update }: { data: Data; update: Update }) {
   const save = () => {
     if (!g.title.trim() || (!daily && g.target <= 0) || !g.days.length || badRange) return;
     const clean: Goal = {
-      ...g,
+      ...cleanExtras(g),
       title: g.title.trim(),
       maxPerDay: g.kind === 'hours' && g.maxPerDay ? g.maxPerDay : undefined,
       preferredDays: g.preferredDays?.length ? g.preferredDays : undefined,
@@ -104,6 +106,7 @@ export function GoalsPanel({ data, update }: { data: Data; update: Update }) {
         <Field label="Farbe">
           <div className="colors">{COLORS.map(c => <button type="button" key={c} style={{ background: c }} className={c === g.color ? 'on' : ''} onClick={() => set({ color: c })} />)}</div>
         </Field>
+        <DetailsSection key={g.id} value={g} onChange={set} />
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
           {editing && <>
@@ -132,7 +135,7 @@ export function EventsPanel({ data, update, today }: { data: Data; update: Updat
       const clean: FixedEvent = weekly
         ? { ...ev, date: undefined, skipDates: cur?.skipDates, overrides: cur?.overrides }
         : { ...ev, weekdays: undefined, skipDates: undefined, overrides: undefined };
-      return { ...d, events: upsert(d.events, { ...clean, title: ev.title.trim() }) };
+      return { ...d, events: upsert(d.events, { ...cleanExtras(clean), title: ev.title.trim() }) };
     });
     setEv(blank());
   };
@@ -167,6 +170,7 @@ export function EventsPanel({ data, update, today }: { data: Data; update: Updat
           <Field label="Rückweg (min)"><input type="number" min={0} step={5} value={ev.travelAfter ?? 0} onChange={e => set({ travelAfter: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
         </div>
         {weekly && <Field label="Tage"><DayPicker value={ev.weekdays ?? []} onChange={weekdays => set({ weekdays })} /></Field>}
+        <DetailsSection key={ev.id} value={ev} onChange={set} apple={false} />
         {ev.end <= ev.start && <p className="err">Ende muss nach dem Beginn liegen.</p>}
         {editing && weekly && exc.length > 0 && <>
           <h3>Ausnahmen ({exc.length})</h3>
@@ -202,7 +206,7 @@ export function TasksPanel({ data, update }: { data: Data; update: Update }) {
   const save = () => {
     if (!t.title.trim() || t.minutes <= 0) return;
     const clean: Task = {
-      ...t,
+      ...cleanExtras(t),
       title: t.title.trim(),
       deadline: t.deadline || undefined,
       chunkMinutes: t.chunkMinutes && t.chunkMinutes !== 120 ? Math.max(15, Math.round(t.chunkMinutes)) : undefined,
@@ -246,6 +250,7 @@ export function TasksPanel({ data, update }: { data: Data; update: Update }) {
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
           <input type="checkbox" checked={t.spread !== false} onChange={e => set({ spread: e.target.checked })} />Verteilen über mehrere Tage
         </label>
+        <DetailsSection key={t.id} value={t} onChange={set} />
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
           {editing && <>
@@ -271,7 +276,7 @@ export function SettingsPanel({ data, update }: { data: Data; update: Update }) 
   };
   const importJson = async (f: File | undefined) => {
     if (!f) return;
-    try { const d = normalize(JSON.parse(await f.text())); update(() => d); } catch { alert('Datei konnte nicht gelesen werden.'); }
+    try { const d = migrate(JSON.parse(await f.text())); update(() => d); } catch { alert('Datei konnte nicht gelesen werden.'); }
   };
   return (
     <div className="panel form">
@@ -284,6 +289,11 @@ export function SettingsPanel({ data, update }: { data: Data; update: Update }) 
         <Field label="Erinnerung vorher (min)"><input type="number" min={0} step={5} value={s.remindMin} onChange={e => set({ remindMin: Number(e.target.value) })} /></Field>
       </div>
       <p className="muted">„Max. geplant pro Tag“ zählt nur Ziele und Aufgaben, nicht feste Termine.</p>
+      <Field label="Standard-Erinnerung">
+        <AlarmPicker value={s.defaultAlarms} onChange={defaultAlarms => set({ defaultAlarms })} unsetLabel={`wie oben (${s.remindMin} min)`} />
+      </Field>
+      <p className="muted small">Gilt für Ziele, Aufgaben und Termine ohne eigene Erinnerung – in der App und in Apple Kalender.
+        „wie oben“: nur die In-App-Erinnerung, in Apple Kalender keine.</p>
       <Field label="Freie Tage (keine Ziele und Aufgaben)"><DayPicker value={s.freeDays ?? []} onChange={freeDays => set({ freeDays })} /></Field>
       <h3>Daten</h3>
       <p className="muted">Deine Daten liegen nur in diesem Browser. Mach ab und zu ein Backup.</p>
