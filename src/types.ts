@@ -49,6 +49,12 @@ export interface Task {
   deadline?: string;
   priority: 1 | 2 | 3;
   done: boolean;
+  /** Länge eines Blocks in Minuten (Standard 120); kleinere Aufgaben bleiben ein Block. */
+  chunkMinutes?: number;
+  /** Blöcke auf verschiedene Tage bis zur Deadline verteilen (Standard: true; false = so früh wie möglich am Stück). */
+  spread?: boolean;
+  /** Weiche Vorliebe für die Tageszeit (erst im Fenster, dann außerhalb). */
+  window?: TimeWindow;
 }
 
 export type BlockStatus = 'planned' | 'done' | 'skipped' | 'missed';

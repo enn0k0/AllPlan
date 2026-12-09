@@ -180,7 +180,15 @@ export function TasksPanel({ data, update }: { data: Data; update: Update }) {
   const editing = data.tasks.some(x => x.id === t.id);
   const save = () => {
     if (!t.title.trim() || t.minutes <= 0) return;
-    update(d => ({ ...d, tasks: upsert(d.tasks, { ...t, title: t.title.trim(), deadline: t.deadline || undefined }) }));
+    const clean: Task = {
+      ...t,
+      title: t.title.trim(),
+      deadline: t.deadline || undefined,
+      chunkMinutes: t.chunkMinutes && t.chunkMinutes !== 120 ? Math.max(15, Math.round(t.chunkMinutes)) : undefined,
+      spread: t.spread === false ? false : undefined,
+      window: t.window && t.window !== 'any' ? t.window : undefined,
+    };
+    update(d => ({ ...d, tasks: upsert(d.tasks, clean) }));
     setT(blank());
   };
   const sorted = [...data.tasks].sort((a, b) => Number(a.done) - Number(b.done) || (a.deadline ?? '9').localeCompare(b.deadline ?? '9'));
@@ -192,7 +200,7 @@ export function TasksPanel({ data, update }: { data: Data; update: Update }) {
             <input type="checkbox" checked={x.done} onClick={e => e.stopPropagation()}
               onChange={() => update(d => ({ ...d, tasks: d.tasks.map(y => (y.id === x.id ? { ...y, done: !y.done } : y)) }))} />
             <span>{x.priority === 1 ? '❗ ' : ''}{x.title}</span>
-            <span className="muted">{fmtDuration(x.minutes)}{x.deadline ? ` · bis ${fmtDay(x.deadline)}` : ''}</span>
+            <span className="muted">{fmtDuration(x.minutes)}{x.deadline ? ` · bis ${fmtDay(x.deadline)}` : ''}{x.window && x.window !== 'any' ? ` · ${WINDOW_LABEL[x.window]}` : ''}</span>
           </li>
         ))}
       </ul>
@@ -207,7 +215,16 @@ export function TasksPanel({ data, update }: { data: Data; update: Update }) {
               <option value={1}>hoch</option><option value={2}>normal</option><option value={3}>niedrig</option>
             </select>
           </Field>
+          <Field label="Blocklänge (min)"><input type="number" min={15} step={15} value={t.chunkMinutes ?? 120} onChange={e => set({ chunkMinutes: Number(e.target.value) || undefined })} /></Field>
+          <Field label="Tageszeit">
+            <select value={t.window ?? 'any'} onChange={e => set({ window: e.target.value as TimeWindow })}>
+              {Object.entries(WINDOW_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </Field>
         </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+          <input type="checkbox" checked={t.spread !== false} onChange={e => set({ spread: e.target.checked })} />Verteilen über mehrere Tage
+        </label>
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
           {editing && <>
