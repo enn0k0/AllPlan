@@ -5,7 +5,7 @@ const KEY = 'allplan:v1';
 
 export const defaultSettings: Settings = { dayStart: 7 * 60, dayEnd: 22 * 60, buffer: 15, maxPerDay: 300, remindMin: 10, freeDays: [] };
 
-export const emptyData = (): Data => ({ version: 1, events: [], goals: [], tasks: [], blocks: [], settings: { ...defaultSettings, freeDays: [] } });
+export const emptyData = (): Data => ({ version: 1, events: [], goals: [], tasks: [], blocks: [], absences: [], settings: { ...defaultSettings, freeDays: [] } });
 
 export function loadData(): Data {
   try {
@@ -19,7 +19,8 @@ export function normalize(d: Partial<Data>): Data {
   const e = emptyData();
   const settings = { ...defaultSettings, ...d.settings };
   if (!Array.isArray(settings.freeDays)) settings.freeDays = [];
-  return { ...e, ...d, version: 1, settings };
+  const absences = Array.isArray(d.absences) ? d.absences : [];
+  return { ...e, ...d, version: 1, absences, settings };
 }
 
 export function saveData(d: Data) {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { analyze, eventsOn, replan, titleOf } from './scheduler';
+import { activeEvents, analyze, replan, titleOf } from './scheduler';
 import { loadData, saveData } from './store';
 import { addDays, fmtDay, minToHm, nowInfo, weekStartOf, WEEKDAYS } from './time';
 import { useSwipe } from './swipe';
@@ -9,6 +9,7 @@ import { CalendarNav, CalView, DayView, defaultView } from './DayView';
 import { CreateDialog } from './CreateDialog';
 import { EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
 import { Assistant } from './Assistant';
+import { AbsencesPanel } from './Absences';
 import { useUndo } from './undo';
 
 type Tab = 'assistant' | 'goals' | 'events' | 'tasks' | 'settings';
@@ -48,7 +49,7 @@ export default function App() {
       setData(d => plan(d));
       const d = dataRef.current;
       const items = [
-        ...eventsOn(n.date, d.events).map(e => ({ key: `e${e.id}${n.date}`, title: e.title, start: e.start })),
+        ...activeEvents(d, n.date).map(e => ({ key: `e${e.id}${n.date}`, title: e.title, start: e.start })),
         ...d.blocks.filter(b => b.date === n.date && b.status === 'planned').map(b => ({ key: `b${b.id}`, title: titleOf(d, b), start: b.start })),
       ];
       for (const it of items) {
@@ -106,7 +107,10 @@ export default function App() {
               onNotify={() => Notification.requestPermission().then(setNotify)} />
           )}
           {tab === 'goals' && <GoalsPanel data={data} update={update} />}
-          {tab === 'events' && <EventsPanel data={data} update={update} today={now.date} />}
+          {tab === 'events' && <>
+            <EventsPanel data={data} update={update} today={now.date} />
+            <AbsencesPanel data={data} update={update} today={now.date} />
+          </>}
           {tab === 'tasks' && <TasksPanel data={data} update={update} />}
           {tab === 'settings' && <SettingsPanel data={data} update={update} />}
         </aside>

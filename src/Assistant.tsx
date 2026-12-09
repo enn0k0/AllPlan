@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { briefingText, buildBriefing, deadlineLabel, notifyBriefingOnce } from './briefing';
+import { absenceLine, briefingText, buildBriefing, deadlineLabel, notifyBriefingOnce } from './briefing';
 import { applyQuick, describeQuick, parseQuick } from './quickadd';
 import { formatAmount, reviewGoals, suggestions } from './review';
 import { effectiveTarget, goalProgress, Issue } from './scheduler';
@@ -60,6 +60,7 @@ function Briefing({ data, now, issues, notify }: { data: Data; now: Now; issues:
   return (
     <div className="card briefing">
       <p className="greet"><b>{b.greeting}!</b> <span className="muted">{summary} heute.</span></p>
+      {b.absence && <p className="small brief-line absence-line">{absenceLine(b.absence, now.date)}</p>}
       {b.agenda.length ? (
         <ul className="agenda">
           {b.agenda.slice(0, 8).map((x, i) => (

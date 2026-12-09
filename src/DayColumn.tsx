@@ -1,5 +1,5 @@
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
-import { eventsOn, titleOf } from './scheduler';
+import { absenceOn, activeEvents, titleOf } from './scheduler';
 import { minToHm, Now } from './time';
 import { Block, Data, FixedEvent, TASK_COLOR } from './types';
 
@@ -70,12 +70,12 @@ interface Props {
 export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItemDown, onItemClick, onEmptyClick }: Props) {
   const y = (m: number) => ((m - lo) / 60) * H;
   const items: Item[] = [
-    ...eventsOn(d, data.events).map(ev => ({ key: ev.id, kind: 'event' as const, ev, start: ev.start, end: ev.end, lane: 0, lanes: 1 })),
+    ...activeEvents(data, d).map(ev => ({ key: ev.id, kind: 'event' as const, ev, start: ev.start, end: ev.end, lane: 0, lanes: 1 })),
     ...data.blocks.filter(b => b.date === d && b.weekStart === ws).map(b => ({ key: b.id, kind: 'block' as const, b, start: b.start, end: b.end, lane: 0, lanes: 1 })),
   ];
 
   return (
-    <div ref={colRef} className={'day' + (d < now.date ? ' past' : '')} data-date={d}
+    <div ref={colRef} className={'day' + (d < now.date ? ' past' : '') + (absenceOn(data, d) ? ' absent' : '')} data-date={d}
       onClick={e => { if (e.target === e.currentTarget) onEmptyClick(d, e.clientY); }}>
       {layout(items).map(it => {
         const style: CSSProperties = {

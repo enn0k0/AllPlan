@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyze, eventsOn, planWeek } from './scheduler';
+import { activeEvents, analyze, planWeek } from './scheduler';
 import { emptyData } from './store';
 import { Block, Data } from './types';
 
@@ -15,7 +15,7 @@ function base(): Data {
 
 const noClash = (d: Data, blocks: Block[]) => {
   for (const b of blocks)
-    for (const e of eventsOn(b.date, d.events))
+    for (const e of activeEvents(d, b.date))
       expect(b.start >= e.end + d.settings.buffer || b.end <= e.start - d.settings.buffer).toBe(true);
   for (const a of blocks) for (const b of blocks)
     if (a !== b && a.date === b.date) expect(a.end <= b.start || b.end <= a.start).toBe(true);
