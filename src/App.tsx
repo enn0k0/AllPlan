@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, eventsOn, replan, titleOf } from './scheduler';
 import { loadData, saveData } from './store';
-import { addDays, fmtDay, minToHm, nowInfo, weekStartOf, WEEKDAYS } from './time';
+import { addDays, fmtDay, minToHm, nowInfo, weekStartOf } from './time';
 import { useSwipe } from './swipe';
 import { Block, BlockStatus, Data } from './types';
 import { CreateAt, Selection, WeekView } from './WeekView';
 import { CalendarNav, CalView, DayView, defaultView } from './DayView';
 import { CreateDialog } from './CreateDialog';
+import { EventDialog } from './EventDialog';
 import { EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
 import { Assistant } from './Assistant';
 import { useUndo } from './undo';
@@ -127,14 +128,10 @@ export default function App() {
               </div>
               <p className="muted small">„Verschieben“ gibt den Zeitpunkt frei; der Assistent plant den Block an anderer Stelle neu. „Fixieren“ verhindert, dass er umgeplant wird.</p>
             </>}
-            {ev && sel?.kind === 'event' && <>
-              <h3>{ev.title}</h3>
-              <p className="muted">{ev.date ? fmtDay(ev.date) : `jede Woche ${(ev.weekdays ?? []).map(w => WEEKDAYS[w]).join(', ')}`} · {minToHm(ev.start)}–{minToHm(ev.end)}</p>
-              <div className="row">
-                <button onClick={() => { setTab('events'); setSel(null); }}>Bearbeiten unter „Termine“</button>
-                <button className="danger" onClick={() => { update(d => ({ ...d, events: d.events.filter(x => x.id !== ev.id) })); setSel(null); }}>Löschen</button>
-              </div>
-            </>}
+            {ev && sel?.kind === 'event' && (
+              <EventDialog key={`${ev.id}|${sel.date}`} data={data} ev={ev} date={sel.date} update={update}
+                onClose={() => setSel(null)} onEdit={() => { setTab('events'); setSel(null); }} />
+            )}
           </div>
         </div>
       )}

@@ -13,6 +13,10 @@ export interface FixedEvent {
   travelBefore?: number;
   /** Rückweg nach dem Termin (min); gilt bei der Planung als belegt. */
   travelAfter?: number;
+  /** Nur wöchentlich: abgesagte Vorkommen ('YYYY-MM-DD'). */
+  skipDates?: string[];
+  /** Nur wöchentlich: an diesem Datum ('YYYY-MM-DD') andere Uhrzeit. */
+  overrides?: Record<string, { start: number; end: number }>;
 }
 
 /**
