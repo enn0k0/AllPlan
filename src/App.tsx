@@ -12,6 +12,7 @@ import { EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
 import { Assistant } from './Assistant';
 import { AbsencesPanel } from './Absences';
 import { useUndo } from './undo';
+import { AccountPanel, SyncBadge, usePlannerSync } from './Account';
 
 type Tab = 'assistant' | 'goals' | 'events' | 'tasks' | 'settings';
 const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['events', 'Termine'], ['tasks', 'Aufgaben'], ['settings', '⚙']];
@@ -38,6 +39,8 @@ export default function App() {
   const plan = useCallback((d: Data) => { const n = nowInfo(); return replan(d, [weekStartOf(n.date), ws], n); }, [ws]);
   // Nutzeränderungen laufen über `update` und landen im Rückgängig-Verlauf (der Timer unten nicht)
   const { update, undo, canUndo } = useUndo(dataRef, setData, plan);
+  // Server-Sync: Serverstände werden ohne Rückgängig-Eintrag übernommen; ein Rückgängig ist eine normale Änderung
+  const sync = usePlannerSync(data, dataRef, setData, plan);
   // Tagesansicht: nach links/rechts wischen wechselt den Tag
   const swipe = useSwipe(dir => { const d = addDays(day, dir); setDay(d); setWs(weekStartOf(d)); }, view === 'day');
 
@@ -85,6 +88,7 @@ export default function App() {
         <div className="brand">
           <h1>AllPlan</h1>
           <button className="undo" onClick={undo} disabled={!canUndo} title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button>
+          <SyncBadge client={sync} onOpen={() => setTab('settings')} />
         </div>
         <CalendarNav view={view} setView={setView} day={day} setDay={setDay} ws={ws} setWs={setWs} today={now.date} />
       </header>
@@ -113,7 +117,10 @@ export default function App() {
             <AbsencesPanel data={data} update={update} today={now.date} />
           </>}
           {tab === 'tasks' && <TasksPanel data={data} update={update} />}
-          {tab === 'settings' && <SettingsPanel data={data} update={update} />}
+          {tab === 'settings' && <>
+            <AccountPanel client={sync} />
+            <SettingsPanel data={data} update={update} />
+          </>}
         </aside>
       </main>
 
