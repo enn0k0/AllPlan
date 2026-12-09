@@ -137,17 +137,76 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     .filter(j => j.rest > 0)
     .sort((a, b) => (a.t.deadline ?? '9999').localeCompare(b.t.deadline ?? '9999') || a.t.priority - b.t.priority);
 
+  // Regeln für Aufgaben (placeTask):
+  //  - Blöcke von chunkMinutes (Standard 120, mind. 15); ein kleinerer Rest bzw. eine kleine Aufgabe bleibt ein Block.
+  //  - Überfällige Aufgaben: sofort, so früh wie möglich und am Stück (Verteilung und Tageszeit werden ignoriert).
+  //  - Kandidatentage: ab heute bis zur Deadline; ohne Deadline oder bei Deadline nach dieser Woche bis Sonntag.
+  //  - Der Deadline-Tag wird nur genutzt, wenn sonst nicht alles davor passt (Probelauf ohne ihn, sonst mit ihm).
+  //  - spread (Standard): höchstens ein Block pro Tag, solange genug Tage frei sind, sonst mehrere.
+  //    Block i von n zielt auf Tag ⌊i·D/n⌋ der D verfügbaren Tage (gleichmäßig ab heute);
+  //    bei Gleichstand: geringere Tageslast, dann früherer Tag.
+  //  - spread=false: so früh wie möglich, auch mehrere Blöcke am selben Tag.
+  //  - window ist weich: erst im Fenster, dann außerhalb (wie bei Zielen).
+  //  - Harte Regeln (freie Tage, maxPerDay, Puffer, gesperrte/behaltene Blöcke) stecken in free/load und slot().
+  const taskChunks = (t: Task, rest: number) => {
+    const c = t.chunkMinutes && t.chunkMinutes > 0 ? Math.max(15, Math.round(t.chunkMinutes)) : 120;
+    const sizes: number[] = [];
+    while (rest > 0) { const dur = Math.min(c, rest); sizes.push(dur); rest -= dur; }
+    return sizes;
+  };
+
   const placeTask = ({ t, rest }: { t: Task; rest: number }) => {
+    const src: Block['source'] = { type: 'task', id: t.id };
+    const sizes = taskChunks(t, rest);
     const overdue = !!t.deadline && t.deadline < now.date;
-    const last = t.deadline && !overdue && t.deadline < weekEnd ? t.deadline : weekEnd;
-    const cand = days.filter(d => d <= last);
-    while (rest > 0) {
-      const dur = Math.min(120, rest);
-      const d = cand.find(c => slot(c, dur, null) !== null);
-      if (!d) break;
-      put(d, slot(d, dur, null)!, dur, { type: 'task', id: t.id });
-      rest -= dur;
+    if (overdue) {
+      for (const dur of sizes) {
+        const d = days.find(c => slot(c, dur, null) !== null);
+        if (!d) break;
+        put(d, slot(d, dur, null)!, dur, src);
+      }
+      return;
     }
+    const last = t.deadline && t.deadline < weekEnd ? t.deadline : weekEnd;
+    const cand = days.filter(d => d >= now.date && d <= last);
+    const win = WINDOWS[t.window ?? 'any'];
+    const wins = win ? [win, null] : [null];
+    const spread = t.spread !== false;
+    const cnt = (d: string) => out.filter(b => b.date === d && isOf(b, 'task', t.id) && counts(b)).length;
+
+    /** Plant alle Blöcke auf den Tagen cs; liefert die Zahl der gelegten Blöcke. */
+    const run = (cs: string[]) => {
+      const avail = cs.filter(d => slot(d, sizes[0], null) !== null);
+      const D = Math.max(1, avail.length);
+      const pos = (d: string) => (avail.includes(d) ? avail.indexOf(d) : D);
+      let placed = 0;
+      for (let i = 0; i < sizes.length; i++) {
+        const dur = sizes[i];
+        const ideal = Math.floor((i * D) / sizes.length);
+        const order = spread
+          ? [...cs].sort((a, b) => cnt(a) - cnt(b) || Math.abs(pos(a) - ideal) - Math.abs(pos(b) - ideal) || load[a] - load[b] || idx(a) - idx(b))
+          : cs;
+        let ok = false;
+        for (const w of wins) {
+          const d = order.find(c => slot(c, dur, w) !== null);
+          if (d) { put(d, slot(d, dur, w)!, dur, src); ok = true; break; }
+        }
+        if (!ok) break;
+        placed++;
+      }
+      return placed;
+    };
+
+    const dl = t.deadline && cand.includes(t.deadline) ? t.deadline : null;
+    if (dl) {
+      // Probelauf ohne den Deadline-Tag; passt nicht alles, wird zurückgesetzt und mit ihm geplant.
+      const snapFree = { ...free }, snapLoad = { ...load }, len = out.length;
+      if (run(cand.filter(d => d !== dl)) === sizes.length) return;
+      Object.assign(free, snapFree);
+      Object.assign(load, snapLoad);
+      out.length = len;
+    }
+    run(cand);
   };
 
   // --- Ziele ---
