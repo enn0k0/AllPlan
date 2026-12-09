@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, eventsOn, replan, titleOf } from './scheduler';
 import { loadData, saveData } from './store';
-import { fmtDay, minToHm, nowInfo, weekStartOf, WEEKDAYS } from './time';
+import { addDays, fmtDay, minToHm, nowInfo, weekStartOf, WEEKDAYS } from './time';
+import { useSwipe } from './swipe';
 import { Block, BlockStatus, Data } from './types';
 import { CreateAt, Selection, WeekView } from './WeekView';
 import { CalendarNav, CalView, DayView, defaultView } from './DayView';
@@ -35,6 +36,8 @@ export default function App() {
   const plan = useCallback((d: Data) => { const n = nowInfo(); return replan(d, [weekStartOf(n.date), ws], n); }, [ws]);
   // Nutzeränderungen laufen über `update` und landen im Rückgängig-Verlauf (der Timer unten nicht)
   const { update, undo, canUndo } = useUndo(dataRef, setData, plan);
+  // Tagesansicht: nach links/rechts wischen wechselt den Tag
+  const swipe = useSwipe(dir => { const d = addDays(day, dir); setDay(d); setWs(weekStartOf(d)); }, view === 'day');
 
   // Neu planen bei Wochenwechsel und regelmäßig (verpasste Blöcke erkennen); Erinnerungen prüfen
   const notified = useRef(new Set<string>());
@@ -85,7 +88,7 @@ export default function App() {
       </header>
 
       <main className="layout">
-        <section className="cal">
+        <section className="cal" {...swipe}>
           {view === 'week'
             ? <WeekView data={data} ws={ws} now={now} onSelect={setSel} update={update} onCreate={setCreate} />
             : <DayView data={data} ws={ws} day={day} now={now} onSelect={setSel} update={update} onCreate={setCreate} />}
