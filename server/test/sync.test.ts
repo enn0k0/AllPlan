@@ -66,13 +66,15 @@ describe('Apple-Abgleich (gegen nachgebautes iCloud)', () => {
     expect(b1.data).toContain('SUMMARY:Sport\\, Laufen\\; draußen');
     expect(b1.data).toContain('LOCATION:Stadtpark');
 
-    // Zweiter Lauf ohne Änderungen: keine PUTs, kein neuer Versionsstand, Kalender per ctag aus dem Cache
+    // Zweiter Lauf ohne Änderungen: keine PUTs, kein neuer Versionsstand. „AllPlan“ und „Privat“ haben denselben
+    // ctag wie zuvor (s1 hat nichts geschrieben) → gar kein REPORT, nur die Kalenderliste.
     const v = d.version;
     icloud.log = [];
     const s2 = await sync();
-    expect(s2).toMatchObject({ ok: true, created: 0, updated: 0, deleted: 0, externalChanged: false });
+    expect(s2).toMatchObject({ ok: true, created: 0, updated: 0, deleted: 0, externalChanged: false, parsed: 0 });
     expect(icloud.count('PUT')).toBe(0);
-    expect(icloud.log.filter(r => r.method === 'REPORT')).toHaveLength(1); // nur multiget, Privat aus dem Cache
+    expect(icloud.count('REPORT')).toBe(0);
+    expect(icloud.log.map(r => r.method)).toEqual(['PROPFIND']);
     expect((await doc()).version).toBe(v);
 
     // Client ändert einen Block → PUT mit If-Match

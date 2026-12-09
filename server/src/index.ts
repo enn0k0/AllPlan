@@ -6,6 +6,7 @@ import { isDataShape, loadDoc, MAX_DOC_BYTES, saveDoc } from './doc';
 import { HttpFn, samePath, workerHttp } from './caldav/client';
 import type { Calendar } from './caldav/client';
 import { DEFAULT_BUDGET, K, runAppleSync, StoredStatus } from './apple/sync';
+import { DEFAULT_PARSE_BUDGET } from './apple/read';
 import { isValidTimeZone } from './time';
 import type { Data } from './types';
 
@@ -18,6 +19,8 @@ export interface Env {
   APPLE_APP_PASSWORD?: string;
   /** Optional: Unteranfragen je Lauf (Workers Free: höchstens 50). */
   SUBREQUEST_BUDGET?: string;
+  /** Optional: Rechenbudget je Lauf für das Auswerten gelesener Termine (Gewichtseinheiten). */
+  PARSE_BUDGET?: string;
 }
 
 interface Ctx {
@@ -48,6 +51,11 @@ const budget = (env: Env) => {
   return Number.isFinite(n) && n > 3 ? n : DEFAULT_BUDGET;
 };
 
+const parseBudget = (env: Env) => {
+  const n = parseInt(env.PARSE_BUDGET ?? '', 10);
+  return Number.isFinite(n) && n >= 1 ? n : DEFAULT_PARSE_BUDGET;
+};
+
 class HttpError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -75,7 +83,7 @@ export function createApp(opts: { http?: HttpFn; now?: () => number } = {}) {
 
   const syncDeps = (env: Env) => ({
     db: env.DB, http, tz: timezone(env), appleId: env.APPLE_ID, applePassword: env.APPLE_APP_PASSWORD,
-    budget: budget(env), now: now(),
+    budget: budget(env), parseBudget: parseBudget(env), now: now(),
   });
 
   const routes: Route[] = [
@@ -138,6 +146,8 @@ export function createApp(opts: { http?: HttpFn; now?: () => number } = {}) {
           lastSuccess: status?.lastSuccess ?? null,
           lastError: status?.lastError ?? null,
           summary: status?.summary ?? null,
+          // Solange der erste (oder ein großer) Abgleich auf mehrere Läufe verteilt wird, z. B. „Abgleich läuft noch (120 von 340)“
+          progress: status?.summary?.progress ?? null,
           timezone: timezone(env),
           allplanCalendar: allplan ?? null,
           read: sel,

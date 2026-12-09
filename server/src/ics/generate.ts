@@ -12,6 +12,8 @@ export function escapeText(s: string): string {
 
 /** Faltet eine Inhaltszeile auf höchstens 75 Oktette je Zeile, ohne UTF-8-Zeichen zu zerteilen. */
 export function foldLine(line: string): string {
+  // Schnellweg: kurze reine ASCII-Zeilen (der Normalfall) ohne Byte-Zählung
+  if (line.length <= 25 || (line.length <= 75 && !/[^\x00-\x7f]/.test(line))) return line;
   if (enc.encode(line).length <= 75) return line;
   const out: string[] = [];
   let cur = '';

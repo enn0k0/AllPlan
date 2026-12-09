@@ -2,12 +2,12 @@
 import type { Db } from '../db';
 import { kvGet, kvSet, kvDelete } from '../db';
 import type { Data, ExternalEvent } from '../types';
-import { dayStartUtc, addDays, todayIn } from '../time';
+import { todayIn } from '../time';
 import { mutateDoc, loadDoc } from '../doc';
 import { BudgetError, Calendar, CalDavClient, CalDavError, HttpFn, samePath } from '../caldav/client';
-import { eventsFromIcs } from '../ics/events';
 import { blockUid } from '../ics/generate';
-import { applyPatches, buildDesired, diffWrite, Mapping, readWindow, reverse } from './plan';
+import { applyPatches, buildDesired, diffWrite, Mapping, RemoteObject, ReverseResult, reverse } from './plan';
+import { compareEvents, DEFAULT_PARSE_BUDGET, pathKey, READ_STATE_KEY, readCalendars } from './read';
 
 export const ALLPLAN_CALENDAR_NAME = 'AllPlan';
 export const ALLPLAN_CALENDAR_COLOR = '#2F7DE1';
@@ -21,7 +21,9 @@ export const K = {
   read: 'apple_read',
   allplan: 'apple_allplan_url',
   status: 'apple_status',
-  readCache: 'apple_read_cache',
+  readCache: READ_STATE_KEY,
+  /** ctag des Kalenders „AllPlan“ nach einem Lauf ohne eigene Schreibzugriffe → Rückrichtung überspringbar. */
+  allplanCtag: 'apple_allplan_ctag',
   lock: 'apple_lock',
 } as const;
 
@@ -43,6 +45,15 @@ export interface SyncSummary {
   extrasFromApple: number;
   /** Änderungen, die wegen des Anfragekontingents erst im nächsten Lauf übertragen werden. */
   pending: number;
+  /** Lesen: in diesem Lauf ausgewertete Termine (CalDAV-Ressourcen) und verbrauchtes Rechenbudget. */
+  parsed: number;
+  parseWork: number;
+  parseBudget: number;
+  /** Lesen: Termine der gewählten Kalender insgesamt und davon noch nicht (vollständig) ausgewertet. */
+  readTotal: number;
+  readPending: number;
+  /** z. B. „Abgleich läuft noch (120 von 340)“, solange der Lesecache noch nicht vollständig ist. */
+  progress?: string;
   docVersion?: number;
   requests: number;
   warnings: string[];
@@ -56,6 +67,8 @@ export interface SyncDeps {
   applePassword?: string;
   now?: number;
   budget?: number;
+  /** Rechenbudget für das Auswerten von Terminen je Lauf (PARSE_BUDGET). */
+  parseBudget?: number;
 }
 
 export interface StoredStatus {
@@ -65,31 +78,67 @@ export interface StoredStatus {
   summary?: SyncSummary;
 }
 
-interface ReadCacheEntry { ctag?: string; day: string }
-
 async function loadMappings(db: Db): Promise<Mapping[]> {
   const { results } = await db
-    .prepare('SELECT block_id, href, etag, hash, extras FROM apple_blocks')
-    .all<{ block_id: string; href: string; etag: string | null; hash: string; extras: string | null }>();
+    .prepare('SELECT block_id, href, etag, hash, extras, input FROM apple_blocks')
+    .all<{ block_id: string; href: string; etag: string | null; hash: string; extras: string | null; input: string | null }>();
   return results.map(r => ({
     blockId: r.block_id, href: r.href, etag: r.etag, hash: r.hash,
-    extras: r.extras ? (JSON.parse(r.extras) as string[]) : [],
+    extras: r.extras ? (JSON.parse(r.extras) as string[]) : [], input: r.input,
   }));
 }
 
 async function saveMapping(db: Db, m: Mapping, now: number) {
   await db
     .prepare(
-      'INSERT INTO apple_blocks (block_id, href, etag, hash, extras, updated_at) VALUES (?, ?, ?, ?, ?, ?) ' +
-        'ON CONFLICT(block_id) DO UPDATE SET href = excluded.href, etag = excluded.etag, hash = excluded.hash, extras = excluded.extras, updated_at = excluded.updated_at',
+      'INSERT INTO apple_blocks (block_id, href, etag, hash, extras, input, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ' +
+        'ON CONFLICT(block_id) DO UPDATE SET href = excluded.href, etag = excluded.etag, hash = excluded.hash, extras = excluded.extras, input = excluded.input, updated_at = excluded.updated_at',
     )
-    .bind(m.blockId, m.href, m.etag, m.hash, m.extras.length ? JSON.stringify(m.extras) : null, now)
+    .bind(m.blockId, m.href, m.etag, m.hash, m.extras.length ? JSON.stringify(m.extras) : null, m.input ?? null, now)
     .run();
+}
+
+const NO_REVERSE: ReverseResult = { patches: new Map(), updated: [], removed: [], moved: 0, deleted: 0, extrasTaken: 0 };
+
+/**
+ * Rückrichtung sparsam: zuerst nur die ETags der Zuordnungen holen (calendar-multiget ohne calendar-data),
+ * dann nur geänderte Objekte vollständig. Fehlende/404 = in Apple Kalender gelöscht.
+ */
+async function reverseIncremental(client: CalDavClient, calUrl: string, data: Data, mappings: Mapping[], tz: string): Promise<ReverseResult> {
+  if (!mappings.length) return NO_REVERSE;
+  const etags = new Map<string, { etag?: string; status: number }>();
+  for (let i = 0; i < mappings.length; i += 200) {
+    for (const e of await client.multigetEtags(calUrl, mappings.slice(i, i + 200).map(m => m.href))) etags.set(pathKey(e.href), e);
+  }
+  const check: Mapping[] = [];
+  const fetch: string[] = [];
+  for (const m of mappings) {
+    const e = etags.get(pathKey(m.href));
+    const gone = !e || e.status === 404 || e.status === 410;
+    if (!gone && e.etag && m.etag && e.etag === m.etag) continue;
+    check.push(m);
+    if (!gone && e.status >= 200 && e.status < 300) fetch.push(m.href);
+  }
+  if (!check.length) return NO_REVERSE;
+  const remote: RemoteObject[] = [];
+  for (let i = 0; i < fetch.length; i += 50) remote.push(...(await client.multiget(calUrl, fetch.slice(i, i + 50))));
+  return reverse(data, check, remote, tz, samePath);
 }
 
 const deleteMapping = (db: Db, blockId: string) => db.prepare('DELETE FROM apple_blocks WHERE block_id = ?').bind(blockId).run();
 
 const sortedJson = (ev: ExternalEvent[]) => JSON.stringify([...ev].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+
+/**
+ * Gleiche Termine? `b` ist nach `compareEvents` sortiert. Ist `a` es auch (der Normalfall, seit der Server so
+ * sortiert), genügt ein Textvergleich; sonst (ältere Dokumente) unabhängig von der Reihenfolge vergleichen.
+ */
+function sameEvents(a: ExternalEvent[], b: ExternalEvent[], bJson: string): boolean {
+  if (a.length !== b.length) return false;
+  let sorted = true;
+  for (let i = 1; i < a.length && sorted; i++) if (compareEvents(a[i - 1], a[i]) > 0) sorted = false;
+  return sorted ? JSON.stringify(a) === bJson : sortedJson(a) === sortedJson(b);
+}
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -123,7 +172,8 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
   const summary: SyncSummary = {
     ok: false, startedAt: new Date(now).toISOString(), calendarsRead: 0, externalEvents: 0, externalChanged: false,
     created: 0, updated: 0, deleted: 0, forgotten: 0, movedFromApple: 0, deletedInApple: 0, extrasFromApple: 0,
-    pending: 0, requests: 0, warnings: [],
+    pending: 0, parsed: 0, parseWork: 0, parseBudget: deps.parseBudget ?? DEFAULT_PARSE_BUDGET, readTotal: 0, readPending: 0,
+    requests: 0, warnings: [],
   };
 
   const lock = await kvGet<number>(db, K.lock);
@@ -154,6 +204,7 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
       calendars.push(allplan);
       // Vorhandene Zuordnungen gehörten zu einem nicht mehr existierenden Kalender
       await db.prepare('DELETE FROM apple_blocks').run();
+      await kvDelete(db, K.allplanCtag);
     }
     allplanUrl = allplan.url;
     await kvSet(db, K.allplan, allplanUrl);
@@ -166,13 +217,12 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
       return summary;
     }
 
-    // 2) Rückrichtung: Zuordnungen per calendar-multiget prüfen
+    // 2) Rückrichtung. Ist der ctag von „AllPlan“ seit einem Lauf ohne eigene Schreibzugriffe gleich, hat sich dort
+    //    nichts geändert → keine Anfrage. Sonst erst nur ETags, dann nur Geändertes holen.
     let mappings = await loadMappings(db);
-    const remote = [];
-    for (let i = 0; i < mappings.length; i += 200) {
-      remote.push(...(await client.multiget(allplanUrl, mappings.slice(i, i + 200).map(m => m.href))));
-    }
-    const rev = reverse(doc.data, mappings, remote, tz, samePath);
+    const knownCtag = await kvGet<string>(db, K.allplanCtag);
+    const skipReverse = !!allplan.ctag && knownCtag === allplan.ctag;
+    const rev = skipReverse ? NO_REVERSE : await reverseIncremental(client, allplanUrl, doc.data, mappings, tz);
     summary.movedFromApple = rev.moved;
     summary.deletedInApple = rev.deleted;
     summary.extrasFromApple = rev.extrasTaken;
@@ -181,53 +231,43 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
     const removedIds = new Set(rev.removed.map(m => m.blockId));
     mappings = mappings.filter(m => !removedIds.has(m.blockId)).map(m => updatedById.get(m.blockId) ?? m);
 
-    // 3) Gelesene Kalender
-    const selected = (await kvGet<string[]>(db, K.read)) ?? [];
-    const cache = (await kvGet<Record<string, ReadCacheEntry>>(db, K.readCache)) ?? {};
-    const newCache: Record<string, ReadCacheEntry> = {};
-    const win = readWindow(today);
-    const external: ExternalEvent[] = [];
-    const previous = doc.data.external ?? [];
-    for (const href of selected) {
-      const cal = calendars.find(c => samePath(c.url, href));
-      if (!cal) { summary.warnings.push(`Kalender nicht mehr vorhanden: ${href}`); continue; }
-      if (samePath(cal.url, allplanUrl)) continue;
-      const old = previous.filter(e => e.calendarId === cal.url);
-      const c = cache[cal.url];
-      if (c && c.ctag && c.ctag === cal.ctag && c.day === today) {
-        external.push(...old.map(e => ({ ...e, calendar: cal.name, ...(cal.color ? { color: cal.color } : {}) })));
-        newCache[cal.url] = c;
-        summary.calendarsRead++;
-        continue;
-      }
-      try {
-        const objs = await client.calendarQuery(cal.url, dayStartUtc(win.from, tz), dayStartUtc(addDays(win.to, 1), tz));
-        const texts = objs.filter(o => o.status >= 200 && o.status < 300 && o.data).map(o => o.data!);
-        external.push(...eventsFromIcs(texts, { tz, from: win.from, to: win.to, calendar: cal.name, calendarId: cal.url, color: cal.color }));
-        newCache[cal.url] = { ctag: cal.ctag, day: today };
-        summary.calendarsRead++;
-      } catch (e) {
-        if (e instanceof BudgetError || (e instanceof CalDavError && e.status === 401)) throw e;
-        summary.warnings.push(`${cal.name}: ${errMsg(e)}`);
-        external.push(...old);
-      }
-    }
-    await kvSet(db, K.readCache, newCache);
-    summary.externalEvents = external.length;
-
-    // 4) Datendokument aktualisieren (Patches aus der Rückrichtung + external)
-    const extJson = sortedJson(external);
-    const mut = await mutateDoc(db, d => {
-      let changed = applyPatches(d, rev.patches);
-      if (sortedJson(d.external ?? []) !== extJson) {
-        d.external = external;
-        changed = true;
-        summary.externalChanged = true;
-      }
-      return changed;
+    // 3) Gelesene Kalender: inkrementell aus dem Cache, nur Geändertes holen und auswerten (Rechenbudget)
+    const read = await readCalendars({
+      db, client, tz, today, now, calendars, allplanUrl,
+      selected: (await kvGet<string[]>(db, K.read)) ?? [],
+      parseBudget: summary.parseBudget,
+      previous: doc.data.external,
     });
-    summary.docVersion = mut.version;
-    const data: Data = mut.data ?? doc.data;
+    summary.warnings.push(...read.warnings);
+    summary.calendarsRead = read.calendarsRead;
+    summary.parsed = read.parsed;
+    summary.parseWork = read.parseWork;
+    summary.readTotal = read.total;
+    summary.readPending = read.pending;
+    if (read.pending > 0 || !read.complete) {
+      summary.progress = `Abgleich läuft noch (${Math.max(0, read.total - read.pending)} von ${read.total})`;
+    }
+    const external = read.external;
+
+    // 4) Datendokument aktualisieren (Patches aus der Rückrichtung + external) – nur wenn es etwas zu tun gibt
+    let data: Data = doc.data;
+    summary.docVersion = doc.version;
+    summary.externalEvents = (external ?? doc.data.external ?? []).length;
+    if (rev.patches.size || external) {
+      const extJson = external ? JSON.stringify(external) : '';
+      const mut = await mutateDoc(db, d => {
+        let changed = applyPatches(d, rev.patches);
+        if (external && !sameEvents(d.external ?? [], external, extJson)) {
+          d.external = external;
+          changed = true;
+          summary.externalChanged = true;
+        }
+        return changed;
+      }, doc);
+      summary.docVersion = mut.version;
+      data = mut.data ?? doc.data;
+    }
+    await kvSet(db, K.readCache, read.state);
 
     // 5) Schreiben: Diff gegen Zuordnungen
     const mapById = new Map(mappings.map(m => [m.blockId, m]));
@@ -235,9 +275,18 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
     // Nach der Rückrichtung entspricht der Inhalt bereits dem Kalender → Hash übernehmen, nichts schreiben
     for (const d of desired) {
       const u = updatedById.get(d.block.id);
-      if (u) { u.hash = d.hash; mapById.set(u.blockId, u); }
+      if (u) { u.hash = d.hash; u.input = d.input; mapById.set(u.blockId, u); }
     }
     for (const u of updatedById.values()) if (!removedIds.has(u.blockId)) await saveMapping(db, u, now);
+    // Inhalt unverändert, nur Fingerabdruck neu (z. B. erster Lauf nach dem Update) → Fingerabdruck merken
+    const inputs = desired.filter(d => {
+      const m = mapById.get(d.block.id);
+      return m && !updatedById.has(m.blockId) && m.hash === d.hash && m.input !== d.input;
+    });
+    if (inputs.length) {
+      await db.batch(inputs.map(d => db.prepare('UPDATE apple_blocks SET input = ? WHERE block_id = ?').bind(d.input, d.block.id)));
+      for (const d of inputs) mapById.get(d.block.id)!.input = d.input;
+    }
     const plan = diffWrite(desired, [...mapById.values()], data, today);
     summary.pending = plan.create.length + plan.update.length + plan.remove.length;
 
@@ -260,7 +309,7 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
           summary.warnings.push(`Block ${d.block.id}: zwischenzeitlich in Apple Kalender geändert, später erneut.`);
           continue;
         }
-        await saveMapping(db, { ...m, etag: r.etag ?? null, hash: d.hash }, now);
+        await saveMapping(db, { ...m, etag: r.etag ?? null, hash: d.hash, input: d.input }, now);
         summary.updated++;
         summary.pending--;
       }
@@ -269,7 +318,7 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
         let r = await client.put(href, d.ics);
         if (r.status === 412) r = await client.put(href, d.ics, '*'); // existiert schon (Zuordnung verloren)
         if (r.status === 412) { summary.warnings.push(`Block ${d.block.id}: konnte nicht angelegt werden.`); continue; }
-        await saveMapping(db, { blockId: d.block.id, href, etag: r.etag ?? null, hash: d.hash, extras: [] }, now);
+        await saveMapping(db, { blockId: d.block.id, href, etag: r.etag ?? null, hash: d.hash, extras: [], input: d.input }, now);
         summary.created++;
         summary.pending--;
       }
@@ -277,6 +326,11 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
       if (!(e instanceof BudgetError)) throw e;
       summary.warnings.push('Anfragekontingent erschöpft – restliche Änderungen folgen beim nächsten Lauf.');
     }
+    // Ohne eigene Schreibzugriffe bleibt der ctag von „AllPlan“ der vom Laufbeginn → nächster Lauf kann die
+    // Rückrichtung überspringen, solange in Apple Kalender nichts geändert wird.
+    const wrote = summary.created + summary.updated + summary.deleted > 0 || summary.pending > 0;
+    if (!wrote && allplan.ctag) await kvSet(db, K.allplanCtag, allplan.ctag);
+    else await kvDelete(db, K.allplanCtag);
     summary.ok = true;
   } catch (e) {
     summary.ok = false;

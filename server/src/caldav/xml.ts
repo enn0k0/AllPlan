@@ -176,3 +176,44 @@ export const getProp = (r: DavResponse, ns: string, local: string) => r.props.ge
 export function escapeXml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
+
+export interface EtagEntry {
+  href: string;
+  etag?: string;
+  status: number;
+}
+
+/** Öffnende Tags der vier benötigten Elemente (beliebiges Präfix) samt direkt folgendem Text. */
+const ETAG_SCAN_RE = /<(?:[A-Za-z_][\w.-]*:)?(response|href|getetag|status)\b([^>]*)>([^<]*)/g;
+
+/**
+ * Sparsamer Leser für Multistatus-Antworten, die nur href + getetag enthalten (calendar-query bzw.
+ * calendar-multiget ohne calendar-data). Baut keinen Elementbaum auf, sondern sucht je <response> nur
+ * die drei benötigten Elemente – unabhängig vom Namespace-Präfix.
+ */
+export function parseEtagList(xml: string): EtagEntry[] {
+  const out: EtagEntry[] = [];
+  let cur: { href?: string; etag?: string; status?: number } | null = null;
+  const flush = () => {
+    if (!cur?.href) return;
+    out.push(cur.etag ? { href: cur.href, etag: cur.etag, status: 200 } : { href: cur.href, status: cur.status || 200 });
+  };
+  ETAG_SCAN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = ETAG_SCAN_RE.exec(xml))) {
+    const selfClosing = m[2].endsWith('/');
+    if (m[1] === 'response') {
+      if (selfClosing) continue;
+      flush();
+      cur = {};
+      continue;
+    }
+    if (!cur || selfClosing) continue; // z. B. <getetag/> in einem 404-propstat
+    const text = m[3].includes('&') ? decodeEntities(m[3]).trim() : m[3].trim();
+    if (m[1] === 'href') { if (!cur.href) cur.href = text; }
+    else if (m[1] === 'getetag') { if (text && !cur.etag) cur.etag = text; }
+    else if (!cur.status) cur.status = statusCode(text);
+  }
+  flush();
+  return out;
+}

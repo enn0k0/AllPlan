@@ -33,6 +33,10 @@ export class FakeICloud {
   calendars = new Map<string, Cal>(); // Pfad → Kalender
   log: HttpRequest[] = [];
   password = PASS;
+  /** Ausgelieferte Objekte mit calendar-data (Name je Auslieferung) – zeigt, was wirklich geholt wurde. */
+  served: string[] = [];
+  /** Anzahl calendar-query-REPORTs. */
+  queries = 0;
   private etagCounter = 1;
 
   constructor() {
@@ -133,14 +137,30 @@ export class FakeICloud {
           return [p, cal.objects.get(decodeURIComponent(p.slice(calPath.length)))];
         });
       } else {
-        items = [...cal.objects.entries()].map(([n, o]) => [`${calPath}${encodeURIComponent(n)}`, o]);
+        // time-range grob wie ein Server: Einzeltermine nach Datum filtern (±1 Tag), Serien immer liefern
+        const tr = /time-range start="(\d{8})T\d{6}Z" end="(\d{8})T\d{6}Z"/.exec(req.body ?? '');
+        const inRange = (o: Obj) => {
+          if (!tr || /^RRULE:/m.test(o.data)) return true;
+          const ev = o.data.slice(Math.max(0, o.data.indexOf('BEGIN:VEVENT')));
+          const ds = /^DTSTART[^:\r\n]*:(\d{8})/m.exec(ev)?.[1];
+          const de = /^DTEND[^:\r\n]*:(\d{8})/m.exec(ev)?.[1] ?? ds;
+          if (!ds || !de) return true;
+          return ds <= tr[2] && de >= tr[1];
+        };
+        this.queries++;
+        items = [...cal.objects.entries()].filter(([, o]) => inRange(o)).map(([n, o]) => [`${calPath}${encodeURIComponent(n)}`, o]);
       }
       // Präfix-Variante wie bei manchen iCloud-Antworten: d: für DAV, cal: für CalDAV
+      // calendar-data nur, wenn angefordert (sonst nur ETags, wie bei iCloud)
+      const withData = (req.body ?? '').includes('calendar-data');
       let body = '<?xml version="1.0" encoding="UTF-8"?>\n<d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">';
       for (const [href, o] of items) {
         if (!o) { body += `<d:response><d:href>${href}</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>`; continue; }
-        body += `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:getetag>${xmlEsc(o.etag)}</d:getetag>` +
-          `<cal:calendar-data><![CDATA[${o.data}]]></cal:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+        if (withData) this.served.push(decodeURIComponent(href.slice(calPath.length)));
+        // ETags wie bei iCloud XML-maskiert ("…" → &quot;…&quot;)
+        body += `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:getetag>${xmlEsc(o.etag).replace(/"/g, '&quot;')}</d:getetag>` +
+          (withData ? `<cal:calendar-data><![CDATA[${o.data}]]></cal:calendar-data>` : '') +
+          '</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>';
       }
       body += '</d:multistatus>';
       return resp(207, body);

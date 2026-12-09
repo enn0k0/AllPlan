@@ -10,6 +10,12 @@ crons = ["*/15 * * * *"]
 [vars]
 ALLOWED_ORIGINS = "https://enn0k0.github.io,http://localhost:5173,http://localhost:4173"
 TIMEZONE = "Europe/Berlin"
+# Rechenbudget je Abgleich für das Auswerten gelesener Termine (Workers Free: 10 ms CPU je Aufruf).
+# Gezählt wird nach Gewicht, nicht nach Zeit (die Uhr steht in Workers während der Ausführung still):
+# ein Einzeltermin wiegt 1, eine Serie etwa so viel wie ihre Vorkommen in den nächsten ~4 Monaten
+# (wöchentlich ≈ 18, täglich ≈ 127). 100 ≈ 2–4 ms und lässt Puffer für Datendokument, Diff und ICS-Erzeugung.
+# Was nicht drankommt, folgt im nächsten Lauf. Im bezahlten Tarif z. B. "5000".
+PARSE_BUDGET = "100"
 
 # Secrets (NIE hier eintragen, sondern mit `npx wrangler secret put <NAME>` setzen):
 #   APP_PASSWORD        – Passwort für die Anmeldung in der App

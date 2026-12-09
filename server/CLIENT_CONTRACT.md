@@ -105,6 +105,7 @@ Der Server ändert sonst nichts – insbesondere plant er nicht. Planen bleibt A
   "lastSuccess": "2026-12-09T09:15:00.000Z",
   "lastError": null,
   "summary": { …letzte Zusammenfassung, siehe unten… },
+  "progress": null,
   "timezone": "Europe/Berlin",
   "allplanCalendar": "https://p42-caldav.icloud.com/123/calendars/allplan-…/",
   "read": ["https://p42-caldav.icloud.com/123/calendars/home/"],
@@ -118,6 +119,10 @@ Der Server ändert sonst nichts – insbesondere plant er nicht. Planen bleibt A
 ```
 
 - `configured`: Apple-Secrets sind gesetzt. `connected`: letzter Abgleich erfolgreich.
+- `progress`: `null` oder z. B. `"Abgleich läuft noch (120 von 340)"`. Der Server wertet je Lauf nur eine begrenzte
+  Menge Termine aus (CPU-Limit); der erste Abgleich großer Kalender verteilt sich deshalb auf mehrere Läufe. So
+  lange diesen Text anzeigen (z. B. unter „Apple Kalender“). Die schon ausgewerteten Termine stehen bereits in
+  `data.external`; weitere kommen mit den nächsten Läufen dazu. Ein erneutes `POST /api/apple/sync` beschleunigt das.
 - `lastError`: verständliche Meldung, z. B. „iCloud hat die Anmeldung abgelehnt (401). Apple-ID oder
   app-spezifisches Passwort prüfen.“
 - `calendars` ist erst nach dem ersten Abgleich gefüllt. Zur Auswahl nur Kalender mit `"VEVENT"` in
@@ -143,13 +148,18 @@ Löst sofort einen Abgleich aus und wartet auf das Ergebnis (einige Sekunden). A
   "calendarsRead": 2, "externalEvents": 31, "externalChanged": true,
   "created": 3, "updated": 1, "deleted": 0, "forgotten": 0,
   "movedFromApple": 1, "deletedInApple": 0, "extrasFromApple": 0,
-  "pending": 0, "docVersion": 12, "requests": 9, "warnings": []
+  "pending": 0, "docVersion": 12, "requests": 9, "warnings": [],
+  "parsed": 3, "parseWork": 3, "parseBudget": 100, "readTotal": 340, "readPending": 0
 }
 ```
 
 - `error` (nur bei `ok: false`): Fehlermeldung. `skipped` (optional): z. B. „Noch kein Datendokument gespeichert …“ oder „Ein Abgleich läuft bereits.“
 - `pending > 0`: Das Anfragekontingent je Lauf (Workers Free: 50) war erschöpft; der Rest folgt beim nächsten
   Lauf.
+- `progress` (nur solange das Lesen noch nicht vollständig ist): z. B. „Abgleich läuft noch (120 von 340)“ – siehe
+  `GET /api/apple/status`. `readTotal`/`readPending`: Termine (CalDAV-Ressourcen) der gelesenen Kalender insgesamt
+  bzw. noch nicht ausgewertet. `parsed`: in diesem Lauf ausgewertete Termine, `parseWork`/`parseBudget`:
+  verbrauchtes bzw. verfügbares Rechenbudget (nur zur Diagnose).
 - Hat sich `docVersion` gegenüber der lokalen Version erhöht, danach `GET /api/data` (die Rückrichtung oder neue
   Termine haben das Dokument geändert).
 
@@ -157,8 +167,11 @@ Löst sofort einen Abgleich aus und wartet auf das Ergebnis (einige Sekunden). A
 
 1. Discovery: `current-user-principal` → `calendar-home-set` → Kalenderliste (wird zwischengespeichert).
 2. Kalender **„AllPlan“** suchen bzw. per `MKCALENDAR` anlegen.
-3. **Rückrichtung** für alle bereits geschriebenen Blöcke (siehe oben).
+3. **Rückrichtung** für alle bereits geschriebenen Blöcke (siehe oben) – zuerst nur ETags, vollständig geholt
+   werden nur in Apple Kalender geänderte Termine.
 4. **Lesen** der ausgewählten Kalender im Fenster *heute − 7* bis *heute + 56 Tage* → `data.external`.
+   Inkrementell: nur neue/geänderte Termine werden geholt und ausgewertet (je Lauf begrenzt, siehe `progress`).
+   `data.external` und `docVersion` ändern sich nur, wenn sich an den Terminen wirklich etwas geändert hat.
 5. **Schreiben** der Blöcke mit `status` `planned` oder `done` im Fenster *heute − 7* bis *heute + 28 Tage*
    (nur Änderungen; Hash je Block). Blöcke, die entfernt, `skipped`/`missed` oder in die ferne Zukunft verschoben
    wurden, werden in iCloud gelöscht. Blöcke, die älter als *heute − 7* werden, bleiben als Verlauf im Kalender.
