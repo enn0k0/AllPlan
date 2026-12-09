@@ -1,0 +1,184 @@
+/** Erzeugung von iCalendar-Text für AllPlan-Blöcke (inkl. VTIMEZONE, VALARM, Faltung, Escapes). */
+import type { Block, CalendarExtras, Data, Source } from '../types';
+import { addDays, pad, parseIso, utcToWall, wallToUtc } from '../time';
+import { Component } from './parse';
+
+const enc = new TextEncoder();
+
+/** TEXT-Escapes nach RFC 5545 3.3.11. */
+export function escapeText(s: string): string {
+  return s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n');
+}
+
+/** Faltet eine Inhaltszeile auf höchstens 75 Oktette je Zeile, ohne UTF-8-Zeichen zu zerteilen. */
+export function foldLine(line: string): string {
+  if (enc.encode(line).length <= 75) return line;
+  const out: string[] = [];
+  let cur = '';
+  let bytes = 0;
+  let limit = 75;
+  for (const ch of line) {
+    const b = enc.encode(ch).length;
+    if (bytes + b > limit) {
+      out.push(cur);
+      cur = ' ';
+      bytes = 1;
+      limit = 75;
+    }
+    cur += ch;
+    bytes += b;
+  }
+  out.push(cur);
+  return out.join('\r\n');
+}
+
+export const BERLIN_VTIMEZONE = [
+  'BEGIN:VTIMEZONE',
+  'TZID:Europe/Berlin',
+  'BEGIN:DAYLIGHT',
+  'TZOFFSETFROM:+0100',
+  'TZOFFSETTO:+0200',
+  'TZNAME:CEST',
+  'DTSTART:19700329T020000',
+  'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU',
+  'END:DAYLIGHT',
+  'BEGIN:STANDARD',
+  'TZOFFSETFROM:+0200',
+  'TZOFFSETTO:+0100',
+  'TZNAME:CET',
+  'DTSTART:19701025T030000',
+  'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU',
+  'END:STANDARD',
+  'END:VTIMEZONE',
+];
+
+/** Zeitzonen, für die eine VTIMEZONE fest eingebaut ist; alle anderen werden als UTC geschrieben. */
+export const BUILTIN_TZ: Record<string, string[]> = { 'Europe/Berlin': BERLIN_VTIMEZONE };
+
+const fmtWall = (y: number, m: number, d: number, h: number, mi: number) => `${pad(y, 4)}${pad(m)}${pad(d)}T${pad(h)}${pad(mi)}00`;
+
+/** DTSTART/DTEND-Zeile für (Datum, Minute) in tz. 1440 = Mitternacht des Folgetags. */
+export function dateTimeLine(name: string, date: string, min: number, tz: string): string {
+  let dd = date;
+  let mm = min;
+  if (mm >= 1440) { dd = addDays(date, Math.floor(mm / 1440)); mm %= 1440; }
+  const { y, m, d } = parseIso(dd);
+  const h = Math.floor(mm / 60), mi = mm % 60;
+  if (BUILTIN_TZ[tz]) return `${name};TZID=${tz}:${fmtWall(y, m, d, h, mi)}`;
+  const ms = wallToUtc({ y, m, d, h, mi, s: 0 }, tz);
+  const w = utcToWall(ms, 'UTC');
+  return `${name}:${fmtWall(w.y, w.m, w.d, w.h, w.mi)}Z`;
+}
+
+export function utcStamp(ms: number): string {
+  const w = utcToWall(ms, 'UTC');
+  return `${fmtWall(w.y, w.m, w.d, w.h, w.mi).slice(0, -2)}${pad(w.s)}Z`;
+}
+
+/** Quelle (Ziel/Aufgabe) eines Blocks. */
+export function sourceOf(data: Data, b: Block): Source | undefined {
+  const list = b.source.type === 'goal' ? data.goals : data.tasks;
+  return list.find(s => s.id === b.source.id);
+}
+
+export function blockTitle(data: Data, b: Block): string {
+  const t = sourceOf(data, b)?.title ?? '(gelöscht)';
+  return b.status === 'done' ? `✓ ${t}` : t;
+}
+
+const cleanAlarms = (a: unknown): number[] | undefined =>
+  Array.isArray(a)
+    ? [...new Set(a.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0).map(Math.round))].sort((x, y) => x - y)
+    : undefined;
+
+/** Wirksame Zusatzangaben: Block-Feld vor Quelle; Erinnerungen notfalls aus settings.defaultAlarms. */
+export function effectiveExtras(data: Data, b: Block): CalendarExtras {
+  const src = sourceOf(data, b);
+  // Ein Block-Feld gewinnt auch als leere Zeichenkette (= ausdrücklich „kein Ort“ usw.).
+  const pick = (bv: unknown, sv: unknown) => {
+    const v = typeof bv === 'string' ? bv : typeof sv === 'string' ? sv : undefined;
+    return v !== undefined && v.trim() ? v.trim() : undefined;
+  };
+  const out: CalendarExtras = {};
+  const location = pick(b.location, src?.location);
+  const notes = pick(b.notes, src?.notes);
+  const url = pick(b.url, src?.url);
+  const alarms = cleanAlarms(b.alarms) ?? cleanAlarms(src?.alarms) ?? cleanAlarms(data.settings?.defaultAlarms);
+  if (location !== undefined) out.location = location;
+  if (notes !== undefined) out.notes = notes;
+  if (url !== undefined) out.url = url;
+  if (alarms !== undefined) out.alarms = alarms;
+  return out;
+}
+
+export interface BlockIcs {
+  /** Vollständiger Text mit CRLF. */
+  ics: string;
+  /** Text ohne DTSTAMP – Grundlage für den Änderungs-Hash. */
+  stable: string;
+}
+
+export const blockUid = (blockId: string) => `allplan-${blockId}`;
+
+/**
+ * Erzeugt das VCALENDAR für einen Block. `extras` sind unveränderte Rohzeilen fremder Eigenschaften
+ * und Komponenten des entfernten VEVENT, die beibehalten werden sollen.
+ */
+export function blockToIcs(data: Data, b: Block, tz: string, opts: { now?: number; extras?: string[] } = {}): BlockIcs {
+  const x = effectiveExtras(data, b);
+  const title = blockTitle(data, b);
+  const ev: string[] = [
+    'BEGIN:VEVENT',
+    `UID:${blockUid(b.id)}`,
+    '@@DTSTAMP@@',
+    dateTimeLine('DTSTART', b.date, b.start, tz),
+    dateTimeLine('DTEND', b.date, Math.max(b.end, b.start + 1), tz),
+    `SUMMARY:${escapeText(title)}`,
+  ];
+  if (x.location) ev.push(`LOCATION:${escapeText(x.location)}`);
+  if (x.notes) ev.push(`DESCRIPTION:${escapeText(x.notes)}`);
+  if (x.url) ev.push(`URL:${x.url.replace(/[\r\n]/g, '')}`);
+  ev.push(`X-ALLPLAN-BLOCK:${escapeText(b.id)}`);
+  ev.push(...(opts.extras ?? []));
+  for (const m of x.alarms ?? []) {
+    ev.push('BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:${m === 0 ? 'PT0M' : `-PT${m}M`}`, `DESCRIPTION:${escapeText(title)}`, 'END:VALARM');
+  }
+  ev.push('END:VEVENT');
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//AllPlan//AllPlan Server//DE',
+    'CALSCALE:GREGORIAN',
+    ...(BUILTIN_TZ[tz] ?? []),
+    ...ev,
+    'END:VCALENDAR',
+  ];
+  const stable = lines.filter(l => l !== '@@DTSTAMP@@').map(foldLine).join('\r\n') + '\r\n';
+  const stamp = `DTSTAMP:${utcStamp(opts.now ?? Date.now())}`;
+  const ics = lines.map(l => (l === '@@DTSTAMP@@' ? stamp : l)).map(foldLine).join('\r\n') + '\r\n';
+  return { ics, stable };
+}
+
+/** Eigenschaften, die der Server selbst verwaltet; alles andere wird als „fremd“ beibehalten. */
+const MANAGED = new Set([
+  'UID', 'DTSTAMP', 'DTSTART', 'DTEND', 'DURATION', 'SUMMARY', 'LOCATION', 'DESCRIPTION', 'URL',
+  'X-ALLPLAN-BLOCK', 'RRULE', 'RDATE', 'EXDATE', 'RECURRENCE-ID', 'SEQUENCE', 'LAST-MODIFIED',
+]);
+
+function serialize(c: Component): string[] {
+  return [`BEGIN:${c.name}`, ...c.props.map(p => p.raw), ...c.components.flatMap(serialize), `END:${c.name}`];
+}
+
+/**
+ * Rohzeilen eines entfernten VEVENT, die der Server nicht verwaltet (z. B. X-APPLE-…-Eigenschaften,
+ * ATTENDEE, Erinnerungen mit absolutem Zeitpunkt). Werden beim nächsten PUT unverändert mitgeschickt.
+ */
+export function foreignLines(ev: Component, isManagedAlarm: (a: Component) => boolean): string[] {
+  const out: string[] = [];
+  for (const p of ev.props) if (!MANAGED.has(p.name)) out.push(p.raw);
+  for (const c of ev.components) {
+    if (c.name === 'VALARM' && isManagedAlarm(c)) continue;
+    out.push(...serialize(c));
+  }
+  return out;
+}

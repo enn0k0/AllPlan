@@ -1,0 +1,256 @@
+/** AllPlan-API auf Cloudflare Workers + D1. */
+import type { Db } from './db';
+import { kvGet, kvSet, kvDelete } from './db';
+import { bearer, deleteSession, login, verifySession } from './auth';
+import { isDataShape, loadDoc, MAX_DOC_BYTES, saveDoc } from './doc';
+import { HttpFn, samePath, workerHttp } from './caldav/client';
+import type { Calendar } from './caldav/client';
+import { DEFAULT_BUDGET, K, runAppleSync, StoredStatus } from './apple/sync';
+import { isValidTimeZone } from './time';
+import type { Data } from './types';
+
+export interface Env {
+  DB: Db;
+  ALLOWED_ORIGINS?: string;
+  TIMEZONE?: string;
+  APP_PASSWORD?: string;
+  APPLE_ID?: string;
+  APPLE_APP_PASSWORD?: string;
+  /** Optional: Unteranfragen je Lauf (Workers Free: höchstens 50). */
+  SUBREQUEST_BUDGET?: string;
+}
+
+interface Ctx {
+  req: Request;
+  env: Env;
+  url: URL;
+  token?: string;
+}
+
+type Handler = (c: Ctx) => Promise<Response>;
+
+interface Route {
+  method: string;
+  path: string;
+  auth: boolean;
+  handler: Handler;
+}
+
+export const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers } });
+
+const fail = (status: number, error: string) => json({ error }, status);
+
+export const timezone = (env: Env) => (env.TIMEZONE && isValidTimeZone(env.TIMEZONE) ? env.TIMEZONE : 'Europe/Berlin');
+
+const budget = (env: Env) => {
+  const n = parseInt(env.SUBREQUEST_BUDGET ?? '', 10);
+  return Number.isFinite(n) && n > 3 ? n : DEFAULT_BUDGET;
+};
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Liest einen JSON-Body mit Größenlimit. */
+async function readJson(req: Request, limit = 16_384): Promise<unknown> {
+  const len = Number(req.headers.get('Content-Length') ?? '0');
+  if (len > limit) throw new HttpError(413, 'Anfrage zu groß.');
+  const buf = await req.arrayBuffer();
+  if (buf.byteLength > limit) throw new HttpError(413, 'Anfrage zu groß.');
+  try {
+    return JSON.parse(new TextDecoder().decode(buf));
+  } catch {
+    throw new HttpError(400, 'Ungültiges JSON.');
+  }
+}
+
+// ------------------------------------------------------------------------------------------- Routen
+
+export function createApp(opts: { http?: HttpFn; now?: () => number } = {}) {
+  const http = opts.http ?? workerHttp;
+  const now = opts.now ?? (() => Date.now());
+
+  const syncDeps = (env: Env) => ({
+    db: env.DB, http, tz: timezone(env), appleId: env.APPLE_ID, applePassword: env.APPLE_APP_PASSWORD,
+    budget: budget(env), now: now(),
+  });
+
+  const routes: Route[] = [
+    {
+      method: 'POST', path: '/api/login', auth: false,
+      handler: async ({ req, env }) => {
+        const body = (await readJson(req)) as { password?: unknown } | null;
+        const ip = req.headers.get('CF-Connecting-IP') ?? 'unbekannt';
+        const r = await login(env.DB, env.APP_PASSWORD, body?.password, ip, now());
+        return r.ok ? json({ token: r.token }) : fail(r.status, r.error);
+      },
+    },
+    {
+      method: 'POST', path: '/api/logout', auth: true,
+      handler: async ({ env, token }) => {
+        await deleteSession(env.DB, token!);
+        return json({ ok: true });
+      },
+    },
+    {
+      method: 'GET', path: '/api/data', auth: true,
+      handler: async ({ env }) => {
+        const d = await loadDoc(env.DB);
+        return json({ version: d.version, updatedAt: d.updatedAt, data: d.data });
+      },
+    },
+    {
+      method: 'PUT', path: '/api/data', auth: true,
+      handler: async ({ req, env }) => {
+        const body = (await readJson(req, MAX_DOC_BYTES)) as { baseVersion?: unknown; data?: unknown } | null;
+        const base = body?.baseVersion;
+        if (typeof base !== 'number' || !Number.isInteger(base) || base < 0) return fail(400, 'baseVersion fehlt oder ist ungültig.');
+        if (!isDataShape(body?.data)) return fail(400, 'data fehlt oder hat das falsche Format.');
+        const cur = await loadDoc(env.DB);
+        if (cur.version !== base) return json({ error: 'Versionskonflikt', version: cur.version, data: cur.data }, 409);
+        // data.external gehört dem Server: immer die Server-Fassung behalten
+        const data = { ...(body!.data as Data) };
+        if (cur.data?.external) data.external = cur.data.external;
+        else delete data.external;
+        const r = await saveDoc(env.DB, base, data, new Date(now()));
+        if (!r.ok) return json({ error: 'Versionskonflikt', version: r.current.version, data: r.current.data }, 409);
+        return json({ version: r.version, updatedAt: r.updatedAt });
+      },
+    },
+    {
+      method: 'GET', path: '/api/apple/status', auth: true,
+      handler: async ({ env }) => {
+        const [status, calendars, read, allplan] = await Promise.all([
+          kvGet<StoredStatus>(env.DB, K.status),
+          kvGet<Calendar[]>(env.DB, K.calendars),
+          kvGet<string[]>(env.DB, K.read),
+          kvGet<string>(env.DB, K.allplan),
+        ]);
+        const sel = read ?? [];
+        const configured = !!(env.APPLE_ID && env.APPLE_APP_PASSWORD);
+        return json({
+          configured,
+          connected: configured && !!status?.lastSuccess && !status?.lastError,
+          lastSync: status?.lastSync ?? null,
+          lastSuccess: status?.lastSuccess ?? null,
+          lastError: status?.lastError ?? null,
+          summary: status?.summary ?? null,
+          timezone: timezone(env),
+          allplanCalendar: allplan ?? null,
+          read: sel,
+          calendars: (calendars ?? []).map(c => ({
+            id: c.url,
+            name: c.name,
+            color: c.color ?? null,
+            components: c.components,
+            isAllPlan: !!allplan && samePath(c.url, allplan),
+            read: sel.some(s => samePath(s, c.url)),
+          })),
+        });
+      },
+    },
+    {
+      method: 'POST', path: '/api/apple/calendars', auth: true,
+      handler: async ({ req, env }) => {
+        const body = (await readJson(req)) as { read?: unknown } | null;
+        const read = body?.read;
+        if (!Array.isArray(read) || read.length > 100 || !read.every(x => typeof x === 'string' && x.length < 1000)) {
+          return fail(400, 'read muss eine Liste von Kalender-IDs sein.');
+        }
+        const known = (await kvGet<Calendar[]>(env.DB, K.calendars)) ?? [];
+        const allplan = await kvGet<string>(env.DB, K.allplan);
+        let sel = [...new Set(read as string[])];
+        if (known.length) {
+          const unknown = sel.filter(s => !known.some(c => samePath(c.url, s)));
+          if (unknown.length) return fail(400, `Unbekannte Kalender: ${unknown.join(', ')}`);
+          sel = sel.map(s => known.find(c => samePath(c.url, s))!.url);
+        }
+        if (allplan) sel = sel.filter(s => !samePath(s, allplan));
+        await kvSet(env.DB, K.read, sel);
+        await kvDelete(env.DB, K.readCache);
+        return json({ read: sel });
+      },
+    },
+    {
+      method: 'POST', path: '/api/apple/sync', auth: true,
+      handler: async ({ env }) => json(await runAppleSync(syncDeps(env))),
+    },
+  ];
+
+  // ----------------------------------------------------------------------------------------- CORS
+
+  function corsHeaders(req: Request, env: Env): Record<string, string> {
+    const origin = req.headers.get('Origin');
+    const allowed = (env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
+    if (!origin || !allowed.includes(origin)) return {};
+    return {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      'Access-Control-Max-Age': '86400',
+      Vary: 'Origin',
+    };
+  }
+
+  function withHeaders(res: Response, extra: Record<string, string>): Response {
+    const r = new Response(res.body, res);
+    for (const [k, v] of Object.entries(extra)) r.headers.set(k, v);
+    r.headers.set('Cache-Control', 'no-store');
+    return r;
+  }
+
+  async function handle(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+    const origin = req.headers.get('Origin');
+    const cors = corsHeaders(req, env);
+    if (req.method === 'OPTIONS') {
+      return new Response(null, { status: origin && !cors['Access-Control-Allow-Origin'] ? 403 : 204, headers: cors });
+    }
+    // Browser-Anfragen von fremden Ursprüngen gar nicht erst bearbeiten
+    if (origin && !cors['Access-Control-Allow-Origin']) return withHeaders(fail(403, 'Ursprung nicht erlaubt.'), {});
+
+    let res: Response;
+    try {
+      const path = url.pathname.replace(/\/+$/, '') || '/';
+      const matches = routes.filter(r => r.path === path);
+      const route = matches.find(r => r.method === req.method);
+      if (!matches.length) res = fail(404, 'Nicht gefunden.');
+      else if (!route) res = fail(405, 'Methode nicht erlaubt.');
+      else {
+        const ctx: Ctx = { req, env, url };
+        if (route.auth) {
+          const token = bearer(req);
+          if (!token || !(await verifySession(env.DB, token, now()))) res = fail(401, 'Nicht angemeldet.');
+          else {
+            ctx.token = token;
+            res = await route.handler(ctx);
+          }
+        } else res = await route.handler(ctx);
+      }
+    } catch (e) {
+      if (e instanceof HttpError) res = fail(e.status, e.message);
+      else {
+        console.error(e);
+        res = fail(500, 'Interner Fehler.');
+      }
+    }
+    return withHeaders(res, cors);
+  }
+
+  return {
+    fetch: (req: Request, env: Env) => handle(req, env),
+    scheduled: async (_event: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }) => {
+      ctx.waitUntil(runAppleSync(syncDeps(env)));
+    },
+  };
+}
+
+const app = createApp();
+
+export default {
+  fetch: (req: Request, env: Env) => app.fetch(req, env),
+  scheduled: (event: ScheduledController, env: Env, ctx: ExecutionContext) => app.scheduled(event, env, ctx),
+} satisfies ExportedHandler<Env>;

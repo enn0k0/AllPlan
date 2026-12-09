@@ -1,0 +1,227 @@
+# AllPlan-Server (Cloudflare Workers + D1)
+
+Dieser Ordner enthält das Backend für AllPlan. Es
+
+1. synchronisiert deine Planer-Daten zwischen Geräten (iPhone, Mac, …),
+2. verbindet AllPlan in beide Richtungen mit **Apple Kalender (iCloud)**:
+   - deine geplanten Blöcke erscheinen in einem eigenen Kalender **„AllPlan“** – inklusive Ort, Notizen und Erinnerungen,
+   - Termine aus deinen ausgewählten iCloud-Kalendern werden als feste Termine in AllPlan sichtbar,
+   - verschiebst oder löschst du einen AllPlan-Termin in Apple Kalender, übernimmt AllPlan das,
+3. gleicht sich alle 15 Minuten automatisch mit iCloud ab.
+
+Es läuft im **kostenlosen Tarif** von Cloudflare und ist für **eine Person** gedacht.
+
+> **Tipp:** Erinnerungen, die über Apple Kalender laufen, kommen als ganz normale iPhone-Mitteilungen an –
+> auch wenn AllPlan geschlossen ist. Dafür reicht es, an einem Ziel, einer Aufgabe oder einem Block Erinnerungen
+> (z. B. „10 Minuten vorher“) einzustellen oder in den Einstellungen Standard-Erinnerungen festzulegen.
+
+---
+
+## Was du brauchst
+
+- Einen Computer mit [Node.js](https://nodejs.org/) (Version 20 oder neuer) und einem Terminal.
+- Eine E-Mail-Adresse für ein kostenloses Cloudflare-Konto.
+- Deine Apple-ID (mit aktivierter Zwei-Faktor-Authentifizierung – das ist heute Standard).
+
+Alle Befehle unten werden im Ordner `server/` ausgeführt:
+
+```bash
+cd server
+npm install
+```
+
+---
+
+## Schritt 1: Cloudflare-Konto anlegen
+
+1. Öffne <https://dash.cloudflare.com/sign-up> und registriere dich (kostenlos, keine Kreditkarte nötig).
+2. Bestätige deine E-Mail-Adresse.
+
+## Schritt 2: Wrangler mit deinem Konto verbinden
+
+**Variante A – Browser-Login (am einfachsten):**
+
+```bash
+npx wrangler login
+```
+
+Es öffnet sich ein Browserfenster, dort auf „Allow“ klicken. Prüfen mit:
+
+```bash
+npx wrangler whoami
+```
+
+**Variante B – API-Token (z. B. für GitHub Actions oder wenn kein Browser verfügbar ist):**
+
+1. Im Cloudflare-Dashboard oben rechts auf dein Profil → **My Profile** → **API Tokens** → **Create Token**.
+2. Vorlage **„Edit Cloudflare Workers“** wählen. Unter „Permissions“ zusätzlich **Account → D1 → Edit** hinzufügen.
+3. Token erstellen und kopieren (wird nur einmal angezeigt).
+4. Im Terminal setzen:
+   ```bash
+   export CLOUDFLARE_API_TOKEN=dein-token
+   export CLOUDFLARE_ACCOUNT_ID=deine-account-id   # steht im Dashboard rechts unter „Account ID“
+   ```
+
+## Schritt 3: Datenbank anlegen
+
+```bash
+npx wrangler d1 create allplan
+```
+
+Die Ausgabe enthält eine Zeile wie `database_id = "1234abcd-…"`. Öffne `wrangler.toml` und ersetze dort
+
+```toml
+database_id = "00000000-0000-0000-0000-000000000000"
+```
+
+durch deine ID. (Die ID ist kein Geheimnis und darf ins Repository.)
+
+Dann die Tabellen anlegen:
+
+```bash
+npx wrangler d1 migrations apply allplan --remote
+```
+
+## Schritt 4: App-spezifisches Passwort bei Apple erstellen
+
+AllPlan bekommt **nicht** dein normales Apple-Passwort, sondern ein eigenes „app-spezifisches Passwort“, das nur
+für Kalender/Kontakte/Mail-Protokolle gilt und das du jederzeit einzeln widerrufen kannst.
+
+1. Öffne <https://account.apple.com> und melde dich an.
+2. **Anmeldung und Sicherheit** → **App-spezifische Passwörter** → **+** (bzw. „Passwort erstellen“).
+3. Als Namen z. B. `AllPlan` eingeben.
+4. Apple zeigt ein Passwort im Format `abcd-efgh-ijkl-mnop`. Kopieren – es wird nur einmal angezeigt.
+
+## Schritt 5: Geheimnisse (Secrets) setzen
+
+Jeder Befehl fragt nach dem Wert; der Wert wird verschlüsselt bei Cloudflare gespeichert und taucht nirgends im Code auf.
+
+```bash
+npx wrangler secret put APP_PASSWORD        # ein selbst gewähltes, langes Passwort für die AllPlan-Anmeldung
+npx wrangler secret put APPLE_ID            # deine Apple-ID (E-Mail-Adresse)
+npx wrangler secret put APPLE_APP_PASSWORD  # das app-spezifische Passwort aus Schritt 4
+```
+
+> Falls der Worker noch nicht existiert, fragt Wrangler, ob er ihn anlegen soll – mit „Yes“ bestätigen.
+
+## Schritt 6: Deployen
+
+```bash
+npx wrangler deploy
+```
+
+Am Ende steht eine Adresse wie
+
+```
+https://allplan-api.<dein-name>.workers.dev
+```
+
+**Diese Worker-URL notieren** – die App braucht sie später als Server-Adresse.
+
+Kurzer Test (sollte `{"error":"Nicht angemeldet."}` liefern):
+
+```bash
+curl https://allplan-api.<dein-name>.workers.dev/api/data
+```
+
+## Schritt 7: Erster Abgleich
+
+1. In der App mit `APP_PASSWORD` anmelden und einmal synchronisieren (damit ein Datendokument auf dem Server liegt).
+2. In der App unter „Apple Kalender“ den Abgleich auslösen – dabei wird der Kalender **„AllPlan“** in iCloud angelegt.
+3. Auswählen, welche deiner iCloud-Kalender als feste Termine gelesen werden sollen.
+
+Ab dann läuft der Abgleich automatisch alle 15 Minuten.
+
+Ohne fertige App kannst du den Server auch per `curl` bedienen – siehe [CLIENT_CONTRACT.md](CLIENT_CONTRACT.md).
+
+---
+
+## Automatisch deployen mit GitHub Actions (optional)
+
+Die Datei `.github/workflows/deploy-server.yml` testet den Server bei jedem Push, der `server/` ändert, und
+deployt ihn, **wenn** folgende Repository-Secrets gesetzt sind
+(GitHub → Repository → Settings → Secrets and variables → Actions):
+
+| Name | Art | Inhalt |
+| --- | --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Secret | API-Token aus Schritt 2, Variante B |
+| `CLOUDFLARE_ACCOUNT_ID` | Secret | deine Cloudflare-Account-ID |
+| `D1_DATABASE_ID` | Variable (optional) | nur nötig, wenn du die ID nicht in `wrangler.toml` einträgst |
+
+Ohne `CLOUDFLARE_API_TOKEN` laufen nur die Tests, der Job bleibt grün. Die Secrets aus Schritt 5 (`APP_PASSWORD`,
+`APPLE_ID`, `APPLE_APP_PASSWORD`) setzt du weiterhin einmalig mit `wrangler secret put` – sie bleiben bei
+späteren Deploys erhalten.
+
+---
+
+## Was der kostenlose Tarif abdeckt
+
+| Grenze (Workers Free / D1 Free) | AllPlan-Bedarf |
+| --- | --- |
+| 100 000 Anfragen pro Tag | ein paar hundert (App + 96 Cron-Läufe) |
+| 50 Unteranfragen (z. B. an iCloud) pro Aufruf | der Server nutzt höchstens 45; ist mehr zu übertragen (z. B. beim allerersten Abgleich mit vielen Blöcken), folgt der Rest beim nächsten Lauf |
+| 10 ms CPU-Zeit pro Aufruf | reicht für normale Kalender; Wartezeit auf iCloud zählt nicht mit |
+| D1: 5 GB Speicher, 5 Mio. gelesene / 100 000 geschriebene Zeilen pro Tag | weit darunter |
+| Cron-Trigger | einer wird benutzt (alle 15 Minuten) |
+
+**Mögliche Engstelle:** Liest du sehr viele oder sehr große Kalender (Hunderte Termine mit komplexen
+Wiederholungen), kann ein Abgleich das CPU-Limit von 10 ms überschreiten. Dann steht im Status ein Fehler und im
+Cloudflare-Dashboard „Exceeded CPU Limit“. Abhilfe: weniger Kalender zum Lesen auswählen – oder der bezahlte Tarif
+(5 $/Monat), dort sind 30 s CPU und 1000 Unteranfragen möglich (`SUBREQUEST_BUDGET` dann z. B. auf `500` setzen).
+
+---
+
+## Datenschutz und Sicherheit
+
+- **Apple-Zugangsdaten** (`APPLE_ID`, `APPLE_APP_PASSWORD`) liegen ausschließlich als **Cloudflare-Secrets**
+  vor: verschlüsselt gespeichert, nach dem Setzen weder im Dashboard noch über Wrangler wieder lesbar, nur für
+  deinen Worker zur Laufzeit sichtbar. Sie stehen nicht im Code, nicht in der Datenbank und nicht in der App.
+- Das **app-spezifische Passwort** erlaubt nur Zugriff auf Kalender (CalDAV) und ähnliche Protokolle – nicht auf
+  dein Apple-Konto, deine Zahlungsdaten oder iCloud Drive.
+- Das **AllPlan-Passwort** wird nie gespeichert; die App erhält nach der Anmeldung ein zufälliges Token, von dem
+  der Server nur einen SHA-256-Hash speichert. Tokens laufen nach 90 Tagen ab. Nach 10 Fehlversuchen pro Stunde
+  wird eine IP-Adresse für die Anmeldung gesperrt.
+- Deine **Planer-Daten** und die gelesenen Kalendertermine liegen in deiner D1-Datenbank bei Cloudflare
+  (verschlüsselt auf dem Datenträger). Nur Anfragen mit gültigem Token dürfen sie lesen; Browser-Anfragen sind
+  nur von den in `ALLOWED_ORIGINS` eingetragenen Adressen erlaubt.
+
+### Zugriff widerrufen
+
+- **Apple-Zugriff sofort sperren:** <https://account.apple.com> → Anmeldung und Sicherheit →
+  App-spezifische Passwörter → beim Eintrag „AllPlan“ auf **Widerrufen**. Der Server kann danach nicht mehr auf
+  iCloud zugreifen (im Status erscheint „401“).
+- **Secrets löschen:** `npx wrangler secret delete APPLE_APP_PASSWORD` (und ggf. `APPLE_ID`).
+- **Alle App-Sitzungen beenden:** `APP_PASSWORD` neu setzen genügt nicht, weil vorhandene Tokens weiter gelten.
+  Stattdessen: `npx wrangler d1 execute allplan --remote --command "DELETE FROM sessions"`.
+- **Alles entfernen:** `npx wrangler delete` (Worker) und `npx wrangler d1 delete allplan` (Datenbank).
+  Den Kalender „AllPlan“ kannst du in Apple Kalender wie jeden anderen löschen.
+
+---
+
+## Für Entwickler
+
+```bash
+npm test            # vitest (ICS, RRULE, XML, Diff, Rückrichtung, Auth, Versionierung, Ablauf gegen nachgebautes iCloud)
+npm run typecheck   # tsc für src/ und test/
+npx wrangler dev    # lokal; Secrets dafür in server/.dev.vars (nicht einchecken!)
+npm run migrate:local
+```
+
+Aufbau:
+
+| Datei | Inhalt |
+| --- | --- |
+| `src/index.ts` | Router, CORS, API-Routen, Cron-Handler |
+| `src/auth.ts` | Passwortvergleich, Sitzungen, Rate-Limit |
+| `src/doc.ts` | Datendokument mit Version (optimistische Sperre) |
+| `src/caldav/xml.ts` | XML-Parser mit Namespaces, Multistatus |
+| `src/caldav/client.ts` | CalDAV-Client (Discovery, REPORT, PUT, DELETE, MKCALENDAR) hinter austauschbarem `HttpFn` |
+| `src/ics/parse.ts` | iCalendar-Parser |
+| `src/ics/events.ts` | Zeitzonen, RRULE, EXDATE, Overrides → `ExternalEvent` |
+| `src/ics/generate.ts` | VEVENT-Erzeugung für Blöcke (VTIMEZONE, VALARM, Faltung) |
+| `src/apple/plan.ts` | reine Logik: Diff, Rückrichtung |
+| `src/apple/sync.ts` | Ablauf eines Abgleichs |
+| `migrations/` | D1-Schema |
+
+Die Tests verwenden als D1-Ersatz echtes SQLite (`node:sqlite`) mit denselben Migrationen und einen
+nachgebauten iCloud-CalDAV-Server (`test/helpers/fakeICloud.ts`).
