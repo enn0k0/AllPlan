@@ -52,6 +52,10 @@ jobs:
           fi
           if grep -q '00000000-0000-0000-0000-000000000000' wrangler.toml; then
             if [ -n "$D1_ID" ]; then
+              if ! printf '%s' "$D1_ID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then
+                echo "::error::D1_DATABASE_ID ist keine gültige Database ID (erwartet z. B. 1a2b3c4d-1234-5678-9abc-1234567890ab, nicht den Namen der Datenbank). Zu finden unter Cloudflare → Storage & Databases → D1 → allplan."
+                exit 1
+              fi
               sed -i "s/00000000-0000-0000-0000-000000000000/$D1_ID/" wrangler.toml
             else
               echo "::error::In server/wrangler.toml steht noch die Platzhalter-database_id. Echte ID eintragen oder die Repository-Variable D1_DATABASE_ID setzen."
