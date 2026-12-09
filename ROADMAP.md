@@ -37,8 +37,8 @@ Legende: ✅ fertig · 🚧 in Arbeit · ⬜ geplant
 
 ## Phase 2 – Server, Sync & Apple Kalender ⬜
 Geplante Technik: Cloudflare Workers + D1 (für eine Person voraussichtlich kostenlos).
-- ⬜ Login und Abgleich zwischen iPhone und Mac
-- ⬜ Apple Kalender in beide Richtungen über iCloud-CalDAV (app-spezifisches Passwort, verschlüsselt gespeichert)
+- 🚧 Login und Abgleich zwischen iPhone und Mac (fertig, lokal getestet – wartet auf Einrichtung bei Cloudflare)
+- 🚧 Apple Kalender in beide Richtungen (fertig, gegen Nachbau getestet – wartet auf Einrichtung) über iCloud-CalDAV (app-spezifisches Passwort, verschlüsselt gespeichert)
   - feste Termine aus Apple Kalender lesen
   - geplante Blöcke in eigenen Kalender „AllPlan“ schreiben
   - Verschiebungen in Apple Kalender übernehmen

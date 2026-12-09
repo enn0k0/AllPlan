@@ -61,7 +61,11 @@ const caldavRoot = (env: Env) => {
   const u = env.APPLE_CALDAV_URL?.trim();
   if (!u) return ICLOUD_ROOT;
   try {
-    return new URL(u).toString();
+    const url = new URL(u);
+    // Sicherheitsnetz: Die Apple-Zugangsdaten dürfen nur an iCloud oder an einen lokalen Test-Nachbau gehen.
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    const icloud = url.protocol === 'https:' && (url.hostname === 'icloud.com' || url.hostname.endsWith('.icloud.com'));
+    return local || icloud ? url.toString() : ICLOUD_ROOT;
   } catch {
     return ICLOUD_ROOT;
   }
