@@ -45,6 +45,12 @@ Geplante Technik: Cloudflare Workers + D1 (für eine Person voraussichtlich kost
 - ⬜ Push-Erinnerungen auch bei geschlossener App
 - ✅ Installierbare App (PWA): Home-Bildschirm, offline, Update-Hinweis
 
+## Phase 3 – Erweiterungen ⬜
+Werden als eigene Dokumente auf dem Server gespeichert (getrennt vom Planer: keine Sync-Konflikte, Finanzen separat schützbar).
+- ⬜ Belohnungssystem: Regeln wie „10 h Projekt → Film“, Punktestand, Belohnung einlösen und einplanen (Basis: dauerhafter Verlauf erledigter Stunden)
+- ⬜ Finanzplaner: Budget, Ausgaben, Sparziele
+- ⬜ Navigation zwischen den Bereichen (Planer, Belohnungen, Finanzen)
+
 ## Offene Fragen
 - Soll Apple Kalender die Hauptquelle für feste Termine sein?
 - Feste Regeln für den Assistenten (z. B. „nach 21 Uhr nichts Anstrengendes“, „Sonntag frei“)?
