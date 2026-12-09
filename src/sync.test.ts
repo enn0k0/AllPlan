@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACCOUNT_KEY, docKey, normalizeServerUrl, StorageLike, SyncClient } from './sync';
+import { ACCOUNT_KEY, appleProgressText, appleSummaryText, docKey, normalizeServerUrl, StorageLike, SyncClient } from './sync';
 
 /* ------------------------------------------------------------ Fake-Server (kein echtes Netz) */
 
@@ -314,5 +314,21 @@ describe('SyncClient', () => {
     const r = await t.client.appleSync();
     expect(r.ok).toBe(true);
     expect(t.app.data.external).toEqual([{ id: 'ext1', title: 'Apple-Termin' }]);
+  });
+});
+
+describe('Apple-Texte', () => {
+  it('Zusammenfassung: Fehler, übersprungen (boolean + Grund), Erfolg, Fortschritt', () => {
+    expect(appleSummaryText({ ok: false, skipped: true, error: 'Apple-Abgleich ist ausgeschaltet.' }))
+      .toEqual({ err: true, text: 'Apple-Abgleich ist ausgeschaltet.' });
+    expect(appleSummaryText({ ok: true, skipped: true, message: 'Ein Abgleich läuft bereits.' }))
+      .toEqual({ err: false, text: 'Ein Abgleich läuft bereits.' });
+    expect(appleSummaryText({ ok: true, skipped: true }).text).toBe('Abgleich übersprungen.');
+    expect(appleSummaryText({ ok: true, created: 2, externalEvents: 3, pending: 0 }).text).toBe('Abgleich fertig: 2 neu, 3 Termine gelesen.');
+    expect(appleSummaryText({ ok: true, progress: { done: 5, total: 20 } }).text).toContain('Rest folgt');
+  });
+  it('Fortschritt', () => {
+    expect(appleProgressText(null)).toBeNull();
+    expect(appleProgressText({ done: 120, total: 340 })).toBe('läuft noch 220 von 340');
   });
 });

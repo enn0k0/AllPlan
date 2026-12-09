@@ -82,7 +82,7 @@ export function GoalsPanel({ data, update }: { data: Data; update: Update }) {
             </select>
           </Field>
           {!daily && <Field label={g.kind === 'sessions' ? 'Wie oft' : 'Stunden'}>
-            <input type="number" min={0.5} step={g.kind === 'sessions' ? 1 : 0.5} value={g.target} onChange={e => set({ target: Number(e.target.value) })} />
+            <input type="number" min={g.kind === 'sessions' ? 1 : 0.5} step={g.kind === 'sessions' ? 1 : 0.5} value={g.target} onChange={e => set({ target: Number(e.target.value) })} />
           </Field>}
           <Field label={g.kind === 'hours' ? 'Blocklänge (min)' : 'Dauer (min)'}>
             <input type="number" min={15} step={15} value={g.sessionMinutes} onChange={e => set({ sessionMinutes: Number(e.target.value) })} />

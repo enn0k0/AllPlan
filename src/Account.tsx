@@ -1,6 +1,6 @@
 import { MutableRefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { normalize } from './store';
-import { AppleMode, AppleStatus, AppleSummary, errorText, FirstChoice, SyncClient, SyncState } from './sync';
+import { AppleMode, AppleStatus, appleProgressText as progressText, appleSummaryText as summaryText, errorText, FirstChoice, SyncClient, SyncState } from './sync';
 import type { Data } from './types';
 import './account.css';
 
@@ -149,25 +149,6 @@ export function AccountPanel({ client }: { client: SyncClient }) {
 
 /* ---------------- Apple Kalender ---------------- */
 
-function progressText(p: AppleStatus['progress']) {
-  if (!p || typeof p !== 'object') return null;
-  const total = Number((p as { total?: unknown }).total);
-  const rem = (p as { remaining?: unknown }).remaining;
-  const remaining = typeof rem === 'number' ? rem : total - Number((p as { done?: unknown }).done ?? 0);
-  if (!Number.isFinite(total) || !Number.isFinite(remaining) || total <= 0) return 'läuft …';
-  return `läuft noch ${remaining} von ${total}`;
-}
-
-function summaryText(r: AppleSummary) {
-  if (r.ok === false) return { err: true, text: r.error || 'Abgleich fehlgeschlagen.' };
-  if (r.skipped) return { err: false, text: String(r.skipped) };
-  const parts: string[] = [];
-  const n = (k: keyof AppleSummary, label: string) => { const v = r[k]; if (typeof v === 'number' && v > 0) parts.push(`${v} ${label}`); };
-  n('created', 'neu'); n('updated', 'geändert'); n('deleted', 'entfernt'); n('movedFromApple', 'in Apple verschoben'); n('externalEvents', 'Termine gelesen');
-  const more = typeof r.pending === 'number' && r.pending > 0 ? ' Der Rest folgt beim nächsten Abgleich.' : '';
-  return { err: false, text: `Abgleich fertig${parts.length ? `: ${parts.join(', ')}` : ''}.${more}` };
-}
-
 function AppleSection({ client }: { client: SyncClient }) {
   const [st, setSt] = useState<AppleStatus | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -177,7 +158,9 @@ function AppleSection({ client }: { client: SyncClient }) {
   const load = useCallback(async () => {
     try { setSt(await client.appleStatus()); setLoadErr(null); } catch (e) { setLoadErr(errorText(e)); }
   }, [client]);
-  useEffect(() => { void load(); }, [load]);
+  // Nach jedem Abgleich neu laden – Einstellungen können auf einem anderen Gerät geändert worden sein
+  const lastSync = useSyncState(client).lastSync;
+  useEffect(() => { void load(); }, [load, lastSync]);
   // Während ein Abgleich läuft, den Fortschritt nachladen
   useEffect(() => {
     if (!st?.progress) return;
