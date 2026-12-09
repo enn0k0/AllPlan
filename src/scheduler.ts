@@ -9,10 +9,17 @@ const minutes = (b: Block) => b.end - b.start;
 const counts = (b: Block) => b.status === 'done' || b.status === 'planned';
 const isOf = (b: Block, type: 'goal' | 'task', id: string) => b.source.type === type && b.source.id === id;
 
+/** Wöchentlicher Termin mit Ausnahmen: abgesagte Vorkommen fallen weg, Overrides ändern die Uhrzeit (Kopie, gleiche id). */
+function occurrence(e: FixedEvent, date: string): FixedEvent {
+  const o = e.date ? undefined : e.overrides?.[date];
+  return o ? { ...e, start: o.start, end: o.end } : e;
+}
+
 export function eventsOn(date: string, events: FixedEvent[]) {
   const wd = weekdayOf(date);
   return events
-    .filter(e => (e.date ? e.date === date : !!e.weekdays?.includes(wd)))
+    .filter(e => (e.date ? e.date === date : !!e.weekdays?.includes(wd) && !e.skipDates?.includes(date)))
+    .map(e => occurrence(e, date))
     .sort((a, b) => a.start - b.start);
 }
 

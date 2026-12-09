@@ -4,6 +4,7 @@ import { clamp, floor15, snap15, startGesture } from './dnd';
 import { colorOf, DayColumn, Drag, DragMode, H, Item, Selection } from './DayColumn';
 import { addDays, minToHm, Now, parseISODate, weekdayOf, WEEKDAYS } from './time';
 import { Data } from './types';
+import { moveOccurrence, resetOccurrence } from './exceptions';
 
 export type { Selection } from './DayColumn';
 
@@ -40,6 +41,15 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
   const suppressUntil = useRef(0);
   const [hint, setHint] = useState<string | null>(null);
   useEffect(() => { if (!hint) return; const t = setTimeout(() => setHint(null), 3500); return () => clearTimeout(t); }, [hint]);
+  // Wöchentlicher Termin losgelassen: nachfragen „Nur dieser Termin“ / „Ganze Serie“ (Escape = abbrechen)
+  const [ask, setAsk] = useState<{ dr: Drag; x: number; y: number } | null>(null);
+  const lastPt = useRef({ x: 0, y: 0 });
+  useEffect(() => {
+    if (!ask) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setAsk(null); setDrag(null); } };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [ask]);
 
   const minuteAt = (date: string, clientY: number) => {
     const el = cols.current.get(date);
@@ -55,15 +65,27 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
     return best;
   };
 
-  const commit = (dr: Drag) => {
+  const unchanged = ({ date, start, end, from }: Drag) => date === from.date && start === from.start && end === from.end;
+  /** scope: bei wöchentlichen Terminen nur dieses Vorkommen ('one') oder die ganze Serie ('series', nur Uhrzeit). */
+  const commit = (dr: Drag, scope: 'one' | 'series' = 'series') => {
     const { date, start, end, from } = dr;
-    if (date === from.date && start === from.start && end === from.end) return;
+    if (unchanged(dr)) return;
     if (dr.kind === 'block') {
       update(d => ({ ...d, blocks: d.blocks.map(b => (b.id === dr.id ? { ...b, date, start, end, locked: true } : b)) }));
+    } else if (!dr.series) {
+      update(d => ({ ...d, events: d.events.map(e => (e.id === dr.id ? { ...e, date, start, end } : e)) }));
+    } else if (scope === 'one') {
+      update(d => moveOccurrence(d, dr.id, from.date, date, start, end));
     } else {
-      update(d => ({ ...d, events: d.events.map(e => (e.id !== dr.id ? e : e.date ? { ...e, date, start, end } : { ...e, start, end })) }));
-      if (dr.series) setHint(`Wöchentlicher Termin: Uhrzeit für die ganze Serie geändert (${minToHm(start)}–${minToHm(end)}).`);
+      // Ganze Serie: nur die Uhrzeit; eine Ausnahme am gezogenen Vorkommen entfällt
+      update(d => resetOccurrence({ ...d, events: d.events.map(e => (e.id === dr.id ? { ...e, start, end } : e)) }, dr.id, from.date));
+      setHint(`Wöchentlicher Termin: Uhrzeit für die ganze Serie geändert (${minToHm(start)}–${minToHm(end)}).`);
     }
+  };
+  const choose = (scope: 'one' | 'series' | null) => {
+    if (ask && scope) commit(ask.dr, scope);
+    setAsk(null);
+    setDrag(null);
   };
 
   const onItemDown = (e: ReactPointerEvent, it: Item, date: string, mode: DragMode) => {
@@ -79,19 +101,21 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
     startGesture(e, {
       onStart: () => setDrag(base),
       onMove: (x, yy) => {
+        lastPt.current = { x, y: yy };
         if (mode === 'resize') {
           const end = clamp(snap15(minuteAt(date, yy)), it.start + 15, hi);
           setDrag({ ...base, end });
           return;
         }
-        const target = series ? date : colAt(x, date);
+        const target = colAt(x, date);
         const start = clamp(snap15(minuteAt(target, yy) - grab), lo, Math.max(lo, hi - dur));
         setDrag({ ...base, date: target, start, end: start + dur });
       },
       onEnd: ok => {
         const dr = dragRef.current;
-        setDrag(null);
         suppressUntil.current = performance.now() + 500;
+        if (ok && dr && dr.series && !unchanged(dr)) { setAsk({ dr, ...lastPt.current }); return; } // Vorschau bleibt stehen
+        setDrag(null);
         if (ok && dr) commit(dr);
       },
     });
@@ -125,6 +149,17 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
             }} />
         ))}
       </div>
+      {ask && (
+        <div className="ask-backdrop" onClick={() => choose(null)}>
+          <div className="ask" role="dialog" aria-label="Wöchentlichen Termin ändern" onClick={e => e.stopPropagation()}
+            style={{ left: clamp(ask.x - 100, 8, window.innerWidth - 208), top: clamp(ask.y + 12, 8, window.innerHeight - 140) }}>
+            <p>„{ask.dr.title}“ ändern:</p>
+            <button className="primary" autoFocus onClick={() => choose('one')}>Nur dieser Termin</button>
+            <button onClick={() => choose('series')} title="Nur die Uhrzeit der ganzen Serie ändert sich">Ganze Serie</button>
+            <button className="link" onClick={() => choose(null)}>Abbrechen (Esc)</button>
+          </div>
+        </div>
+      )}
       {hint && <div className="toast hint" role="status" onClick={() => setHint(null)}>{hint}</div>}
     </div>
   );

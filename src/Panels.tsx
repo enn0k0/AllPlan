@@ -1,5 +1,6 @@
 import { ReactNode, useState } from 'react';
 import { emptyData, normalize } from './store';
+import { exceptionsOf, resetOccurrence } from './exceptions';
 import { fmtDay, fmtDuration, hmToMin, minToHm, uid, WEEKDAYS } from './time';
 import { COLORS, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
 
@@ -125,11 +126,19 @@ export function EventsPanel({ data, update, today }: { data: Data; update: Updat
   const weekly = !ev.date;
   const save = () => {
     if (!ev.title.trim() || ev.end <= ev.start || (weekly && !ev.weekdays?.length)) return;
-    const clean: FixedEvent = weekly ? { ...ev, date: undefined } : { ...ev, weekdays: undefined };
-    update(d => ({ ...d, events: upsert(d.events, { ...clean, title: ev.title.trim() }) }));
+    update(d => {
+      // Ausnahmen immer vom aktuellen Stand nehmen (sie können sich seit dem Öffnen des Formulars geändert haben)
+      const cur = d.events.find(x => x.id === ev.id);
+      const clean: FixedEvent = weekly
+        ? { ...ev, date: undefined, skipDates: cur?.skipDates, overrides: cur?.overrides }
+        : { ...ev, weekdays: undefined, skipDates: undefined, overrides: undefined };
+      return { ...d, events: upsert(d.events, { ...clean, title: ev.title.trim() }) };
+    });
     setEv(blank());
   };
   const sorted = [...data.events].sort((a, b) => (a.date ?? '0').localeCompare(b.date ?? '0') || a.start - b.start);
+  const live = data.events.find(x => x.id === ev.id);
+  const exc = live && !live.date ? exceptionsOf(live) : [];
   return (
     <div className="panel">
       <ul className="list">
@@ -137,7 +146,7 @@ export function EventsPanel({ data, update, today }: { data: Data; update: Updat
           <li key={x.id} onClick={() => setEv(x)} className={(x.id === ev.id ? 'sel ' : '') + (x.date && x.date < today ? 'old' : '')}>
             <i style={{ background: 'var(--event)' }} />
             <span>{x.title}</span>
-            <span className="muted">{x.date ? fmtDay(x.date) : (x.weekdays ?? []).map(w => WEEKDAYS[w]).join(' ')} {minToHm(x.start)}–{minToHm(x.end)}{x.travelBefore || x.travelAfter ? ` · Fahrt ${(x.travelBefore ?? 0) + (x.travelAfter ?? 0)} min` : ''}</span>
+            <span className="muted">{x.date ? fmtDay(x.date) : (x.weekdays ?? []).map(w => WEEKDAYS[w]).join(' ')} {minToHm(x.start)}–{minToHm(x.end)}{x.travelBefore || x.travelAfter ? ` · Fahrt ${(x.travelBefore ?? 0) + (x.travelAfter ?? 0)} min` : ''}{(n => (n ? ` · ${n} ${n === 1 ? 'Ausnahme' : 'Ausnahmen'}` : ''))(exceptionsOf(x).length)}</span>
           </li>
         ))}
       </ul>
@@ -159,6 +168,18 @@ export function EventsPanel({ data, update, today }: { data: Data; update: Updat
         </div>
         {weekly && <Field label="Tage"><DayPicker value={ev.weekdays ?? []} onChange={weekdays => set({ weekdays })} /></Field>}
         {ev.end <= ev.start && <p className="err">Ende muss nach dem Beginn liegen.</p>}
+        {editing && weekly && exc.length > 0 && <>
+          <h3>Ausnahmen ({exc.length})</h3>
+          <ul className="exc">
+            {exc.map(x => (
+              <li key={x.date} className={x.date < today ? 'old' : ''}>
+                <span>{fmtDay(x.date)}{x.date.slice(0, 4)}</span>
+                <span className="muted">{x.kind === 'skip' ? 'abgesagt' : `${minToHm(x.start!)}–${minToHm(x.end!)}`}</span>
+                <button type="button" onClick={() => update(d => resetOccurrence(d, ev.id, x.date))}>Zurücksetzen</button>
+              </li>
+            ))}
+          </ul>
+        </>}
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
           {editing && <>

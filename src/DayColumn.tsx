@@ -18,7 +18,7 @@ export interface Drag {
   kind: 'block' | 'event';
   id: string;
   mode: DragMode;
-  /** wöchentlicher Termin: nur die Uhrzeit der Serie ändert sich */
+  /** wöchentlicher Termin: nach dem Loslassen wird gefragt „Nur dieser Termin“ / „Ganze Serie“ */
   series: boolean;
   title: string;
   color: string;
@@ -113,7 +113,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '')}
           style={{ top: y(drag.start), height: Math.max(16, y(drag.end) - y(drag.start) - 2), ['--c' as string]: drag.color }}>
           <b>{drag.title}</b>
-          <span className="ghost-time">{minToHm(drag.start)}–{minToHm(drag.end)}{drag.series ? ' · ganze Serie' : ''}</span>
+          <span className="ghost-time">{minToHm(drag.start)}–{minToHm(drag.end)}{drag.series ? ' · wöchentlich' : ''}</span>
         </div>
       )}
       {d === now.date && now.min >= lo && now.min <= hi && <div className="nowline" style={{ top: y(now.min) }} />}
