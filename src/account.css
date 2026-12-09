@@ -1,0 +1,25 @@
+/* Konto & Sync, Apple Kalender, Sync-Symbol im Kopf */
+.sync-badge { padding: 2px 8px; min-width: 30px; font-size: 15px; line-height: 1.4; border-radius: 999px; background: transparent; cursor: default; }
+.sync-badge.ok { color: var(--ok, #23845d); }
+.sync-badge.busy { color: var(--accent); }
+.sync-badge.busy span { display: inline-block; animation: sync-spin 1.2s linear infinite; }
+.sync-badge.off { color: var(--warn); }
+.sync-badge.err { color: var(--danger); cursor: pointer; border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
+@keyframes sync-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sync-badge.busy span { animation: none; } }
+
+.account { border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 4px; }
+.account p { margin: 0 0 10px; overflow-wrap: anywhere; }
+.account .acc-msg.err { color: var(--danger); }
+.account .acc-msg.warn { color: var(--warn); }
+.account code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+.account input[inputmode="url"], .account input[type="password"] { width: 100%; box-sizing: border-box; }
+.acc-choices { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-bottom: 8px; }
+.acc-check { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; cursor: pointer; }
+.acc-check input { margin: 0; flex: none; width: auto; }
+.acc-mode { margin: 4px 0 8px 2px; }
+.acc-cals { list-style: none; margin: 0; padding: 0; }
+.acc-cals .acc-check { flex-wrap: wrap; }
+.acc-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.account .apple { margin-top: 16px; padding-top: 4px; border-top: 1px solid var(--line); }
+.account .acc-status { margin-top: 10px; }
