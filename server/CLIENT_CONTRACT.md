@@ -34,36 +34,45 @@ Auf `401` bei einer geschützten Route: Token verwerfen und Login-Maske zeigen.
 
 Löscht die Sitzung des mitgeschickten Tokens. → `200 { "ok": true }`.
 
-## Datensynchronisation
+## Datensynchronisation: benannte Dokumente
 
-Der Server speichert **ein** Datendokument (das gesamte `Data`-Objekt der App) mit einer fortlaufenden
-Versionsnummer.
+Der Server speichert beliebig viele **benannte Dokumente**, jedes ein JSON-Objekt mit eigener fortlaufender
+Versionsnummer. Heute genutzt: **`planner`** (das gesamte `Data`-Objekt der App); vorgesehen: `rewards`, `finance`.
+Erlaubte Namen: `^[a-z][a-z0-9-]{0,31}$` (sonst `400`). Ein Name muss nicht angelegt werden – ein noch nie
+gespeichertes Dokument liefert Version 0.
 
-### `GET /api/data`
+> `/api/data` (ein einzelnes Dokument) wurde **entfernt** (→ `404`), nicht als Alias weitergeführt: Der Client
+> verwendet ausschließlich `/api/docs/:name`, und ein zweiter Pfad auf dasselbe Dokument wäre nur eine weitere
+> Stelle, an der sich Versionen und Regeln (z. B. `external`) unterscheiden könnten. Der bisherige Datenstand wird
+> von Migration `0003` als Dokument `planner` übernommen (gleiche Version, gleicher Inhalt).
+
+### `GET /api/docs/:name`
 
 ```json
-{ "version": 7, "updatedAt": "2026-12-09T09:00:00.000Z", "data": { …Data… } }
+{ "version": 7, "updatedAt": "2026-12-09T09:00:00.000Z", "data": { … } }
 ```
 
 Noch nie gespeichert: `{ "version": 0, "updatedAt": null, "data": null }`.
 
-### `PUT /api/data`
+### `PUT /api/docs/:name`
 
 ```json
-{ "baseVersion": 7, "data": { …Data… } }
+{ "baseVersion": 7, "data": { … } }
 ```
 
 - Erfolgreich, wenn `baseVersion` der aktuellen Serverversion entspricht (beim allerersten Speichern `0`).
   → `200 { "version": 8, "updatedAt": "…" }`
 - Sonst `409 { "error": "Versionskonflikt", "version": 9, "data": { …Serverstand… } }`.
-- Höchstens ca. 1 MB (sonst `413`). `data` muss ein Objekt sein; `events`, `goals`, `tasks`, `blocks` müssen,
-  wenn vorhanden, Arrays sein. Unbekannte Felder werden unverändert gespeichert.
-- **`data.external` gehört dem Server:** Was der Client dort schickt, wird ignoriert; der Server behält seine
-  eigene Fassung.
+- Höchstens ca. 1 MB je Dokument (sonst `413`). `data` muss ein Objekt sein. Bei `planner` müssen zusätzlich
+  `events`, `goals`, `tasks`, `blocks`, wenn vorhanden, Arrays sein. Unbekannte Felder werden unverändert gespeichert.
+- **`planner`: `data.external` gehört dem Server:** Was der Client dort schickt, wird ignoriert; der Server behält
+  seine eigene Fassung (bzw. entfernt das Feld, solange er keine hat). Bei anderen Dokumenten hat `external` keine
+  Sonderrolle.
 
 ### Wann ändert der Server das Dokument selbst?
 
-Beim Apple-Abgleich (alle 15 Minuten oder per `POST /api/apple/sync`) – jeweils mit **Versionserhöhung**:
+Nur das Dokument `planner`, und nur beim Apple-Abgleich (im Modus „automatisch“ alle 15 Minuten oder per
+`POST /api/apple/sync`) – jeweils mit **Versionserhöhung**:
 
 1. `data.external` wird ersetzt, wenn sich die gelesenen Termine geändert haben.
 2. Blöcke, die in Apple Kalender **verschoben** wurden: `date`, `start`, `end`, `weekStart` neu, `locked: true`.
@@ -75,7 +84,7 @@ Der Server ändert sonst nichts – insbesondere plant er nicht. Planen bleibt A
 
 ### Regeln zur Konfliktbehandlung (Client)
 
-1. **Beim Start und bei Rückkehr in den Vordergrund** (`visibilitychange`) `GET /api/data`. Ist `version`
+1. **Beim Start und bei Rückkehr in den Vordergrund** (`visibilitychange`) `GET /api/docs/planner`. Ist `version`
    größer als die lokal bekannte und gibt es keine ungespeicherten lokalen Änderungen, den Serverstand übernehmen.
 2. **Nach jeder lokalen Änderung** (entprellt, z. B. 1–2 s) `PUT` mit der zuletzt bekannten `version` als
    `baseVersion`.
@@ -95,81 +104,101 @@ Der Server ändert sonst nichts – insbesondere plant er nicht. Planen bleibt A
 
 ## Apple Kalender
 
+Der Abgleich ist **standardmäßig ausgeschaltet** (`enabled: false`, `mode: "auto"`); die Einstellungen liegen in D1.
+
 ### `GET /api/apple/status`
 
 ```json
 {
   "configured": true,
-  "connected": true,
+  "enabled": true,
+  "mode": "manual",
   "lastSync": "2026-12-09T09:15:00.000Z",
-  "lastSuccess": "2026-12-09T09:15:00.000Z",
   "lastError": null,
-  "summary": { …letzte Zusammenfassung, siehe unten… },
-  "progress": null,
-  "timezone": "Europe/Berlin",
-  "allplanCalendar": "https://p42-caldav.icloud.com/123/calendars/allplan-…/",
-  "read": ["https://p42-caldav.icloud.com/123/calendars/home/"],
+  "progress": { "done": 120, "total": 340 },
   "calendars": [
-    { "id": "https://p42-caldav.icloud.com/123/calendars/home/", "name": "Privat", "color": "#1BADF8",
-      "components": ["VEVENT"], "isAllPlan": false, "read": true },
-    { "id": "https://p42-caldav.icloud.com/123/calendars/tasks/", "name": "Erinnerungen", "color": null,
-      "components": ["VTODO"], "isAllPlan": false, "read": false }
+    { "id": "https://p42-caldav.icloud.com/123/calendars/home/", "name": "Privat", "color": "#1BADF8", "read": true },
+    { "id": "https://p42-caldav.icloud.com/123/calendars/work/", "name": "Arbeit", "read": false }
   ]
 }
 ```
 
-- `configured`: Apple-Secrets sind gesetzt. `connected`: letzter Abgleich erfolgreich.
-- `progress`: `null` oder z. B. `"Abgleich läuft noch (120 von 340)"`. Der Server wertet je Lauf nur eine begrenzte
-  Menge Termine aus (CPU-Limit); der erste Abgleich großer Kalender verteilt sich deshalb auf mehrere Läufe. So
-  lange diesen Text anzeigen (z. B. unter „Apple Kalender“). Die schon ausgewerteten Termine stehen bereits in
-  `data.external`; weitere kommen mit den nächsten Läufen dazu. Ein erneutes `POST /api/apple/sync` beschleunigt das.
-- `lastError`: verständliche Meldung, z. B. „iCloud hat die Anmeldung abgelehnt (401). Apple-ID oder
-  app-spezifisches Passwort prüfen.“
-- `calendars` ist erst nach dem ersten Abgleich gefüllt. Zur Auswahl nur Kalender mit `"VEVENT"` in
-  `components` und `isAllPlan: false` anbieten.
+- `configured`: Apple-Secrets (`APPLE_ID`, `APPLE_APP_PASSWORD`) sind gesetzt.
+- `enabled`, `mode`: Einstellungen (siehe unten).
+- `lastSync`: Beginn des letzten Abgleichs (auch eines fehlgeschlagenen), `null` = noch nie.
+- `lastError`: verständliche Meldung des letzten Abgleichs, z. B. „iCloud hat die Anmeldung abgelehnt (401).
+  Apple-ID oder app-spezifisches Passwort prüfen.“, sonst `null`.
+- `progress`: `null` oder `{ done, total }`. Der Server wertet je Lauf nur eine begrenzte Menge Termine aus
+  (CPU-Limit); der erste Abgleich großer Kalender verteilt sich deshalb auf mehrere Läufe. Der Fortschritt wird
+  über Läufe hinweg gespeichert (auch ein fehlgeschlagener Lauf löscht ihn nicht) und ist `null`, sobald alles
+  gelesen ist. Die schon ausgewerteten Termine stehen bereits in `data.external`; ein erneutes
+  `POST /api/apple/sync` beschleunigt das.
+- `calendars`: erst nach dem ersten Abgleich gefüllt; enthält **nur Kalender mit Terminen (VEVENT)** und **nie den
+  eigenen Kalender „AllPlan“**. `color` fehlt, wenn der Kalender keine Farbe hat; `read`: wird als feste Termine
+  gelesen.
 
-### `POST /api/apple/calendars`
+### `POST /api/apple/settings`
 
 ```json
-{ "read": ["<id>", "<id>"] }
+{ "enabled": true, "mode": "manual", "read": ["<id>", "<id>"] }
 ```
 
-Legt fest, welche Kalender als feste Termine gelesen werden. IDs müssen aus `calendars[].id` stammen (sonst
-`400`); der AllPlan-Kalender wird stillschweigend entfernt. → `200 { "read": [...] }`. Wirkt beim nächsten
-Abgleich – der Client sollte danach `POST /api/apple/sync` aufrufen.
+Alle Felder optional; nur Mitgeschicktes wird geändert. → `200 { "enabled": true, "mode": "manual", "read": [...] }`.
+
+- `enabled`: `true`/`false`. `mode`: `"auto"` (Cron alle 15 Minuten) oder `"manual"` (nur per
+  `POST /api/apple/sync`). Andere Werte → `400`.
+- `read`: welche Kalender als feste Termine gelesen werden. IDs müssen aus `calendars[].id` stammen (sonst `400`);
+  der AllPlan-Kalender wird stillschweigend entfernt. Wirkt beim nächsten Abgleich.
+- Ersetzt das frühere `POST /api/apple/calendars`.
 
 ### `POST /api/apple/sync`
 
-Löst sofort einen Abgleich aus und wartet auf das Ergebnis (einige Sekunden). Antwort (immer `200`, Erfolg in `ok`):
+Löst sofort einen Abgleich aus (in beiden Modi) und wartet auf das Ergebnis (einige Sekunden).
+Antwort immer `200`, Erfolg in `ok`.
+
+Ausgeschaltet (`enabled: false`) – iCloud wird nicht angefragt:
+
+```json
+{ "ok": false, "skipped": true, "error": "Apple-Abgleich ist ausgeschaltet." }
+```
+
+Sonst die Zusammenfassung:
 
 ```json
 {
   "ok": true, "startedAt": "…", "finishedAt": "…",
-  "calendarsRead": 2, "externalEvents": 31, "externalChanged": true,
-  "created": 3, "updated": 1, "deleted": 0, "forgotten": 0,
-  "movedFromApple": 1, "deletedInApple": 0, "extrasFromApple": 0,
-  "pending": 0, "docVersion": 12, "requests": 9, "warnings": [],
+  "created": 3, "updated": 1, "deleted": 0, "movedFromApple": 1, "externalEvents": 31, "pending": 0,
+  "calendarsRead": 2, "externalChanged": true, "forgotten": 0, "deletedInApple": 0, "extrasFromApple": 0,
+  "docVersion": 12, "requests": 9, "warnings": [],
   "parsed": 3, "parseWork": 3, "parseBudget": 100, "readTotal": 340, "readPending": 0
 }
 ```
 
-- `error` (nur bei `ok: false`): Fehlermeldung. `skipped` (optional): z. B. „Noch kein Datendokument gespeichert …“ oder „Ein Abgleich läuft bereits.“
-- `pending > 0`: Das Anfragekontingent je Lauf (Workers Free: 50) war erschöpft; der Rest folgt beim nächsten
-  Lauf.
-- `progress` (nur solange das Lesen noch nicht vollständig ist): z. B. „Abgleich läuft noch (120 von 340)“ – siehe
-  `GET /api/apple/status`. `readTotal`/`readPending`: Termine (CalDAV-Ressourcen) der gelesenen Kalender insgesamt
-  bzw. noch nicht ausgewertet. `parsed`: in diesem Lauf ausgewertete Termine, `parseWork`/`parseBudget`:
-  verbrauchtes bzw. verfügbares Rechenbudget (nur zur Diagnose).
-- Hat sich `docVersion` gegenüber der lokalen Version erhöht, danach `GET /api/data` (die Rückrichtung oder neue
-  Termine haben das Dokument geändert).
+- Für den Client wichtig: `ok`, `error?`, `skipped?`, `created`, `updated`, `deleted`, `movedFromApple`,
+  `externalEvents`, `pending`; die übrigen Felder dienen der Diagnose.
+- `ok: false` → `error` enthält die Meldung (wie `lastError`).
+- `skipped: true` (mit `ok: true`) → der Lauf hat nichts getan, der Grund steht in `message`, z. B. „Ein Abgleich
+  läuft bereits.“ oder „Noch kein Datendokument gespeichert – die App muss zuerst einmal synchronisieren.“
+- `pending > 0`: Das Anfragekontingent je Lauf (Workers Free: 50) war erschöpft; der Rest folgt beim nächsten Lauf.
+- `progress` (nur solange das Lesen noch nicht vollständig ist): `{ done, total }` wie im Status.
+  `readTotal`/`readPending`: Termine (CalDAV-Ressourcen) der gelesenen Kalender insgesamt bzw. noch nicht ausgewertet.
+- Hat sich `docVersion` gegenüber der lokalen Version erhöht, danach `GET /api/docs/planner` (die Rückrichtung
+  oder neue Termine haben das Dokument geändert). Der Client ruft nach jedem Abgleich ohnehin alle Dokumente ab.
+
+### Cron
+
+Alle 15 Minuten, aber **nur wenn** Apple eingerichtet (`configured`), eingeschaltet (`enabled`) und
+`mode === "auto"` ist. Sonst wird iCloud nicht angefragt.
 
 ### Ablauf eines Abgleichs (zur Information)
 
 1. Discovery: `current-user-principal` → `calendar-home-set` → Kalenderliste (wird zwischengespeichert).
-2. Kalender **„AllPlan“** suchen bzw. per `MKCALENDAR` anlegen.
+2. Kalender **„AllPlan“** suchen bzw. anlegen: per `MKCALENDAR`; da die Workers-Laufzeit diese Methode nicht
+   kennt, per erweitertem `MKCOL` (RFC 5689). Klappt beides nicht, meldet der Abgleich, dass man den Kalender
+   „AllPlan“ in Apple Kalender selbst anlegen soll – er wird dann gefunden und benutzt.
 3. **Rückrichtung** für alle bereits geschriebenen Blöcke (siehe oben) – zuerst nur ETags, vollständig geholt
    werden nur in Apple Kalender geänderte Termine.
-4. **Lesen** der ausgewählten Kalender im Fenster *heute − 7* bis *heute + 56 Tage* → `data.external`.
+4. **Lesen** der ausgewählten Kalender (`read`) im Fenster *heute − 7* bis *heute + 56 Tage* → `data.external`.
    Inkrementell: nur neue/geänderte Termine werden geholt und ausgewertet (je Lauf begrenzt, siehe `progress`).
    `data.external` und `docVersion` ändern sich nur, wenn sich an den Terminen wirklich etwas geändert hat.
 5. **Schreiben** der Blöcke mit `status` `planned` oder `done` im Fenster *heute − 7* bis *heute + 28 Tage*
@@ -248,32 +277,9 @@ eine spätere Erweiterung gedacht.
 Erinnerungen über Apple Kalender erscheinen auf dem iPhone als normale Mitteilungen, **auch wenn AllPlan
 geschlossen ist** – eine gute Ergänzung zu den bisherigen In-App-Erinnerungen (`remindMin`).
 
-## Was der Client noch einbauen muss
+## Stand im Client
 
-1. **Server-Einstellungen + Login-Maske**
-   - Feld „Server-Adresse“ (Worker-URL) und „Passwort“; `POST /api/login`; Token speichern; „Abmelden“
-     (`POST /api/logout`, Token löschen).
-   - Ohne Server-Adresse funktioniert die App weiter rein lokal wie bisher.
-2. **Synchronisation** (`src/store.ts` erweitern)
-   - Lokale Kopie in `localStorage` bleibt (offline, schneller Start); zusätzlich `serverVersion` und die
-     Basis-Kopie für die Zusammenführung speichern.
-   - Laden/Speichern/Konflikte wie unter „Regeln zur Konfliktbehandlung“.
-   - `normalize()` muss das neue Feld `external` (Array, Standard `[]`) und die Zusatzfelder durchreichen.
-   - Anzeige des Sync-Zustands (gespeichert / wird gespeichert / offline / Konflikt gelöst).
-3. **Anzeige und Planung um `data.external`**
-   - Externe Termine in Wochen- und Tagesansicht wie feste Termine anzeigen (Farbe des Kalenders, nicht
-     verschiebbar, Hinweis „aus Apple Kalender: <calendar>“), ganztägige oben in einer Leiste.
-   - **Planung:** `planWeek` muss `data.external` wie feste Termine als belegt behandeln (nicht ganztägige
-     Einträge mit `start`/`end`; Ganztägiges standardmäßig *nicht* blockierend, optional pro Kalender
-     einstellbar). Puffer (`settings.buffer`) gilt auch um externe Termine.
-   - Den Kalender „AllPlan“ nie als externen Kalender behandeln (der Server liest ihn ohnehin nicht).
-4. **Apple-Kalender-Einstellungen**
-   - `GET /api/apple/status` anzeigen: verbunden?, letzter Abgleich, Fehlermeldung.
-   - Liste der Kalender (nur `VEVENT`, nicht `isAllPlan`) mit Häkchen → `POST /api/apple/calendars`, danach
-     `POST /api/apple/sync` und `GET /api/data`.
-   - Knopf „Jetzt abgleichen“ → `POST /api/apple/sync`, Zusammenfassung anzeigen, danach `GET /api/data`, wenn
-     `docVersion` höher ist.
-5. **Zusatzfelder**: Eingabefelder für Ort, Notizen, Link und Erinnerungen (Mehrfachauswahl: 0, 5, 10, 15,
-   30, 60 Minuten, 1 Tag) an Terminen, Zielen, Aufgaben und – als Überschreibung – an einzelnen Blöcken;
-   `settings.defaultAlarms` in den Einstellungen.
-6. **Gesperrte Blöcke** (`locked: true`) kennzeichnen, z. B. mit Hinweis „in Apple Kalender verschoben“.
+Der Client (`src/sync.ts`, `src/Account.tsx`, `src/merge.ts`) setzt diesen Vertrag um: Anmeldung, benannte
+Dokumente mit Drei-Wege-Zusammenführung bei `409`, Offline-Betrieb, Anzeige von `data.external` (🍎) und
+gesperrten Blöcken (📌), Apple-Einstellungen (`enabled`, `mode`, `read`) und „Jetzt mit Apple abgleichen“.
+Ende-zu-Ende geprüft mit `npm run e2e` in `server/` (siehe README, „Lokal testen“).

@@ -1,0 +1,438 @@
+/**
+ * Ende-zu-Ende-Test: App (vite preview) + Worker (wrangler dev --local) + nachgebautes iCloud, mit Playwright.
+ *
+ * Erwartet laufende Dienste (am einfachsten über `npm run e2e`, siehe run.mjs):
+ *   APP_URL        App, Standard http://localhost:4173 (muss in ALLOWED_ORIGINS stehen)
+ *   WORKER_URL     Worker mit Apple-Zugang zum Nachbau, Standard http://127.0.0.1:8787
+ *   WORKER2_URL    Worker ohne Apple-Secrets, Standard http://127.0.0.1:8788 (leer = Schritt f überspringen)
+ *   FAKE_URL       Nachgebautes iCloud (Einstieg), Standard http://127.0.0.1:8790
+ *   APP_PASSWORD   Passwort beider Worker, Standard e2e-geheim
+ *   SHOTS          Ordner für Screenshots (optional)
+ *
+ * Die Datenbank des Workers muss zu Beginn leer sein. Ergebnis: je Schritt „PASS“/„FAIL“, Exit-Code 1 bei Fehlern.
+ */
+const { chromium } = require('playwright');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const APP_URL = process.env.APP_URL || 'http://localhost:4173';
+const WORKER = process.env.WORKER_URL || 'http://127.0.0.1:8787';
+const WORKER2 = process.env.WORKER2_URL ?? 'http://127.0.0.1:8788';
+const FAKE = process.env.FAKE_URL || 'http://127.0.0.1:8790';
+const PW = process.env.APP_PASSWORD || 'e2e-geheim';
+const SHOTS = process.env.SHOTS || '';
+const VERBOSE = !!process.env.VERBOSE;
+
+const results = [];
+const log = (...a) => console.log(...a);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function waitFor(fn, what, timeout = 20000, every = 250) {
+  const t0 = Date.now();
+  let last;
+  while (Date.now() - t0 < timeout) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (e) { last = e; }
+    await sleep(every);
+  }
+  throw new Error(`Zeitüberschreitung: ${what}${last instanceof Error ? ` (${last.message})` : ''}`);
+}
+
+async function step(name, fn) {
+  log(`\n▶ ${name}`);
+  try {
+    const note = await fn();
+    results.push({ name, ok: true, note });
+    log(`  PASS${note ? ` – ${note}` : ''}`);
+  } catch (e) {
+    results.push({ name, ok: false, note: e.message });
+    log(`  FAIL – ${e.stack || e.message}`);
+  }
+}
+
+const assert = (c, msg) => { if (!c) throw new Error(msg); };
+
+async function shot(page, name) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
+}
+
+// ------------------------------------------------------------------------------------------ Server
+
+async function api(base, method, p, body, token) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const r = await fetch(`${base}${p}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await r.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* kein JSON */ }
+  return { status: r.status, json };
+}
+let TOKEN;
+const serverDoc = async () => (await api(WORKER, 'GET', '/api/docs/planner', undefined, TOKEN)).json;
+const fake = async (method, p, body) => {
+  const r = await fetch(`${FAKE}${p}`, { method, body });
+  return r.json();
+};
+const fakeCal = async name => (await fake('GET', '/__fake/calendars')).find(c => c.name === name);
+const fakeLogLen = async () => (await fake('GET', '/__fake/log')).length;
+
+// ------------------------------------------------------------------------------------------ App
+
+const localData = page => page.evaluate(() => JSON.parse(localStorage.getItem('allplan:v1') || 'null'));
+const syncDocState = page => page.evaluate(() => JSON.parse(localStorage.getItem('allplan:sync:planner') || 'null'));
+
+async function tab(page, label) {
+  await page.locator('nav.tabs button', { hasText: label }).first().click();
+}
+
+async function login(page, server, password) {
+  await tab(page, '⚙');
+  await page.getByLabel('Server-Adresse').fill(server);
+  await page.getByLabel('Passwort', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Anmelden' }).click();
+}
+
+const badge = page => page.locator('.sync-badge');
+async function badgeState(page) {
+  const b = badge(page);
+  if (!(await b.count())) return 'none';
+  const cls = (await b.getAttribute('class')) || '';
+  return cls.includes(' ok') ? 'ok' : cls.includes(' busy') ? 'busy' : cls.includes(' off') ? 'off' : cls.includes(' err') ? 'err' : cls;
+}
+
+/** Wartet, bis lokal nichts mehr ungespeichert ist und der Status „✓“ zeigt. */
+async function settled(page, what = 'Sync abgeschlossen') {
+  try {
+    await waitFor(async () => {
+      const st = await syncDocState(page);
+      return st && !st.dirty && (await badgeState(page)) === 'ok';
+    }, what, 30000);
+  } catch (e) {
+    const st = await syncDocState(page);
+    const title = await badge(page).getAttribute('title').catch(() => null);
+    throw new Error(`${e.message} – Status: ${await badgeState(page)} „${title}“, Version ${st?.version}, dirty ${st?.dirty}`);
+  }
+}
+
+async function syncNow(page) {
+  await tab(page, '⚙');
+  await page.getByRole('button', { name: 'Jetzt synchronisieren' }).click();
+  await sleep(300);
+  await settled(page);
+}
+
+async function editGoal(page, oldTitle, patch) {
+  await tab(page, 'Ziele');
+  await page.locator('ul.list li', { hasText: oldTitle }).first().click();
+  if (patch.title !== undefined) await page.getByLabel('Name').fill(patch.title);
+  if (patch.target !== undefined) await page.getByLabel('Wie oft').fill(String(patch.target));
+  if (patch.location !== undefined || patch.alarm !== undefined) {
+    await page.locator('details.extras summary').click();
+    if (patch.location !== undefined) await page.getByLabel('Ort').fill(patch.location);
+    if (patch.alarm !== undefined) await page.locator('details.extras .alarms button', { hasText: patch.alarm }).first().click();
+  }
+  await page.getByRole('button', { name: 'Speichern' }).click();
+}
+
+async function editEvent(page, oldTitle, newTitle) {
+  await tab(page, 'Termine');
+  await page.locator('ul.list li', { hasText: oldTitle }).first().click();
+  await page.locator('form.form').first().getByLabel('Titel').fill(newTitle);
+  await page.locator('form.form').first().getByRole('button', { name: 'Speichern' }).click();
+}
+
+const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.end;
+
+// ------------------------------------------------------------------------------------------ Ablauf
+
+(async () => {
+  const browser = await chromium.launch();
+  const iphone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+  const mac = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+  const A = await iphone.newPage();
+  const B = await mac.newPage();
+  const responses = { A: [], B: [] };
+  A.on('response', r => { if (r.url().startsWith(WORKER)) responses.A.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`); });
+  B.on('response', r => { if (r.url().startsWith(WORKER)) responses.B.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`); });
+  for (const [n, p] of [['A', A], ['B', B]]) p.on('pageerror', e => log(`  [${n} pageerror] ${e.message}`));
+  await A.goto(APP_URL);
+  await B.goto(APP_URL);
+  TOKEN = (await api(WORKER, 'POST', '/api/login', { password: PW })).json.token;
+
+  await step('a) Anmelden; A lädt Beispieldaten hoch, B übernimmt sie', async () => {
+    const empty = await serverDoc();
+    assert(empty.version === 0 && empty.data === null, `Server nicht leer: Version ${empty.version}`);
+    await A.getByRole('button', { name: 'Beispieldaten laden' }).click();
+    await login(A, WORKER, PW);
+    await settled(A, 'A hochgeladen');
+    const doc = await waitFor(async () => { const d = await serverDoc(); return d.data && d.data.goals.length === 4 && d; }, 'Beispieldaten auf dem Server');
+    await login(B, WORKER, PW);
+    await settled(B, 'B übernommen');
+    const b = await localData(B);
+    const titles = d => d.goals.map(g => g.title).sort().join(',');
+    assert(titles(b) === titles(doc.data), `B hat andere Ziele: ${titles(b)}`);
+    assert(b.events.length === doc.data.events.length && b.tasks.length === doc.data.tasks.length, 'B: Termine/Aufgaben fehlen');
+    // B hatte lokal nichts → keine Rückfrage
+    assert(!(await B.getByText('Was soll gelten?').count()), 'B wurde nach der Zusammenführung gefragt');
+    await shot(A, 'a-iphone'); await shot(B, 'a-mac');
+    return `Server v${doc.version}, ${doc.data.goals.length} Ziele, ${doc.data.blocks.length} Blöcke`;
+  });
+
+  await step('b) A legt ein Ziel an, B sieht es nach „Jetzt synchronisieren“', async () => {
+    await tab(A, 'Ziele');
+    await A.getByLabel('Name').fill('E2E-Ziel');
+    await A.getByRole('button', { name: 'Hinzufügen' }).click();
+    // Das Formular muss die Browser-Prüfung bestehen (früher: „Wie oft“ = 3 passte nicht zu min 0.5/step 1)
+    await waitFor(async () => (await localData(A)).goals.some(g => g.title === 'E2E-Ziel'), 'Ziel lokal angelegt', 5000);
+    await settled(A);
+    await waitFor(async () => (await serverDoc()).data.goals.some(g => g.title === 'E2E-Ziel'), 'Ziel auf dem Server');
+    assert(!(await localData(B)).goals.some(g => g.title === 'E2E-Ziel'), 'B hatte das Ziel schon vor dem Synchronisieren');
+    await syncNow(B);
+    await tab(B, 'Ziele');
+    await B.locator('ul.list li', { hasText: 'E2E-Ziel' }).waitFor({ timeout: 5000 });
+    await shot(B, 'b-mac-ziele');
+  });
+
+  await step('c) Gleichzeitige Änderungen: A ändert ein Ziel, B einen Termin → beides bleibt', async () => {
+    const before = responses.B.length;
+    // B ist kurz offline, damit sein Hochladen sicher auf den veralteten Stand trifft (409 → Zusammenführung)
+    await mac.setOffline(true);
+    await editEvent(B, 'Zahnarzt', 'Zahnarzt (B)');
+    await editGoal(A, 'Lesen', { title: 'Lesen (A)' });
+    await settled(A);
+    await mac.setOffline(false);
+    await syncNow(B);
+    await syncNow(A);
+    const d = (await serverDoc()).data;
+    assert(d.goals.some(g => g.title === 'Lesen (A)'), 'Server: Ziel-Änderung von A fehlt');
+    assert(d.events.some(e => e.title === 'Zahnarzt (B)'), 'Server: Termin-Änderung von B fehlt');
+    for (const [n, p] of [['A', A], ['B', B]]) {
+      const l = await localData(p);
+      assert(l.goals.some(g => g.title === 'Lesen (A)') && l.events.some(e => e.title === 'Zahnarzt (B)'), `${n}: nicht beide Änderungen`);
+    }
+    const conflicts = responses.B.slice(before).filter(r => r.includes('PUT') && r.endsWith(' 409'));
+    return `409-Konflikte bei B: ${conflicts.length} (zusammengeführt)`;
+  });
+
+  await step('d) Offline: A ändert etwas (⏸), wieder online → kommt an', async () => {
+    await iphone.setOffline(true);
+    await editGoal(A, 'Sport', { target: 4 });
+    await waitFor(async () => (await badgeState(A)) === 'off', 'Status ⏸');
+    const icon = await badge(A).innerText();
+    assert(icon.includes('⏸'), `Symbol: ${icon}`);
+    await shot(A, 'd-iphone-offline');
+    assert((await serverDoc()).data.goals.find(g => g.title === 'Sport').target === 3, 'Server hat die Offline-Änderung schon');
+    await iphone.setOffline(false);
+    await waitFor(async () => (await serverDoc()).data.goals.find(g => g.title === 'Sport').target === 4, 'Änderung nach Online auf dem Server');
+    await settled(A);
+    return `Symbol offline: ${icon.trim()}`;
+  });
+
+  let C;
+  await step('e) Falsches Passwort zeigt die Fehlermeldung', async () => {
+    const ctx = await browser.newContext({ locale: 'de-DE' });
+    C = await ctx.newPage();
+    await C.goto(APP_URL);
+    await login(C, WORKER, 'falsch');
+    const msg = await C.locator('.account [role=alert]').innerText({ timeout: 5000 });
+    assert(/Falsches Passwort/.test(msg), `Meldung: ${msg}`);
+    await shot(C, 'e-falsches-passwort');
+    return msg;
+  });
+
+  await step('f) Apple-Bereich ohne Secrets: „nicht eingerichtet“', async () => {
+    if (!WORKER2) return 'übersprungen (WORKER2_URL leer)';
+    await login(C, WORKER2, PW);
+    await C.locator('.apple').getByText('Eingerichtet:').waitFor({ timeout: 10000 });
+    const text = await C.locator('.apple').innerText();
+    assert(/Eingerichtet:\s*nein/.test(text), `Text: ${text}`);
+    assert(/fehlen die Apple-Zugangsdaten/.test(text), 'Hinweis auf fehlende Secrets fehlt');
+    assert(await C.getByLabel('Mit Apple Kalender abgleichen').isDisabled(), 'Schalter ist nicht gesperrt');
+    await shot(C, 'f-apple-nicht-eingerichtet');
+  });
+
+  // ---------------------------------------------------------------------------------- Apple
+
+  await step('Apple 0) ausgeschaltet (Standard): weder Knopf/API noch Cron fragen iCloud an', async () => {
+    const n0 = await fakeLogLen();
+    const r = await api(WORKER, 'POST', '/api/apple/sync', {}, TOKEN);
+    assert(r.json.ok === false && r.json.skipped === true && r.json.error === 'Apple-Abgleich ist ausgeschaltet.', JSON.stringify(r.json));
+    await fetch(`${WORKER}/cdn-cgi/local/scheduled`);
+    await sleep(500);
+    assert((await fakeLogLen()) === n0, 'Nachbau wurde angefragt');
+    const st = (await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json;
+    assert(st.enabled === false && st.mode === 'auto' && st.configured === true && st.lastSync === null, JSON.stringify(st));
+  });
+
+  await step('Apple 1) Ort/Erinnerung am Ziel setzen, einschalten, Modus manuell, erster Abgleich', async () => {
+    await editGoal(A, 'Sport', { location: 'Fitnessstudio', alarm: '10 min' });
+    await settled(A);
+    const g = (await serverDoc()).data.goals.find(x => x.title === 'Sport');
+    assert(g.location === 'Fitnessstudio' && JSON.stringify(g.alarms) === '[10]', `Ziel: ${JSON.stringify(g)}`);
+    await tab(A, '⚙');
+    await A.getByLabel('Mit Apple Kalender abgleichen').check();
+    await A.getByLabel('Nur auf Knopfdruck').check();
+    await waitFor(async () => { const s = (await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json; return s.enabled && s.mode === 'manual'; }, 'Einstellungen gespeichert');
+    await A.getByRole('button', { name: 'Jetzt mit Apple abgleichen' }).click();
+    const msg = await waitFor(async () => {
+      const t = await A.locator('.apple .acc-msg').first().innerText().catch(() => '');
+      return /Abgleich fertig|fehlgeschlagen|Fehler/.test(t) && t;
+    }, 'Ergebnis des Abgleichs', 30000);
+    assert(/Abgleich fertig/.test(msg), msg);
+    await settled(A);
+    const cals = await A.locator('.apple ul.acc-cals li').allInnerTexts();
+    assert(cals.map(s => s.trim()).sort().join(',') === 'Arbeit,Privat', `Kalenderliste: ${cals.join(',')}`);
+    await shot(A, 'apple1-einstellungen');
+    return `${msg}; Kalender: ${cals.join(', ')}`;
+  });
+
+  let ext;
+  await step('Apple 2) Kalender „Privat“ wählen, externer Termin erscheint (🍎) und die Planung weicht aus', async () => {
+    // Einen geplanten Sport-Block der aktuellen Woche (ab morgen) suchen und genau dort einen Apple-Termin anlegen
+    const d0 = await localData(A);
+    const sport = d0.goals.find(g => g.title === 'Sport');
+    const todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+    const cand = d0.blocks.filter(b => b.status === 'planned' && b.source.type === 'goal' && b.source.id === sport.id && b.date > todayStr)
+      .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+    assert(cand.length, 'kein geplanter Sport-Block ab morgen');
+    const blk = cand[0];
+    const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}${String(m % 60).padStart(2, '0')}00`;
+    const ymd = blk.date.replace(/-/g, '');
+    ext = { date: blk.date, start: blk.start - 30, end: blk.end + 30, blockId: blk.id };
+    const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//E2E//DE', 'BEGIN:VEVENT', 'UID:e2e-konzert', 'SUMMARY:Konzert',
+      `DTSTART;TZID=Europe/Berlin:${ymd}T${hm(ext.start)}`, `DTEND;TZID=Europe/Berlin:${ymd}T${hm(ext.end)}`, 'LOCATION:Philharmonie',
+      'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    await fake('PUT', '/__fake/object?cal=Privat&name=konzert.ics', ics);
+
+    await A.locator('.apple ul.acc-cals li', { hasText: 'Privat' }).getByRole('checkbox').check();
+    await waitFor(async () => (await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json.calendars.find(c => c.name === 'Privat').read, 'Auswahl gespeichert');
+    await A.getByRole('button', { name: 'Jetzt mit Apple abgleichen' }).click();
+    await waitFor(async () => (await localData(A)).external?.some(e => e.title === 'Konzert'), 'externer Termin in der App', 30000);
+    await settled(A);
+    const d1 = await localData(A);
+    const e = d1.external.find(x => x.title === 'Konzert');
+    assert(e.calendar === 'Privat' && e.date === ext.date && e.start === ext.start && e.end === ext.end, `extern: ${JSON.stringify(e)}`);
+    const clash = d1.blocks.filter(b => b.status === 'planned' && d1.external.some(x => !x.allDay && overlaps(b, x)));
+    assert(!clash.length, `Blöcke überschneiden externe Termine: ${clash.map(b => `${b.date} ${b.start}-${b.end}`).join(', ')}`);
+    // In der Wochenansicht mit 🍎 sichtbar (Mac: Wochenansicht)
+    await syncNow(B);
+    // B zeigt die auf A geänderten Apple-Einstellungen nach dem Synchronisieren an
+    await waitFor(async () => B.getByLabel('Mit Apple Kalender abgleichen').isChecked(), 'Apple-Status auf B aktualisiert', 10000);
+    const item = B.locator('.item.ext', { hasText: 'Konzert' });
+    await item.first().waitFor({ timeout: 10000 });
+    assert((await item.first().innerText()).includes('🍎'), 'kein 🍎');
+    await shot(B, 'apple2-mac-woche-extern');
+    await shot(A, 'apple2-iphone');
+    const moved = d1.blocks.find(b => b.id === ext.blockId);
+    return `Sport-Block ${blk.date} ${blk.start}–${blk.end} → ${moved ? `${moved.date} ${moved.start}–${moved.end} (${moved.status})` : 'neu verteilt'}`;
+  });
+
+  await step('Apple 3) Blöcke landen im Kalender „AllPlan“ (inkl. LOCATION/VALARM)', async () => {
+    // Weiterer Abgleich überträgt die nach dem Ausweichen geänderten Blöcke
+    await A.getByRole('button', { name: 'Jetzt mit Apple abgleichen' }).click();
+    await sleep(500);
+    await waitFor(async () => !(await A.getByRole('button', { name: 'Gleiche ab …' }).count()), 'Abgleich beendet', 30000);
+    await settled(A);
+    const d = await localData(A);
+    const cal = await fakeCal('AllPlan');
+    assert(cal, 'Kalender „AllPlan“ fehlt im Nachbau');
+    const byName = new Map(cal.objects.map(o => [o.name, o.data]));
+    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+    const sport = d.goals.find(g => g.title === 'Sport');
+    const planned = d.blocks.filter(b => b.status === 'planned' && b.date >= today);
+    const missing = planned.filter(b => !byName.has(`allplan-${b.id}.ics`));
+    assert(!missing.length, `${missing.length} geplante Blöcke fehlen im Kalender`);
+    const sportObjs = planned.filter(b => b.source.id === sport.id).map(b => byName.get(`allplan-${b.id}.ics`));
+    assert(sportObjs.length && sportObjs.every(t => t.includes('LOCATION:Fitnessstudio') && t.includes('BEGIN:VALARM') && t.includes('TRIGGER:-PT10M')),
+      'Sport-Termine ohne LOCATION/VALARM');
+    // Zeiten im Kalender entsprechen der (ausgewichenen) Planung
+    for (const b of planned) {
+      const t = byName.get(`allplan-${b.id}.ics`);
+      const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}${String(m % 60).padStart(2, '0')}00`;
+      assert(t.includes(`DTSTART;TZID=Europe/Berlin:${b.date.replace(/-/g, '')}T${hm(b.start)}`), `Block ${b.id}: Zeit im Kalender veraltet`);
+    }
+    return `${cal.objects.length} Termine im Kalender „AllPlan“, ${planned.length} geplante Blöcke ab heute`;
+  });
+
+  await step('Apple 4) AllPlan-Termin im Nachbau verschieben → Block in der App verschoben und fixiert (📌)', async () => {
+    const d = await localData(A);
+    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+    const sport = d.goals.find(g => g.title === 'Sport');
+    const b = d.blocks.filter(x => x.status === 'planned' && x.source.id === sport.id && x.date > today && !x.locked)
+      .sort((x, y) => (x.date + x.start).localeCompare(y.date + y.start))[0];
+    assert(b, 'kein verschiebbarer Sport-Block');
+    const cal = await fakeCal('AllPlan');
+    const obj = cal.objects.find(o => o.name === `allplan-${b.id}.ics`);
+    const ymd = b.date.replace(/-/g, '');
+    const newStart = 6 * 60 + 30;
+    const newEnd = newStart + (b.end - b.start);
+    const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}${String(m % 60).padStart(2, '0')}00`;
+    const edited = obj.data
+      .replace(/DTSTART;TZID=Europe\/Berlin:\d{8}T\d{6}/, `DTSTART;TZID=Europe/Berlin:${ymd}T${hm(newStart)}`)
+      .replace(/DTEND;TZID=Europe\/Berlin:\d{8}T\d{6}/, `DTEND;TZID=Europe/Berlin:${ymd}T${hm(newEnd)}`);
+    assert(edited !== obj.data, 'ICS konnte nicht geändert werden');
+    await fake('PUT', `/__fake/object?cal=AllPlan&name=${encodeURIComponent(obj.name)}`, edited);
+    await A.getByRole('button', { name: 'Jetzt mit Apple abgleichen' }).click();
+    const nb = await waitFor(async () => {
+      const x = (await localData(A)).blocks.find(y => y.id === b.id);
+      return x && x.start === newStart && x.locked && x;
+    }, 'Block verschoben und fixiert', 30000);
+    await settled(A);
+    assert(nb.date === b.date && nb.end === newEnd && nb.status === 'planned', JSON.stringify(nb));
+    // Planung lässt ihn dort (auch nach erneutem Synchronisieren)
+    await syncNow(A);
+    const again = (await localData(A)).blocks.find(y => y.id === b.id);
+    assert(again.start === newStart && again.locked, 'Block wurde wieder verschoben');
+    const sd = (await serverDoc()).data.blocks.find(y => y.id === b.id);
+    assert(sd.start === newStart && sd.locked, 'Server-Stand nicht verschoben');
+    // Sichtbar mit 📌 (Mac, Wochenansicht)
+    await syncNow(B);
+    const pin = B.locator('.item.block', { hasText: '📌' });
+    await pin.first().waitFor({ timeout: 10000 });
+    await shot(B, 'apple4-mac-fixiert');
+    return `${b.date} ${b.start}–${b.end} → ${newStart}–${newEnd}, locked`;
+  });
+
+  await step('Apple 5) ausgeschaltet: es passiert nichts', async () => {
+    await tab(A, '⚙');
+    await A.getByLabel('Mit Apple Kalender abgleichen').uncheck();
+    await waitFor(async () => !(await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json.enabled, 'ausgeschaltet');
+    assert(!(await A.getByRole('button', { name: 'Jetzt mit Apple abgleichen' }).count()), 'Knopf noch sichtbar');
+    // Nutzer ändert in Apple Kalender etwas → darf nicht ankommen
+    const cal = await fakeCal('AllPlan');
+    const obj = cal.objects[0];
+    await fake('PUT', `/__fake/object?cal=AllPlan&name=${encodeURIComponent(obj.name)}`, obj.data.replace(/SUMMARY:[^\r\n]*/, 'SUMMARY:geändert'));
+    const v0 = (await serverDoc()).version;
+    const n0 = await fakeLogLen();
+    const r = await api(WORKER, 'POST', '/api/apple/sync', {}, TOKEN);
+    assert(r.json.skipped === true && r.json.ok === false, JSON.stringify(r.json));
+    await fetch(`${WORKER}/cdn-cgi/local/scheduled`);
+    await sleep(800);
+    assert((await fakeLogLen()) === n0, 'Nachbau wurde trotzdem angefragt');
+    assert((await serverDoc()).version === v0, 'Dokument hat sich geändert');
+    await shot(A, 'apple5-aus');
+  });
+
+  await step('Apple 6) Modus „automatisch“: Cron gleicht ab', async () => {
+    await tab(A, '⚙');
+    await A.getByLabel('Mit Apple Kalender abgleichen').check();
+    await A.getByLabel('Automatisch (alle 15 min)').check();
+    await waitFor(async () => { const s = (await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json; return s.enabled && s.mode === 'auto'; }, 'auto');
+    const n0 = await fakeLogLen();
+    await fetch(`${WORKER}/cdn-cgi/local/scheduled`);
+    await waitFor(async () => (await fakeLogLen()) > n0, 'Cron fragt den Nachbau an', 15000);
+    const st = await waitFor(async () => { const s = (await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json; return s.lastError === null && s.lastSync && s; }, 'Status nach Cron');
+    return `lastSync ${st.lastSync}`;
+  });
+
+  if (VERBOSE) log('\nAnfragen A:', responses.A.join('\n'), '\nAnfragen B:', responses.B.join('\n'));
+  await browser.close();
+  log('\n================ Ergebnis ================');
+  for (const r of results) log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.note ? `  (${r.note})` : ''}`);
+  process.exit(results.every(r => r.ok) ? 0 : 1);
+})().catch(e => { console.error(e); process.exit(2); });

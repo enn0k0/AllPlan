@@ -4,6 +4,9 @@
  * - calendar-home-set als absolute URL mit :443
  * - Antworten im Stil von iCloud (Standard-Namespace ohne Präfix, Namespaces an einzelnen Elementen)
  * - MKCALENDAR, REPORT (calendar-query / calendar-multiget), PUT mit If-Match/If-None-Match, DELETE
+ *
+ * Mit `opts` lassen sich Einstieg und Partition auf andere Adressen legen (z. B. http://127.0.0.1:…), damit der
+ * Nachbau auch als echter HTTP-Server für den Ende-zu-Ende-Test laufen kann (server/test/e2e/fakeICloudServer.ts).
  */
 import type { HttpFn, HttpRequest, HttpResponse } from '../../src/caldav/client';
 import { children, NS, parseXml, textContent } from '../../src/caldav/xml';
@@ -12,6 +15,15 @@ export const USER = 'nutzer@icloud.com';
 export const PASS = 'abcd-efgh-ijkl-mnop';
 export const PARTITION = 'https://p42-caldav.icloud.com';
 export const HOME_PATH = '/123456789/calendars/';
+
+export interface FakeICloudOptions {
+  /** Einstieg (Origin) für current-user-principal, Standard https://caldav.icloud.com */
+  main?: string;
+  /** Origin der Partition, Standard https://p42-caldav.icloud.com */
+  partition?: string;
+  /** Wie die Partition in Weiterleitung und calendar-home-set erscheint, Standard „<partition>:443“ wie bei iCloud */
+  partitionAbs?: string;
+}
 
 interface Obj { etag: string; data: string }
 interface Cal { name: string; color?: string; comps: string[]; ctag: number; objects: Map<string, Obj> }
@@ -37,9 +49,20 @@ export class FakeICloud {
   served: string[] = [];
   /** Anzahl calendar-query-REPORTs. */
   queries = 0;
+  /** true: MKCALENDAR wirft wie in workerd einen TypeError (der echte HTTP-Server bekommt die Methode nie). */
+  mkcalendarUnsupported = false;
+  /** Antwort auf (erweitertes) MKCOL, z. B. 403, um einen Server ohne RFC 5689 nachzustellen. */
+  mkcolStatus = 201;
   private etagCounter = 1;
+  readonly mainHost: string;
+  readonly partitionHost: string;
+  readonly partitionAbs: string;
 
-  constructor() {
+  constructor(opts: FakeICloudOptions = {}) {
+    this.mainHost = new URL(opts.main ?? 'https://caldav.icloud.com').host;
+    const partition = opts.partition ?? PARTITION;
+    this.partitionHost = new URL(partition).host;
+    this.partitionAbs = opts.partitionAbs ?? `${partition}:443`;
     this.calendars.set(`${HOME_PATH}home/`, { name: 'Privat', color: '#1BADF8FF', comps: ['VEVENT'], ctag: 1, objects: new Map() });
     this.calendars.set(`${HOME_PATH}work/`, { name: 'Arbeit', color: '#FF2968FF', comps: ['VEVENT'], ctag: 1, objects: new Map() });
     this.calendars.set(`${HOME_PATH}tasks/`, { name: 'Erinnerungen', comps: ['VTODO'], ctag: 1, objects: new Map() });
@@ -78,22 +101,22 @@ export class FakeICloud {
       return resp(401, 'Unauthorized', { 'WWW-Authenticate': 'Basic realm="Apple"' });
     }
     // Hauptadresse: nur Principal-Discovery, Rest wird auf die Partition umgeleitet
-    if (url.host === 'caldav.icloud.com') {
+    if (url.host === this.mainHost) {
       if (req.method === 'PROPFIND' && url.pathname === '/') {
         return resp(207,
           '<?xml version="1.0" encoding="UTF-8"?>\n<multistatus xmlns="DAV:"><response><href>/</href><propstat><prop>' +
           '<current-user-principal><href>/123456789/principal/</href></current-user-principal>' +
           '</prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>');
       }
-      return resp(301, '', { Location: `${PARTITION}:443${url.pathname}` });
+      return resp(301, '', { Location: `${this.partitionAbs}${url.pathname}` });
     }
-    if (url.host !== 'p42-caldav.icloud.com') return resp(404);
+    if (url.host !== this.partitionHost) return resp(404);
     const path = url.pathname;
 
     if (req.method === 'PROPFIND' && path === '/123456789/principal/') {
       return resp(207,
         '<?xml version="1.0" encoding="UTF-8"?>\n<multistatus xmlns="DAV:"><response><href>/123456789/principal/</href>' +
-        '<propstat><prop><calendar-home-set xmlns="urn:ietf:params:xml:ns:caldav"><href xmlns="DAV:">https://p42-caldav.icloud.com:443/123456789/calendars/</href></calendar-home-set></prop>' +
+        `<propstat><prop><calendar-home-set xmlns="urn:ietf:params:xml:ns:caldav"><href xmlns="DAV:">${this.partitionAbs}/123456789/calendars/</href></calendar-home-set></prop>` +
         '<status>HTTP/1.1 200 OK</status></propstat></response></multistatus>');
     }
 
@@ -115,6 +138,18 @@ export class FakeICloud {
       return resp(207, body);
     }
 
+    // Wie workerd (Cloudflare Workers): fetch kennt die Methode MKCALENDAR nicht und wirft sofort
+    if (req.method === 'MKCALENDAR' && this.mkcalendarUnsupported) throw new TypeError('Invalid HTTP method string: MKCALENDAR');
+    // Erweitertes MKCOL (RFC 5689) mit resourcetype calendar
+    if (req.method === 'MKCOL') {
+      if (this.calendars.has(path)) return resp(405);
+      if (this.mkcolStatus !== 201) return resp(this.mkcolStatus);
+      const body = req.body ?? '';
+      if (!/<[a-z]+:calendar\/>/.test(body) || !/<[a-z]+:collection\/>/.test(body)) return resp(403);
+      const name = /<d:displayname>([^<]*)<\/d:displayname>/.exec(body)?.[1] ?? 'Neu';
+      this.calendars.set(path, { name, comps: ['VEVENT'], ctag: 1, objects: new Map() });
+      return resp(201);
+    }
     if (req.method === 'MKCALENDAR') {
       if (this.calendars.has(path)) return resp(405);
       const doc = parseXml(req.body ?? '');

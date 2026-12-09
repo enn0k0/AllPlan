@@ -4,7 +4,7 @@ import { kvGet, kvSet, kvDelete } from '../db';
 import type { Data, ExternalEvent } from '../types';
 import { todayIn } from '../time';
 import { mutateDoc, loadDoc } from '../doc';
-import { BudgetError, Calendar, CalDavClient, CalDavError, HttpFn, samePath } from '../caldav/client';
+import { BudgetError, Calendar, CalDavClient, CalDavError, HttpFn, ICLOUD_ROOT, samePath } from '../caldav/client';
 import { blockUid } from '../ics/generate';
 import { applyPatches, buildDesired, diffWrite, Mapping, RemoteObject, ReverseResult, reverse } from './plan';
 import { compareEvents, DEFAULT_PARSE_BUDGET, pathKey, READ_STATE_KEY, readCalendars } from './read';
@@ -25,14 +25,41 @@ export const K = {
   /** ctag des Kalenders „AllPlan“ nach einem Lauf ohne eigene Schreibzugriffe → Rückrichtung überspringbar. */
   allplanCtag: 'apple_allplan_ctag',
   lock: 'apple_lock',
+  /** Einstellungen { enabled, mode } (POST /api/apple/settings). */
+  settings: 'apple_settings',
 } as const;
+
+export type AppleMode = 'auto' | 'manual';
+
+export interface AppleSettings {
+  enabled: boolean;
+  mode: AppleMode;
+}
+
+export const DEFAULT_APPLE_SETTINGS: AppleSettings = { enabled: false, mode: 'auto' };
+
+export async function loadAppleSettings(db: Db): Promise<AppleSettings> {
+  const s = await kvGet<Partial<AppleSettings>>(db, K.settings);
+  return {
+    enabled: typeof s?.enabled === 'boolean' ? s.enabled : DEFAULT_APPLE_SETTINGS.enabled,
+    mode: s?.mode === 'manual' || s?.mode === 'auto' ? s.mode : DEFAULT_APPLE_SETTINGS.mode,
+  };
+}
+
+/** Lesefortschritt: schon ausgewertete und gesamte Termine (CalDAV-Ressourcen) der gelesenen Kalender. */
+export interface SyncProgress {
+  done: number;
+  total: number;
+}
 
 export interface SyncSummary {
   ok: boolean;
   startedAt: string;
   finishedAt?: string;
   error?: string;
-  skipped?: string;
+  /** true, wenn der Lauf nichts getan hat; der Grund steht in `message` (bzw. bei `ok: false` in `error`). */
+  skipped?: boolean;
+  message?: string;
   calendarsRead: number;
   externalEvents: number;
   externalChanged: boolean;
@@ -52,8 +79,8 @@ export interface SyncSummary {
   /** Lesen: Termine der gewählten Kalender insgesamt und davon noch nicht (vollständig) ausgewertet. */
   readTotal: number;
   readPending: number;
-  /** z. B. „Abgleich läuft noch (120 von 340)“, solange der Lesecache noch nicht vollständig ist. */
-  progress?: string;
+  /** Nur solange der Lesecache noch nicht vollständig ist, z. B. { done: 120, total: 340 }. */
+  progress?: SyncProgress;
   docVersion?: number;
   requests: number;
   warnings: string[];
@@ -69,6 +96,8 @@ export interface SyncDeps {
   budget?: number;
   /** Rechenbudget für das Auswerten von Terminen je Lauf (PARSE_BUDGET). */
   parseBudget?: number;
+  /** Einstieg für die Discovery (nur Entwicklung: APPLE_CALDAV_URL), Standard https://caldav.icloud.com/. */
+  root?: string;
 }
 
 export interface StoredStatus {
@@ -76,6 +105,8 @@ export interface StoredStatus {
   lastSuccess?: string;
   lastError?: string | null;
   summary?: SyncSummary;
+  /** Lesefortschritt des letzten Laufs, der bis zum Lesen kam; bleibt über Fehlläufe hinweg erhalten. */
+  progress?: SyncProgress | null;
 }
 
 async function loadMappings(db: Db): Promise<Mapping[]> {
@@ -143,7 +174,7 @@ function sameEvents(a: ExternalEvent[], b: ExternalEvent[], bJson: string): bool
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Kalenderliste holen; bei veraltetem calendar-home-set (404/401 o. Ä.) neu entdecken. */
-async function calendarsWithDiscovery(db: Db, client: CalDavClient): Promise<{ home: string; calendars: Calendar[] }> {
+async function calendarsWithDiscovery(db: Db, client: CalDavClient, root: string): Promise<{ home: string; calendars: Calendar[] }> {
   let home = await kvGet<string>(db, K.home);
   if (home) {
     try {
@@ -153,7 +184,7 @@ async function calendarsWithDiscovery(db: Db, client: CalDavClient): Promise<{ h
       await kvDelete(db, K.home);
     }
   }
-  home = (await client.discover()).home;
+  home = (await client.discover(root)).home;
   await kvSet(db, K.home, home);
   return { home, calendars: await client.listCalendars(home) };
 }
@@ -178,13 +209,15 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
 
   const lock = await kvGet<number>(db, K.lock);
   if (lock && now - lock < LOCK_MS) {
-    summary.skipped = 'Ein Abgleich läuft bereits.';
+    summary.skipped = true;
+    summary.message = 'Ein Abgleich läuft bereits.';
     summary.ok = true;
     return summary;
   }
   await kvSet(db, K.lock, now);
 
   let client: CalDavClient | undefined;
+  let readDone = false;
   try {
     if (!deps.appleId || !deps.applePassword) {
       throw new Error('APPLE_ID und APPLE_APP_PASSWORD sind nicht gesetzt (wrangler secret put …).');
@@ -193,7 +226,7 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
     const today = todayIn(tz, now);
 
     // 1) Kalender entdecken, „AllPlan“ finden oder anlegen
-    const { home, calendars } = await calendarsWithDiscovery(db, client);
+    const { home, calendars } = await calendarsWithDiscovery(db, client, deps.root ?? ICLOUD_ROOT);
     let allplanUrl = await kvGet<string>(db, K.allplan);
     let allplan = allplanUrl ? calendars.find(c => samePath(c.url, allplanUrl!)) : undefined;
     if (!allplan) allplan = calendars.find(c => c.name === ALLPLAN_CALENDAR_NAME && c.components.includes('VEVENT'));
@@ -212,7 +245,8 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
 
     const doc = await loadDoc(db);
     if (!doc.data) {
-      summary.skipped = 'Noch kein Datendokument gespeichert – die App muss zuerst einmal synchronisieren.';
+      summary.skipped = true;
+      summary.message = 'Noch kein Datendokument gespeichert – die App muss zuerst einmal synchronisieren.';
       summary.ok = true;
       return summary;
     }
@@ -245,8 +279,9 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
     summary.readTotal = read.total;
     summary.readPending = read.pending;
     if (read.pending > 0 || !read.complete) {
-      summary.progress = `Abgleich läuft noch (${Math.max(0, read.total - read.pending)} von ${read.total})`;
+      summary.progress = { done: Math.max(0, read.total - read.pending), total: read.total };
     }
+    readDone = true;
     const external = read.external;
 
     // 4) Datendokument aktualisieren (Patches aus der Rückrichtung + external) – nur wenn es etwas zu tun gibt
@@ -345,6 +380,7 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
         lastSuccess: summary.ok ? summary.startedAt : prev.lastSuccess,
         lastError: summary.ok ? null : summary.error,
         summary,
+        progress: readDone ? summary.progress ?? null : prev.progress ?? null,
       };
       await kvSet(db, K.status, status);
       await kvDelete(db, K.lock);

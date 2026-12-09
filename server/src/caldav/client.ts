@@ -191,16 +191,36 @@ export class CalDavClient {
   }
 
   /** Legt einen Kalender an (MKCALENDAR). */
+  /**
+   * Legt einen Kalender an. Zuerst mit MKCALENDAR (RFC 4791). Die Workers-Laufzeit (workerd) lehnt diese Methode
+   * aber schon im `fetch` ab („Invalid HTTP method string: MKCALENDAR“) – dann per erweitertem MKCOL (RFC 5689)
+   * mit `resourcetype` calendar, was CalDAV-Server (auch Apples CalendarServer) ebenfalls verstehen.
+   */
   async mkcalendar(url: string, name: string, color?: string): Promise<void> {
-    const body =
-      `${XML_HEAD}<c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:ic="http://apple.com/ns/ical/"><d:set><d:prop>` +
+    const props =
       `<d:displayname>${escapeXml(name)}</d:displayname>` +
       (color ? `<ic:calendar-color>${escapeXml(color)}</ic:calendar-color>` : '') +
-      '<c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>' +
-      '</d:prop></d:set></c:mkcalendar>';
-    const { res } = await this.request('MKCALENDAR', url, { body });
+      '<c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>';
+    const ns = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:ic="http://apple.com/ns/ical/"';
+    let method = 'MKCALENDAR';
+    let res: HttpResponse;
+    try {
+      ({ res } = await this.request(method, url, { body: `${XML_HEAD}<c:mkcalendar ${ns}><d:set><d:prop>${props}</d:prop></d:set></c:mkcalendar>` }));
+    } catch (e) {
+      if (!(e instanceof TypeError) || !/method/i.test(e.message)) throw e;
+      method = 'MKCOL';
+      ({ res } = await this.request(method, url, {
+        body: `${XML_HEAD}<d:mkcol ${ns}><d:set><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>${props}</d:prop></d:set></d:mkcol>`,
+      }));
+    }
     const text = await res.text();
-    if (res.status !== 201 && res.status !== 200) throw errorFor(res.status, 'MKCALENDAR', url, text);
+    if (res.status !== 201 && res.status !== 200) {
+      const err = errorFor(res.status, method, url, text);
+      if (res.status !== 401) {
+        throw new CalDavError(`${err.message} – Kalender „${name}“ konnte nicht angelegt werden. Bitte in Apple Kalender (iCloud) einen Kalender „${name}“ anlegen; der Abgleich verwendet ihn dann.`, res.status, url);
+      }
+      throw err;
+    }
   }
 
   /**

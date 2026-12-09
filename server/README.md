@@ -7,7 +7,8 @@ Dieser Ordner enthält das Backend für AllPlan. Es
    - deine geplanten Blöcke erscheinen in einem eigenen Kalender **„AllPlan“** – inklusive Ort, Notizen und Erinnerungen,
    - Termine aus deinen ausgewählten iCloud-Kalendern werden als feste Termine in AllPlan sichtbar,
    - verschiebst oder löschst du einen AllPlan-Termin in Apple Kalender, übernimmt AllPlan das,
-3. gleicht sich alle 15 Minuten automatisch mit iCloud ab.
+3. gleicht sich – wenn du es in der App einschaltest – alle 15 Minuten automatisch (oder nur auf Knopfdruck) mit
+   iCloud ab.
 
 Es läuft im **kostenlosen Tarif** von Cloudflare und ist für **eine Person** gedacht.
 
@@ -124,16 +125,21 @@ https://allplan-api.<dein-name>.workers.dev
 Kurzer Test (sollte `{"error":"Nicht angemeldet."}` liefern):
 
 ```bash
-curl https://allplan-api.<dein-name>.workers.dev/api/data
+curl https://allplan-api.<dein-name>.workers.dev/api/docs/planner
 ```
 
 ## Schritt 7: Erster Abgleich
 
 1. In der App mit `APP_PASSWORD` anmelden und einmal synchronisieren (damit ein Datendokument auf dem Server liegt).
-2. In der App unter „Apple Kalender“ den Abgleich auslösen – dabei wird der Kalender **„AllPlan“** in iCloud angelegt.
-3. Auswählen, welche deiner iCloud-Kalender als feste Termine gelesen werden sollen.
+2. In der App unter „Apple Kalender“ **„Mit Apple Kalender abgleichen“** einschalten (Standard: aus) und
+   „Automatisch (alle 15 min)“ oder „Nur auf Knopfdruck“ wählen.
+3. „Jetzt mit Apple abgleichen“ – dabei wird der Kalender **„AllPlan“** in iCloud angelegt.
+4. Auswählen, welche deiner iCloud-Kalender als feste Termine gelesen werden sollen, und erneut abgleichen.
 
-Ab dann läuft der Abgleich automatisch alle 15 Minuten.
+Im Modus „automatisch“ läuft der Abgleich ab dann alle 15 Minuten; ausgeschaltet fragt der Server iCloud gar nicht an.
+
+> Lässt sich der Kalender „AllPlan“ nicht anlegen (Meldung „… konnte nicht angelegt werden“), lege ihn in Apple
+> Kalender selbst an (iCloud, Name genau `AllPlan`) – der Abgleich findet und benutzt ihn dann.
 
 Ohne fertige App kannst du den Server auch per `curl` bedienen – siehe [CLIENT_CONTRACT.md](CLIENT_CONTRACT.md).
 
@@ -187,7 +193,7 @@ sprengen. Deshalb arbeitet der Abgleich **inkrementell**:
   ausgewählten großen Kalenders) **verteilt sich daher auf mehrere Läufe** – bei 300 Terminen und 40 Serien etwa
   10–15 Läufe, mit dem Cron (alle 15 Minuten) also ein paar Stunden; mit „Jetzt abgleichen“ in der App geht es
   schneller. Bis dahin zeigt der Status „Abgleich läuft noch (x von y)“, und die schon ausgewerteten Termine sind
-  bereits sichtbar.
+  bereits sichtbar (`progress: { done, total }` in `GET /api/apple/status`).
 - Serien werden etwa alle zwei Monate aus der gespeicherten (gekürzten) Fassung nachgerechnet, wenn das
   Lesefenster über ihren Horizont hinauswandert – ohne erneuten Download, aber ebenfalls im Budget.
 - Auch die Gegenrichtung ist sparsam: Für den Kalender „AllPlan“ werden zuerst nur ETags geprüft (und gar nichts,
@@ -240,7 +246,54 @@ npm test            # vitest (ICS, RRULE, XML, Diff, Rückrichtung, Auth, Versio
 npm run typecheck   # tsc für src/ und test/
 npx wrangler dev    # lokal; Secrets dafür in server/.dev.vars (nicht einchecken!)
 npm run migrate:local
+npm run e2e         # Ende-zu-Ende-Test mit Browser und nachgebautem iCloud (siehe „Lokal testen“)
 ```
+
+### Lokal testen
+
+**Alles automatisch** (frische lokale Datenbanken, Nachbau, zwei Worker, App, Playwright):
+
+```bash
+cd server
+npm run e2e                       # baut die App, startet alles, führt test/e2e/e2e.cjs aus, beendet alles
+SHOTS=/tmp/shots npm run e2e      # zusätzlich Screenshots
+E2E_SERVE=1 npm run e2e           # nur starten und laufen lassen (zum Ausprobieren im Browser), Strg+C beendet
+```
+
+Voraussetzung: `npm install` im Hauptordner und in `server/`, Playwright mit Chromium (`require('playwright')`).
+Der Ablauf meldet je Schritt PASS/FAIL: zwei Geräte („iPhone“ und „Mac“) anmelden und Daten übernehmen,
+Ziel anlegen, gleichzeitige Änderungen (409 + Zusammenführung), offline ändern, falsches Passwort, Apple ohne
+Secrets; dann gegen den Nachbau: ausgeschaltet passiert nichts, einschalten + manuell, Kalender wählen, externe
+Termine (🍎) und Ausweichen der Planung, Blöcke mit `LOCATION`/`VALARM` im Kalender „AllPlan“, in Apple
+verschobener Block wird verschoben und fixiert (📌), Cron im Modus „automatisch“.
+
+**Von Hand**, in vier Terminals:
+
+```bash
+# 1) Nachgebautes iCloud auf 127.0.0.1:8790 (Einstieg) und :8791 (Partition)
+cd server && npm run e2e:icloud
+
+# 2) Worker: server/.dev.vars anlegen (steht in .gitignore, nur lokal!)
+cat > server/.dev.vars <<'EOF'
+APP_PASSWORD=lokal-geheim
+APPLE_ID=nutzer@icloud.com
+APPLE_APP_PASSWORD=abcd-efgh-ijkl-mnop
+APPLE_CALDAV_URL=http://127.0.0.1:8790/
+EOF
+cd server && npx wrangler d1 migrations apply allplan --local && npx wrangler dev --local
+
+# 3) App
+npm run build && npx vite preview          # http://localhost:4173 (steht in ALLOWED_ORIGINS)
+
+# 4) Im Browser: ⚙ → Server-Adresse http://127.0.0.1:8787, Passwort lokal-geheim
+```
+
+`APPLE_CALDAV_URL` ist **nur für die Entwicklung** gedacht (Standard `https://caldav.icloud.com/`) und darf in
+Produktion nicht gesetzt werden. Der Nachbau lässt sich steuern: `GET /__fake/calendars` (alle Kalender und
+Termine), `PUT /__fake/object?cal=Privat&name=x.ics` mit ICS im Body (Termin anlegen/ändern wie in Apple
+Kalender), `DELETE /__fake/object?…`, `GET /__fake/log`. Einen Cron-Lauf löst
+`curl http://127.0.0.1:8787/cdn-cgi/local/scheduled` aus. Ohne Apple-Zeilen in `.dev.vars` zeigt die App
+„Eingerichtet: nein“.
 
 Aufbau:
 
@@ -248,16 +301,17 @@ Aufbau:
 | --- | --- |
 | `src/index.ts` | Router, CORS, API-Routen, Cron-Handler |
 | `src/auth.ts` | Passwortvergleich, Sitzungen, Rate-Limit |
-| `src/doc.ts` | Datendokument mit Version (optimistische Sperre) |
+| `src/doc.ts` | benannte Dokumente mit Version (optimistische Sperre) |
 | `src/caldav/xml.ts` | XML-Parser mit Namespaces, Multistatus |
-| `src/caldav/client.ts` | CalDAV-Client (Discovery, REPORT, PUT, DELETE, MKCALENDAR) hinter austauschbarem `HttpFn` |
+| `src/caldav/client.ts` | CalDAV-Client (Discovery, REPORT, PUT, DELETE, MKCALENDAR bzw. erweitertes MKCOL) hinter austauschbarem `HttpFn` |
 | `src/ics/parse.ts` | iCalendar-Parser |
 | `src/ics/events.ts` | Zeitzonen, RRULE, EXDATE, Overrides → `ExternalEvent` |
 | `src/ics/generate.ts` | VEVENT-Erzeugung für Blöcke (VTIMEZONE, VALARM, Faltung) |
 | `src/apple/plan.ts` | reine Logik: Diff, Rückrichtung |
 | `src/apple/read.ts` | inkrementelles Lesen: Cache je Termin, ETag-Liste, Rechenbudget, Horizont |
 | `src/apple/sync.ts` | Ablauf eines Abgleichs |
-| `migrations/` | D1-Schema |
+| `migrations/` | D1-Schema (`0003`: Tabelle `docs`, bisheriger Datenstand → `planner`) |
+| `test/e2e/` | Ende-zu-Ende-Test: Nachbau als HTTP-Server, Start-Skript, Playwright-Ablauf |
 
 Die Tests verwenden als D1-Ersatz echtes SQLite (`node:sqlite`) mit denselben Migrationen und einen
 nachgebauten iCloud-CalDAV-Server (`test/helpers/fakeICloud.ts`).

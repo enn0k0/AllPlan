@@ -86,14 +86,18 @@ const byId = (ev: ExternalEvent[]) => [...ev].sort((a, b) => (a.id < b.id ? -1 :
 
 describe('Inkrementeller Abgleich', () => {
   it('erster Abgleich verteilt sich auf mehrere Läufe und ist danach vollständig', async () => {
-    const { icloud, start, untilComplete, external, reference } = setup({ parseBudget: 30 });
+    const { icloud, start, untilComplete, external, reference, db } = setup({ parseBudget: 30 });
     for (let i = 0; i < 80; i++) icloud.setObject(PRIVAT, `s${i}.ics`, single(`s${i}`, (i % 56) - 5, 8 + (i % 8)));
     for (let i = 0; i < 6; i++) icloud.setObject(PRIVAT, `r${i}.ics`, series(`r${i}`, i % 2 ? 'FREQ=WEEKLY;BYDAY=MO,WE' : 'FREQ=WEEKLY;BYDAY=TU'));
     await start();
 
     const runs = await untilComplete();
     expect(runs.length).toBeGreaterThan(3);
-    expect(runs[0].progress).toMatch(/^Abgleich läuft noch \(\d+ von 86\)$/);
+    expect(runs[0].progress).toEqual({ done: expect.any(Number), total: 86 });
+    expect(runs[0].progress!.done).toBeLessThan(86);
+    // Fortschritt wird über Läufe hinweg im Status gespeichert und am Ende gelöscht
+    const st = await kvGet<{ progress: unknown }>(db, K.status);
+    expect(st!.progress).toBeNull();
     expect(runs[0].readTotal).toBe(86);
     // Kein Lauf überschreitet das Budget um mehr als eine Ressource (größte Serie: 2 × wöchentlich ≈ 37)
     for (const r of runs) expect(r.parseWork).toBeLessThanOrEqual(30 + 40);
@@ -104,6 +108,20 @@ describe('Inkrementeller Abgleich', () => {
     expect(runs[0].externalEvents).toBeGreaterThan(0);
     expect(runs[0].externalEvents).toBeLessThan(runs[runs.length - 1].externalEvents);
     expect(byId(await external())).toEqual(byId(await reference()));
+  });
+
+  it('Fortschritt bleibt über einen fehlgeschlagenen Lauf hinweg im Status erhalten', async () => {
+    const { icloud, start, sync, db } = setup({ parseBudget: 10 });
+    for (let i = 0; i < 40; i++) icloud.setObject(PRIVAT, `s${i}.ics`, single(`s${i}`, i % 20));
+    await start();
+    const s1 = await sync();
+    expect(s1.progress).toEqual({ done: expect.any(Number), total: 40 });
+    expect((await kvGet<{ progress: unknown }>(db, K.status))!.progress).toEqual(s1.progress);
+    icloud.password = 'anders'; // iCloud lehnt ab → Lauf scheitert vor dem Lesen
+    expect((await sync()).ok).toBe(false);
+    const st = (await kvGet<{ progress: unknown; lastError: string }>(db, K.status))!;
+    expect(st.lastError).toContain('401');
+    expect(st.progress).toEqual(s1.progress);
   });
 
   it('danach: nur geänderte Termine werden geholt und ausgewertet; Gelöschtes verschwindet; Neues kommt dazu', async () => {

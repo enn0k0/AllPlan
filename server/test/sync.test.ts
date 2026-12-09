@@ -33,7 +33,8 @@ describe('Apple-Abgleich (gegen nachgebautes iCloud)', () => {
     const { sync, icloud, db } = setup();
     const s = await sync();
     expect(s.ok).toBe(true);
-    expect(s.skipped).toContain('Datendokument');
+    expect(s.skipped).toBe(true);
+    expect(s.message).toContain('Datendokument');
     expect(icloud.findCalendar('AllPlan')).toBeDefined();
     expect(await kvGet(db, K.home)).toBe(`${PARTITION}${HOME_PATH}`);
     // Weiterleitung von caldav.icloud.com auf die Partition – Authorization blieb erhalten (sonst 401)
@@ -175,9 +176,32 @@ describe('Apple-Abgleich (gegen nachgebautes iCloud)', () => {
   it('gleichzeitiger Lauf wird übersprungen', async () => {
     const { sync, db } = setup();
     await kvSet(db, K.lock, NOW - 1000);
-    expect((await sync()).skipped).toContain('läuft bereits');
+    expect(await sync()).toMatchObject({ ok: true, skipped: true, message: 'Ein Abgleich läuft bereits.' });
     await kvSet(db, K.lock, NOW - 10 * 60_000); // alte Sperre verfällt
-    expect((await sync()).skipped).not.toBe('Ein Abgleich läuft bereits.');
+    expect((await sync()).message).not.toBe('Ein Abgleich läuft bereits.');
+  });
+
+  it('Workers-Laufzeit kennt MKCALENDAR nicht → Kalender „AllPlan“ per erweitertem MKCOL', async () => {
+    const { sync, icloud, db } = setup();
+    icloud.mkcalendarUnsupported = true;
+    await saveDoc(db, 0, sampleData());
+    const s = await sync();
+    expect(s.ok, s.error).toBe(true);
+    expect(s.created).toBe(2);
+    expect(icloud.count('MKCOL')).toBe(1);
+    expect(icloud.findCalendar('AllPlan')![1].objects.size).toBe(2);
+  });
+
+  it('kann der Server keinen Kalender anlegen: verständliche Meldung, Kalender selbst anlegen', async () => {
+    const { sync, icloud } = setup();
+    icloud.mkcalendarUnsupported = true;
+    icloud.mkcolStatus = 403;
+    const s = await sync();
+    expect(s.ok).toBe(false);
+    expect(s.error).toContain('„AllPlan“ anlegen');
+    // Danach legt der Nutzer ihn selbst an → wird gefunden
+    icloud.calendars.set(`${HOME_PATH}selbst/`, { name: 'AllPlan', comps: ['VEVENT'], ctag: 1, objects: new Map() });
+    expect((await sync()).ok).toBe(true);
   });
 
   it('vorhandener Kalender „AllPlan“ wird wiederverwendet; verschwundenes home-set wird neu entdeckt', async () => {
