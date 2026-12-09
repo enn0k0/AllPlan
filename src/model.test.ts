@@ -102,7 +102,7 @@ describe('archiveOld', () => {
     });
     const a = archiveOld(d, today);
     expect(a.blocks.map(b => b.weekStart)).toEqual([cutoff]);
-    expect(a.history).toEqual([
+    expect(a.history.map(({ counted: _c, ...w }) => w)).toEqual([
       { weekStart: old1, goals: { g: { done: 2, target: 3, minutes: 120 } }, tasks: {} },
       { weekStart: old2, goals: { g: { done: 3, target: 3, minutes: 180 }, p: { done: 1.5, target: 2, minutes: 90 } }, tasks: { t: 45, weg: 30 } },
     ]);
@@ -114,7 +114,8 @@ describe('archiveOld', () => {
   it('nachträglich auftauchende Blöcke einer archivierten Woche werden zusammengeführt', () => {
     const a = archiveOld(data({ goals: [goal()], blocks: blocks(old1, 1) }), today);
     const b = archiveOld({ ...a, blocks: blocks(old1, 2) }, today);
-    expect(b.history).toEqual([{ weekStart: old1, goals: { g: { done: 3, target: 3, minutes: 180 } }, tasks: {} }]);
+    expect(b.history).toEqual([{ weekStart: old1, goals: { g: { done: 3, target: 3, minutes: 180 } }, tasks: {}, counted: expect.any(Array) }]);
+    expect(b.history[0].counted).toHaveLength(3);
   });
 
   it('effektives Ziel bei Urlaub und Übertrag aus archivierter Vorwoche', () => {
@@ -364,6 +365,8 @@ describe('stabile Block-IDs', () => {
 describe('summarizeWeek', () => {
   it('nur Ziele mit Blöcken; gelöschte Ziele fehlen', () => {
     const d = data({ goals: [goal(), goal({ id: 'leer' })], blocks: [...blocks(WS, 1), blk({ weekStart: WS, source: { type: 'goal', id: 'weg' } })] });
-    expect(summarizeWeek(d, WS)).toEqual({ weekStart: WS, goals: { g: { done: 1, target: 3, minutes: 60 } }, tasks: {} });
+    const { counted, ...sum } = summarizeWeek(d, WS);
+    expect(sum).toEqual({ weekStart: WS, goals: { g: { done: 1, target: 3, minutes: 60 } }, tasks: {} });
+    expect(counted).toHaveLength(2); // erledigte Blöcke inkl. des gelöschten Ziels
   });
 });

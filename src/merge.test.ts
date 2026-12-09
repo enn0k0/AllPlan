@@ -83,10 +83,10 @@ describe('mergeData', () => {
   });
 
   it('erkennt beliebige id-Arrays generisch (z. B. absences, neue Felder)', () => {
-    const base = { ...doc(), history: [{ id: 'h1', v: 1 }] };
-    const local = { ...base, history: [...base.history, { id: 'h2', v: 2 }] };
-    const remote = { ...base, history: [{ id: 'h1', v: 9 }] };
-    expect((mergeData(base, local, remote)).history).toEqual([{ id: 'h1', v: 9 }, { id: 'h2', v: 2 }]);
+    const base = { ...doc(), notes2: [{ id: 'h1', v: 1 }] };
+    const local = { ...base, notes2: [...base.notes2, { id: 'h2', v: 2 }] };
+    const remote = { ...base, notes2: [{ id: 'h1', v: 9 }] };
+    expect((mergeData(base, local, remote)).notes2).toEqual([{ id: 'h1', v: 9 }, { id: 'h2', v: 2 }]);
   });
 
   it('external kommt immer vom Server', () => {

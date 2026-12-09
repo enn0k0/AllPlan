@@ -28,10 +28,11 @@ export function summarizeWeek(data: Data, ws: string): WeekSummary {
   const tasks: WeekSummary['tasks'] = {};
   for (const b of wb)
     if (b.source.type === 'task' && b.status === 'done') tasks[b.source.id] = (tasks[b.source.id] ?? 0) + b.end - b.start;
-  return { weekStart: ws, goals, tasks };
+  const counted = wb.filter(b => b.status === 'done').map(b => b.id).sort();
+  return { weekStart: ws, goals, tasks, ...(counted.length ? { counted } : {}) };
 }
 
-/** Führt eine neue Zusammenfassung mit einer bereits vorhandenen derselben Woche zusammen (z. B. nach einem Abgleich). */
+/** Addiert eine Zusammenfassung neu hinzugekommener Blöcke zu einer bereits vorhandenen derselben Woche. */
 function mergeSummary(a: WeekSummary, b: WeekSummary): WeekSummary {
   const goals = { ...a.goals };
   for (const [id, g] of Object.entries(b.goals)) {
@@ -40,7 +41,8 @@ function mergeSummary(a: WeekSummary, b: WeekSummary): WeekSummary {
   }
   const tasks = { ...a.tasks };
   for (const [id, m] of Object.entries(b.tasks)) tasks[id] = (tasks[id] ?? 0) + m;
-  return { weekStart: a.weekStart, goals, tasks };
+  const counted = [...new Set([...(a.counted ?? []), ...(b.counted ?? [])])].sort();
+  return { weekStart: a.weekStart, goals, tasks, ...(counted.length ? { counted } : {}) };
 }
 
 /**
@@ -57,7 +59,14 @@ export function archiveOld(data: Data, today: string): Data {
     const sum = summarizeWeek(d, ws);
     const history = d.history ?? [];
     const old = history.find(w => w.weekStart === ws);
-    const next = old ? history.map(w => (w === old ? mergeSummary(old, sum) : w)) : [...history, sum];
+    // Schon archivierte Woche (z. B. Blöcke kamen per Sync zurück): nur erledigte Blöcke addieren, die noch nicht
+    // gezählt wurden – sonst würden erledigte Stunden doppelt gezählt.
+    let next = [...history, sum];
+    if (old) {
+      const seen = new Set(old.counted ?? []);
+      const fresh = d.blocks.filter(b => b.weekStart === ws && b.status === 'done' && !seen.has(b.id));
+      next = fresh.length ? history.map(w => (w === old ? mergeSummary(old, summarizeWeek({ ...d, blocks: fresh }, ws)) : w)) : history;
+    }
     d = { ...d, history: next.sort((a, b) => a.weekStart.localeCompare(b.weekStart)), blocks: d.blocks.filter(b => b.weekStart !== ws) };
   }
   return d;

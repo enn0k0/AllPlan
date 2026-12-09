@@ -10,6 +10,7 @@
  *   und die Detailfelder (Änderungen aus Apple Kalender), sonst – und bei allen anderen Arten – lokal.
  *   Gelöscht auf der einen und geändert auf der anderen Seite: Der geänderte Eintrag bleibt erhalten.
  * - `external` kommt immer vom Server.
+ * - `history` (Wochen-Zusammenfassungen): Vereinigung beider Seiten je Woche.
  * - `settings`: feldweise, bei Konflikt lokal.
  * - Alle anderen Felder: lokal, außer nur der Server hat geändert.
  */
@@ -117,6 +118,14 @@ function mergeById(kind: string, base: Obj[], local: Obj[], remote: Obj[]): Obj[
  * Drei-Wege-Zusammenführung. `base` ist der letzte mit dem Server abgestimmte Stand (oder null, wenn es
  * keinen gibt – dann gilt alles als auf beiden Seiten neu).
  */
+/** Wochen-Zusammenfassungen beider Seiten vereinen (je Woche eine; bei beiden vorhanden: lokale). */
+function mergeHistory(l: unknown, r: unknown): Obj[] {
+  const byWeek = new Map<string, Obj>();
+  for (const w of [...(Array.isArray(r) ? r : []), ...(Array.isArray(l) ? l : [])])
+    if (isObj(w) && typeof w.weekStart === 'string') byWeek.set(w.weekStart, w);
+  return [...byWeek.values()].sort((a, b) => String(a.weekStart).localeCompare(String(b.weekStart)));
+}
+
 export function mergeData<T>(base: T | null | undefined, local: T, remote: T): T {
   const B = (isObj(base) ? base : {}) as Obj;
   const L = local as unknown as Obj, R = remote as unknown as Obj;
@@ -127,6 +136,7 @@ export function mergeData<T>(base: T | null | undefined, local: T, remote: T): T
     const b = B[k], l = L[k], r = R[k];
     let v: unknown;
     if (SERVER_OWNED_KEYS.includes(k)) v = r;
+    else if (k === 'history' && (Array.isArray(l) || Array.isArray(r))) v = mergeHistory(l, r);
     else if ((l === undefined || isIdArray(l)) && (r === undefined || isIdArray(r)) && (b === undefined || isIdArray(b)) && (l !== undefined || r !== undefined) && (Array.isArray(l) || Array.isArray(r))) {
       v = mergeById(k, (b as Obj[]) ?? [], (l as Obj[]) ?? [], (r as Obj[]) ?? []);
     } else if (k === 'settings' && isObj(l) && isObj(r)) {

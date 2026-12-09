@@ -146,6 +146,8 @@ export interface WeekSummary {
    * das effektive Ziel der Woche (effectiveTarget, z. B. bei Urlaub gekürzt) und die erledigten Minuten.
    */
   goals: Record<ID, { done: number; target: number; minutes: number }>;
+  /** IDs der bereits gezählten erledigten Blöcke (verhindert doppeltes Zählen, wenn Blöcke per Sync zurückkommen). */
+  counted?: ID[];
   /** Je Aufgabe: erledigte Minuten (nur Aufgaben mit erledigten Blöcken). */
   tasks: Record<ID, number>;
 }
