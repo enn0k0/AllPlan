@@ -2,6 +2,7 @@ import { ComponentProps } from 'react';
 import { addDays, fmtDay, parseISODate, weekStartOf } from './time';
 import { WeekView, weekLabel } from './WeekView';
 import { addMonths, monthLabel } from './calgrid';
+import { ChevronLeft, ChevronRight } from './icons';
 
 export type CalView = 'day' | 'week' | 'month' | 'year';
 const VIEWS: [CalView, string, string][] = [['day', 'Tag', 'T'], ['week', 'Woche', 'W'], ['month', 'Monat', 'M'], ['year', 'Jahr', 'J']];
@@ -24,6 +25,10 @@ interface NavProps {
   ws: string;
   setWs: (ws: string) => void;
   today: string;
+  /** „Heute“: springt zur Tagesansicht von heute (Handy quer: Woche) und scrollt zur aktuellen Stunde */
+  onToday: () => void;
+  /** Handy quer: „Tag“ nicht anbieten (dort wird immer die Woche gezeigt) */
+  noDay?: boolean;
 }
 
 /** Vor/Zurück je Ansicht: Tag, Woche, Monat oder Jahr. Liefert den neuen angezeigten Tag. */
@@ -37,7 +42,7 @@ export function stepDay(view: CalView, day: string, dir: -1 | 1) {
  * Umschalter „Tag | Woche | Monat | Jahr“ plus Vor/Zurück/Heute. Hält Tag und Woche (ws) synchron.
  * `view` ist die tatsächlich angezeigte Ansicht (Handy quer: Woche statt Tag).
  */
-export function CalendarNav({ view, setView, day, setDay, ws, setWs, today }: NavProps) {
+export function CalendarNav({ view, setView, day, setDay, ws, setWs, today, onToday, noDay }: NavProps) {
   const goDay = (d: string) => { setDay(d); setWs(weekStartOf(d)); };
   const step = (dir: -1 | 1) => {
     if (view === 'week') { setWs(addDays(ws, 7 * dir)); setDay(addDays(day, 7 * dir)); }
@@ -51,20 +56,26 @@ export function CalendarNav({ view, setView, day, setDay, ws, setWs, today }: Na
   };
   const longDay = (d: string) => `${fmtDay(d)}${parseISODate(d).getFullYear()}`;
   const label = view === 'day' ? longDay(day) : view === 'week' ? weekLabel(ws) : view === 'month' ? monthLabel(day) : day.slice(0, 4);
+  // Kurzform für schmale Bildschirme (Tag: ohne Jahr, Woche: „7.–13.12.“)
+  const shortWeek = () => {
+    const a = parseISODate(ws), b = parseISODate(addDays(ws, 6));
+    return a.getMonth() === b.getMonth() ? `${a.getDate()}.–${b.getDate()}.${b.getMonth() + 1}.` : `${a.getDate()}.${a.getMonth() + 1}.–${b.getDate()}.${b.getMonth() + 1}.`;
+  };
+  const short = view === 'day' ? fmtDay(day) : view === 'week' ? shortWeek() : label;
 
   return (
     <div className="nav">
       <div className="seg views" role="group" aria-label="Ansicht">
-        {VIEWS.map(([v, l, short]) => (
+        {VIEWS.filter(([v]) => !(noDay && v === 'day')).map(([v, l, short]) => (
           <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} aria-label={l} title={l} onClick={() => switchTo(v)}>
             <span className="vl">{l}</span><span className="vs" aria-hidden>{short}</span>
           </button>
         ))}
       </div>
-      <button onClick={() => step(-1)} aria-label={PREV[view]}>‹</button>
-      <button onClick={() => goDay(today)}>Heute</button>
-      <button onClick={() => step(1)} aria-label={NEXT[view]}>›</button>
-      <span className="wk">{label}</span>
+      <button className="step" onClick={() => step(-1)} aria-label={PREV[view]} title={PREV[view]}><ChevronLeft /></button>
+      <button className="today-btn" onClick={onToday}>Heute</button>
+      <button className="step" onClick={() => step(1)} aria-label={NEXT[view]} title={NEXT[view]}><ChevronRight /></button>
+      <span className="wk" title={label}><span className="wk-long">{label}</span><span className="wk-short" aria-hidden>{short}</span></span>
     </div>
   );
 }

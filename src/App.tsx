@@ -7,7 +7,7 @@ import { Data } from './types';
 import { archiveOld } from './archive';
 import { dueReminders } from './extras';
 import { BlockDialog, ExternalDialog } from './BlockDialog';
-import { CreateAt, Selection, WeekView } from './WeekView';
+import { CreateAt, GridScroll, Selection, WeekView } from './WeekView';
 import { CalendarNav, CalView, DayView, defaultView, stepDay } from './DayView';
 import { MonthView } from './MonthView';
 import { YearView } from './YearView';
@@ -22,9 +22,15 @@ import { AbsencesPanel } from './Absences';
 import { useUndo } from './undo';
 import { AccountPanel, SyncBadge, usePlannerSync, useSyncState } from './Account';
 import { assignableCalendars } from './appleCalendars';
+import { Sheet } from './Sheet';
+import { GearIcon, ManageIcon, PlusIcon, UndoIcon } from './icons';
+import { nextFullHour, todayTarget } from './today';
 
-type Tab = 'assistant' | 'goals' | 'events' | 'tasks' | 'settings';
-const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['events', 'Termine'], ['tasks', 'Aufgaben'], ['settings', '⚙']];
+/** Reiter im Sheet „Verwalten“ (Symbol mit Liste in der Kopfzeile) */
+type Tab = 'assistant' | 'goals' | 'tasks' | 'events' | 'absences';
+const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['tasks', 'Aufgaben'], ['events', 'Termine'], ['absences', 'Urlaub']];
+/** Geöffnetes Sheet: Verwalten (mit Reiter) oder Einstellungen */
+type Open = { kind: 'manage'; tab: Tab } | { kind: 'settings' } | null;
 
 const notifySupport = () => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
 
@@ -32,7 +38,11 @@ export default function App() {
   const [data, setData] = useState<Data>(loadData);
   const [now, setNow] = useState(nowInfo);
   const [ws, setWs] = useState(() => weekStartOf(nowInfo().date));
-  const [tab, setTab] = useState<Tab>('assistant');
+  const [sheet, setSheet] = useState<Open>(null);
+  const closeSheet = useCallback(() => setSheet(null), []);
+  // Zuletzt genutzter Reiter; bei Hinweisen öffnet das Symbol den Assistenten
+  const lastTab = useRef<Tab>('assistant');
+  const openManage = (tab: Tab) => { lastTab.current = tab; setSheet({ kind: 'manage', tab }); };
   const [sel, setSel] = useState<Selection | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [notify, setNotify] = useState<string>(notifySupport);
@@ -40,6 +50,9 @@ export default function App() {
   const [view, setView] = useState<CalView>(defaultView);
   const [day, setDay] = useState(() => nowInfo().date);
   const [create, setCreate] = useState<CreateAt | null>(null);
+  // Scroll-Anforderung an das Zeitraster („Heute“: aktuelle volle Stunde oben); normale Navigation löscht sie
+  const [scrollReq, setScrollReq] = useState<GridScroll | null>(null);
+  const scrollSeq = useRef(0);
   const dataRef = useRef(data);
   dataRef.current = data;
 
@@ -53,8 +66,17 @@ export default function App() {
   // Handy quer: Wochenansicht statt Tagesansicht (zurück im Hochformat wieder derselbe Tag)
   const landscape = useMedia(PHONE_LANDSCAPE);
   const shown: CalView = landscape && view === 'day' ? 'week' : view;
-  const goDay = useCallback((d: string) => { setDay(d); setWs(weekStartOf(d)); }, []);
+  const goDay = useCallback((d: string) => { setDay(d); setWs(weekStartOf(d)); setScrollReq(null); }, []);
   const openDay = useCallback((d: string) => { goDay(d); setView('day'); }, [goDay]);
+  const changeView = useCallback((v: CalView) => { setScrollReq(null); setView(v); }, []);
+  // „Heute“: Tagesansicht von heute (Handy quer: aktuelle Woche), aktuelle volle Stunde oben – auch erneut in derselben Ansicht
+  const goToday = () => {
+    const n = nowInfo();
+    const t = todayTarget(n, landscape);
+    setNow(n);
+    setDay(t.day); setWs(t.ws); setView(t.view);
+    setScrollReq({ min: t.scrollMin, key: ++scrollSeq.current });
+  };
   const openMonth = useCallback((d: string) => { goDay(d); setView('month'); }, [goDay]);
   // Wischen: Tag, Monat, Jahr – und die Woche, wenn sie ganz auf den Bildschirm passt (Handy quer)
   const swipe = useSwipe(dir => goDay(stepDay(shown, day, dir)), shown !== 'week' || landscape);
@@ -96,6 +118,7 @@ export default function App() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t); }, [toast]);
 
   const issues = useMemo(() => analyze(data, ws, now), [data, ws, now]);
+  const warn = issues.some(i => i.level === 'error' || i.level === 'warn');
   const block = sel?.kind === 'block' ? data.blocks.find(b => b.id === sel.id) : undefined;
   const ev = sel?.kind === 'event' ? data.events.find(e => e.id === sel.id) : undefined;
   const ext = sel?.kind === 'external' ? data.external?.find(e => e.id === sel.id) : undefined;
@@ -105,10 +128,20 @@ export default function App() {
       <header className="top" ref={topRef}>
         <div className="brand">
           <h1>AllPlan</h1>
-          <button className="undo" onClick={undo} disabled={!canUndo} title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button>
-          <SyncBadge client={sync} onOpen={() => setTab('settings')} />
+          <button className="icon-btn undo" onClick={undo} disabled={!canUndo} title="Rückgängig (Strg+Z)" aria-label="Rückgängig"><UndoIcon /></button>
+          <SyncBadge client={sync} onOpen={() => setSheet({ kind: 'settings' })} />
         </div>
-        <CalendarNav view={shown} setView={setView} day={day} setDay={setDay} ws={ws} setWs={setWs} today={now.date} />
+        <CalendarNav view={shown} setView={changeView} day={day} setDay={d => { setDay(d); setScrollReq(null); }} ws={ws}
+          setWs={w => { setWs(w); setScrollReq(null); }} today={now.date} onToday={goToday} noDay={landscape} />
+        <div className="actions">
+          <button className="icon-btn" aria-label="Neuer Eintrag" title="Neuer Eintrag"
+            onClick={() => setCreate({ date: day, start: nextFullHour(nowInfo().min) })}><PlusIcon /></button>
+          <button className={'icon-btn' + (warn ? ' has-dot' : '')} aria-label={warn ? 'Verwalten (Hinweise vorhanden)' : 'Verwalten'}
+            title="Ziele, Aufgaben, Termine, Abwesenheiten, Hinweise" onClick={() => openManage(warn ? 'assistant' : lastTab.current)}>
+            <ManageIcon />{warn && <span className="dot" aria-hidden />}
+          </button>
+          <button className="icon-btn" aria-label="Einstellungen" title="Einstellungen" onClick={() => setSheet({ kind: 'settings' })}><GearIcon /></button>
+        </div>
       </header>
 
       <main className="layout">
@@ -117,38 +150,42 @@ export default function App() {
             <WeekStrip day={day} today={now.date} summarize={summarize} onPick={goDay} onWeek={dir => goDay(addDays(day, 7 * dir))} />
           )}
           <div className="cal-scroll" {...swipe}>
-            {shown === 'week' && <WeekView data={data} ws={ws} now={now} onSelect={setSel} update={update} onCreate={setCreate} />}
-            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={setSel} update={update} onCreate={setCreate} />}
+            {shown === 'week' && <WeekView data={data} ws={ws} now={now} onSelect={setSel} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
+            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={setSel} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
             {shown === 'month' && <MonthView month={monthStartOf(day)} today={now.date} summarize={summarize} onPickDay={openDay} />}
             {shown === 'year' && (
               <YearView year={Number(day.slice(0, 4))} today={now.date} summarize={summarize} onPickMonth={openMonth} onPickDay={openDay} />
             )}
           </div>
         </section>
-        <aside className="side">
-          <nav className="tabs">
+      </main>
+
+      {sheet?.kind === 'manage' && (
+        <Sheet title="Verwalten" onClose={closeSheet} head={
+          <nav className="tabs" aria-label="Bereich">
             {TABS.map(([k, l]) => (
-              <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+              <button key={k} className={sheet.tab === k ? 'on' : ''} aria-pressed={sheet.tab === k} onClick={() => openManage(k)}>
                 {l}{k === 'assistant' && issues.some(i => i.level === 'error') ? ' •' : ''}
               </button>
             ))}
           </nav>
-          {tab === 'assistant' && (
+        }>
+          {sheet.tab === 'assistant' && (
             <Assistant data={data} ws={ws} now={now} issues={issues} update={update} notify={notify}
               onNotify={() => Notification.requestPermission().then(setNotify)} />
           )}
-          {tab === 'goals' && <GoalsPanel data={data} update={update} appleCals={appleCals} />}
-          {tab === 'events' && <>
-            <EventsPanel data={data} update={update} today={now.date} appleCals={appleCals} />
-            <AbsencesPanel data={data} update={update} today={now.date} />
-          </>}
-          {tab === 'tasks' && <TasksPanel data={data} update={update} appleCals={appleCals} />}
-          {tab === 'settings' && <>
-            <AccountPanel client={sync} />
-            <SettingsPanel data={data} update={update} />
-          </>}
-        </aside>
-      </main>
+          {sheet.tab === 'goals' && <GoalsPanel data={data} update={update} appleCals={appleCals} />}
+          {sheet.tab === 'tasks' && <TasksPanel data={data} update={update} appleCals={appleCals} />}
+          {sheet.tab === 'events' && <EventsPanel data={data} update={update} today={now.date} appleCals={appleCals} />}
+          {sheet.tab === 'absences' && <AbsencesPanel data={data} update={update} today={now.date} />}
+        </Sheet>
+      )}
+      {sheet?.kind === 'settings' && (
+        <Sheet title="Einstellungen" onClose={closeSheet}>
+          <AccountPanel client={sync} />
+          <SettingsPanel data={data} update={update} />
+        </Sheet>
+      )}
 
       {(block || ev || ext) && (
         <div className="overlay" onClick={() => setSel(null)}>
@@ -157,7 +194,7 @@ export default function App() {
             {ext && <ExternalDialog ev={ext} onClose={() => setSel(null)} />}
             {ev && sel?.kind === 'event' && (
               <EventDialog key={`${ev.id}|${sel.date}`} data={data} ev={ev} date={sel.date} update={update}
-                onClose={() => setSel(null)} onEdit={() => { setTab('events'); setSel(null); }} />
+                onClose={() => setSel(null)} onEdit={() => { openManage('events'); setSel(null); }} />
             )}
           </div>
         </div>

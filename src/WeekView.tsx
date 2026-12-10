@@ -22,10 +22,32 @@ interface Props {
   onCreate: (at: CreateAt) => void;
   /** Angezeigte Tage; Standard: die ganze Woche ab ws */
   days?: string[];
+  /** Zeitraster so scrollen, dass `min` oben steht – bei jedem neuen `key` (z. B. „Heute“) */
+  scrollTo?: GridScroll | null;
+}
+
+/** Scroll-Anforderung für das Zeitraster */
+export interface GridScroll { min: number; key: number }
+
+/**
+ * Scrollt das Zeitraster, in dem `el` liegt, so, dass die Minute `min` direkt unter dem (klebenden) Tageskopf steht.
+ * `pad`: etwas Luft, damit die Stundenbeschriftung sichtbar bleibt; `extend`: bei späten Stunden unten Platz anhängen,
+ * statt am Ende des Rasters stehen zu bleiben. Wiederverwendbar für alle Raster (Tag/Woche).
+ */
+export function scrollGridTo(el: Element | null, min: number, pad = 8, extend = true) {
+  const grid = (el?.closest('.week') ?? el) as HTMLElement | null;
+  const box = grid && scrollParent(grid);
+  if (!grid || !box) return;
+  const want = Math.max(0, (min / 60) * H - pad);
+  // Späte Stunden: unten so viel Platz anhängen, dass die gewünschte Stunde trotzdem oben stehen kann
+  grid.style.paddingBottom = '';
+  const short = want - (box.scrollHeight - box.clientHeight);
+  if (extend && short > 0) grid.style.paddingBottom = `${Math.ceil(short)}px`;
+  box.scrollTop = want;
 }
 
 /** Kalenderraster mit beliebig vielen Tagesspalten (Woche = 7, Tag = 1). */
-export function WeekView({ data, ws, now, onSelect, update, onCreate, days = weekDays(ws) }: Props) {
+export function WeekView({ data, ws, now, onSelect, update, onCreate, days = weekDays(ws), scrollTo }: Props) {
   const st = data.settings;
   // Das Raster zeigt immer den ganzen Tag (0–24 Uhr); beim Öffnen steht der Tagesbeginn oben.
   // Stunden außerhalb des Planungsfensters (dayStart–dayEnd) sind leicht abgedunkelt.
@@ -33,12 +55,15 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
   const y = (m: number) => ((m - lo) / 60) * H;
   const hours = Array.from({ length: (hi - lo) / 60 }, (_, i) => lo / 60 + i);
   const root = useRef<HTMLDivElement>(null);
+  const opened = useRef(false);
   useLayoutEffect(() => {
-    const el = root.current && scrollParent(root.current);
-    // etwas Luft, damit die Beschriftung der ersten Stunde nicht unter dem Tageskopf verschwindet
-    if (el) el.scrollTop = Math.max(0, y(Math.floor(st.dayStart / 60) * 60) - 10);
-    // nur beim Öffnen der Ansicht, nicht bei jedem Tageswechsel
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const first = !opened.current;
+    opened.current = true;
+    // Beim Öffnen der Ansicht steht der Tagesbeginn oben (nicht bei jedem Tageswechsel);
+    // eine Scroll-Anforderung (z. B. „Heute“) gilt beim Öffnen und bei jeder neuen Anforderung.
+    if (scrollTo) scrollGridTo(root.current, scrollTo.min);
+    else if (first) scrollGridTo(root.current, Math.floor(st.dayStart / 60) * 60, 10, false);
+  }, [scrollTo?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [drag, setDragState] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
@@ -135,13 +160,14 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
   return (
     <div ref={root} className={'week full' + (single ? ' single' : '')} onPointerDownCapture={() => { suppressUntil.current = 0; }}
       style={{ ['--h' as string]: `${H}px`, ['--n' as string]: days.length, ['--plan-a' as string]: `${y(st.dayStart)}px`, ['--plan-b' as string]: `${y(st.dayEnd)}px` }}>
-      <div className="week-head">
+      {/* Tagesansicht: Datum steht schon in der Wochenleiste – hier nur eine schmale Ganztagszeile (Abwesenheit, Apple ganztägig) */}
+      {(!single || days.some(d => absenceOn(data, d) || externalOn(data, d, true).length)) && <div className={'week-head' + (single ? ' allday-row' : '')}>
         <div />
         {days.map(d => {
           const away = absenceOn(data, d);
           return (
             <div key={d} className={'dh' + (d === now.date ? ' today' : '') + (away ? ' absent' : '')}>
-              {WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b>
+              {!single && <>{WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b></>}
               {away && <span className="abs" title={away.title}>🏖 {away.title}</span>}
               {externalOn(data, d, true).map(x => (
                 <button key={x.id} type="button" className="allday" style={{ ['--c' as string]: externalColor(data, x) }}
@@ -150,7 +176,7 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
             </div>
           );
         })}
-      </div>
+      </div>}
       <div className="week-body" style={{ height: y(hi) }}>
         <div className="times">
           {hours.map(h => <div key={h} className={h * 60 < st.dayStart || h * 60 >= st.dayEnd ? 'off' : undefined} style={{ top: y(h * 60) }}>{h}:00</div>)}
