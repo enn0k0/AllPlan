@@ -26,14 +26,14 @@ export function Sheet({ title, onClose, children, head }: Props) {
   useEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div ref={panel} className="sheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onClick={e => e.stopPropagation()}>
-        <div className="sheet-head">
+    <div className="msheet-backdrop" onClick={onClose}>
+      <div ref={panel} className="msheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onClick={e => e.stopPropagation()}>
+        <div className="msheet-head">
           <h2>{title}</h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Schließen" title="Schließen (Esc)"><CloseIcon /></button>
         </div>
         {head}
-        <div className="sheet-body">{children}</div>
+        <div className="msheet-body">{children}</div>
       </div>
     </div>
   );

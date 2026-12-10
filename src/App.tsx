@@ -25,6 +25,7 @@ import { assignableCalendars } from './appleCalendars';
 import { Sheet } from './Sheet';
 import { GearIcon, ManageIcon, PlusIcon, UndoIcon } from './icons';
 import { nextFullHour, todayTarget } from './today';
+import { Popup } from './Popup';
 
 /** Reiter im Sheet „Verwalten“ (Symbol mit Liste in der Kopfzeile) */
 type Tab = 'assistant' | 'goals' | 'tasks' | 'events' | 'absences';
@@ -44,6 +45,9 @@ export default function App() {
   const lastTab = useRef<Tab>('assistant');
   const openManage = (tab: Tab) => { lastTab.current = tab; setSheet({ kind: 'manage', tab }); };
   const [sel, setSel] = useState<Selection | null>(null);
+  // Rechteck des angetippten Eintrags (Popup daneben auf breiten Bildschirmen)
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const select = useCallback((s: Selection, a?: DOMRect) => { setSel(s); setAnchor(a ?? null); }, []);
   const [toast, setToast] = useState<string | null>(null);
   const [notify, setNotify] = useState<string>(notifySupport);
   // Kalender-Bedienung: Ansicht, angezeigter Tag (Tagesansicht), Anlegen-Dialog
@@ -135,7 +139,7 @@ export default function App() {
           setWs={w => { setWs(w); setScrollReq(null); }} today={now.date} onToday={goToday} noDay={landscape} />
         <div className="actions">
           <button className="icon-btn" aria-label="Neuer Eintrag" title="Neuer Eintrag"
-            onClick={() => setCreate({ date: day, start: nextFullHour(nowInfo().min) })}><PlusIcon /></button>
+            onClick={() => { const start = nextFullHour(nowInfo().min); setCreate({ date: day, start, end: start + 60 }); }}><PlusIcon /></button>
           <button className={'icon-btn' + (warn ? ' has-dot' : '')} aria-label={warn ? 'Verwalten (Hinweise vorhanden)' : 'Verwalten'}
             title="Ziele, Aufgaben, Termine, Abwesenheiten, Hinweise" onClick={() => openManage(warn ? 'assistant' : lastTab.current)}>
             <ManageIcon />{warn && <span className="dot" aria-hidden />}
@@ -150,8 +154,8 @@ export default function App() {
             <WeekStrip day={day} today={now.date} summarize={summarize} onPick={goDay} onWeek={dir => goDay(addDays(day, 7 * dir))} />
           )}
           <div className="cal-scroll" {...swipe}>
-            {shown === 'week' && <WeekView data={data} ws={ws} now={now} onSelect={setSel} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
-            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={setSel} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
+            {shown === 'week' && <WeekView data={data} ws={ws} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
+            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
             {shown === 'month' && <MonthView month={monthStartOf(day)} today={now.date} summarize={summarize} onPickDay={openDay} />}
             {shown === 'year' && (
               <YearView year={Number(day.slice(0, 4))} today={now.date} summarize={summarize} onPickMonth={openMonth} onPickDay={openDay} />
@@ -188,16 +192,14 @@ export default function App() {
       )}
 
       {(block || ev || ext) && (
-        <div className="overlay" onClick={() => setSel(null)}>
-          <div className="dialog" onClick={e => e.stopPropagation()}>
+        <Popup onClose={() => setSel(null)} anchor={anchor} label={block ? 'Block' : ext ? 'Apple-Termin' : 'Termin'}>
             {block && <BlockDialog key={block.id} data={data} block={block} update={update} onClose={() => setSel(null)} />}
             {ext && <ExternalDialog ev={ext} onClose={() => setSel(null)} />}
             {ev && sel?.kind === 'event' && (
               <EventDialog key={`${ev.id}|${sel.date}`} data={data} ev={ev} date={sel.date} update={update}
                 onClose={() => setSel(null)} onEdit={() => { openManage('events'); setSel(null); }} />
             )}
-          </div>
-        </div>
+        </Popup>
       )}
 
       {create && <CreateDialog at={create} data={data} update={update} appleCals={appleCals} onClose={() => setCreate(null)} />}

@@ -86,8 +86,29 @@ const fakeLogLen = async () => (await fake('GET', '/__fake/log')).length;
 const localData = page => page.evaluate(() => JSON.parse(localStorage.getItem('allplan:v1') || 'null'));
 const syncDocState = page => page.evaluate(() => JSON.parse(localStorage.getItem('allplan:sync:planner') || 'null'));
 
+/** Schließt ein offenes Sheet (Einstellungen/Verwalten), damit der Kalender wieder bedienbar ist. */
+async function closeSheet(page) {
+  if (await page.locator('.msheet').count()) {
+    await page.locator('.msheet-head button[aria-label="Schließen"]').click();
+    await page.locator('.msheet').waitFor({ state: 'detached', timeout: 5000 });
+  }
+}
+
+/** Öffnet einen Bereich: '⚙' = Sheet „Einstellungen“, sonst Reiter im Sheet „Verwalten“ (Zahnrad bzw. Listen-Symbol in der Kopfzeile). */
 async function tab(page, label) {
-  await page.locator('nav.tabs button', { hasText: label }).first().click();
+  if (label === '⚙') {
+    if (await page.locator('.msheet[aria-label="Einstellungen"]').count()) return;
+    await closeSheet(page);
+    await page.getByRole('button', { name: 'Einstellungen', exact: true }).click();
+    await page.locator('.msheet[aria-label="Einstellungen"]').waitFor({ timeout: 5000 });
+    return;
+  }
+  if (!(await page.locator('.msheet[aria-label="Verwalten"]').count())) {
+    await closeSheet(page);
+    await page.getByRole('button', { name: /^Verwalten/ }).click();
+    await page.locator('.msheet[aria-label="Verwalten"]').waitFor({ timeout: 5000 });
+  }
+  await page.locator('.msheet nav.tabs button', { hasText: label }).first().click();
 }
 
 async function login(page, server, password) {
@@ -172,6 +193,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
   await step('a) Anmelden; A lädt Beispieldaten hoch, B übernimmt sie', async () => {
     const empty = await serverDoc();
     assert(empty.version === 0 && empty.data === null, `Server nicht leer: Version ${empty.version}`);
+    await tab(A, 'Assistent');
     await A.getByRole('button', { name: 'Beispieldaten laden' }).click();
     await login(A, WORKER, PW);
     await settled(A, 'A hochgeladen');
@@ -496,6 +518,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     const blk = B.locator('.item.block', { hasText: 'Sport' }).first();
     await blk.waitFor({ timeout: 10000 });
     assert(/#1BADF8/i.test((await blk.getAttribute('style')) || ''), 'Sport-Block nicht in der Farbe von „Privat“');
+    await closeSheet(B);
     await blk.click();
     const badge = B.locator('.apple-cal-badge');
     await badge.waitFor({ timeout: 5000 });

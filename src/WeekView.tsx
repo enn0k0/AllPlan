@@ -1,24 +1,29 @@
 import { PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { absenceOn, externalOn, titleOf, weekDays } from './scheduler';
-import { clamp, floor15, scrollParent, snap15, startGesture } from './dnd';
+import { clamp, scrollParent, snap15, startGesture } from './dnd';
 import { DayColumn, Drag, DragMode, externalColor, H, Item, itemColor, Selection } from './DayColumn';
 import { addDays, minToHm, Now, parseISODate, weekdayOf, WEEKDAYS } from './time';
 import { Data } from './types';
 import { moveOccurrence, resetOccurrence } from './exceptions';
+import { dragRange, Range, tapRange } from './gridCreate';
 
 export type { Selection } from './DayColumn';
 
-/** Angeklickte freie Stelle im Kalender */
-export interface CreateAt { date: string; start: number }
+/** Angeklickte (oder aufgezogene) freie Stelle im Kalender; ohne `end` gilt die Standarddauer */
+export interface CreateAt { date: string; start: number; end?: number }
+
+/** Bewegung (px), ab der ein lange gedrückter Finger als Ziehen gilt (vorher: Vorschau mit 1 Stunde) */
+const CREATE_MOVE_PX = 8;
 
 interface Props {
   data: Data;
   ws: string;
   now: Now;
-  onSelect: (s: Selection) => void;
+  /** Eintrag angetippt; anchor = Rechteck des Eintrags (Popup daneben) */
+  onSelect: (s: Selection, anchor?: DOMRect) => void;
   /** Ändert die Daten (und plant neu) – für Ziehen und Länge ändern */
   update: (fn: (d: Data) => Data) => void;
-  /** Klick in eine freie Stelle */
+  /** Klick in eine freie Stelle bzw. Bereich aufgezogen */
   onCreate: (at: CreateAt) => void;
   /** Angezeigte Tage; Standard: die ganze Woche ab ws */
   days?: string[];
@@ -154,6 +159,30 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
     });
   };
 
+  // Drücken und Ziehen auf freier Fläche: Eintrag mit Länge anlegen (Maus sofort, Touch nach langem Drücken)
+  const [creating, setCreatingState] = useState<(Range & { date: string }) | null>(null);
+  const creatingRef = useRef<(Range & { date: string }) | null>(null);
+  const setCreating = (c: (Range & { date: string }) | null) => { creatingRef.current = c; setCreatingState(c); };
+  const onEmptyDown = (e: ReactPointerEvent, date: string) => {
+    const anchor = minuteAt(date, e.clientY);
+    const y0 = e.clientY;
+    // Maus: Ziehen beginnt erst mit Bewegung. Touch: nach dem langen Drücken zunächst 1 Stunde, bis der Finger zieht.
+    let moved = e.pointerType === 'mouse';
+    startGesture(e, {
+      onStart: () => setCreating({ date, ...dragRange(anchor, anchor, moved) }),
+      onMove: (_x, yy) => {
+        if (!moved && Math.abs(yy - y0) > CREATE_MOVE_PX) moved = true;
+        setCreating({ date, ...dragRange(anchor, minuteAt(date, yy), moved) });
+      },
+      onEnd: ok => {
+        const c = creatingRef.current;
+        suppressUntil.current = performance.now() + 500;
+        setCreating(null);
+        if (ok && c) onCreate({ date: c.date, start: c.start, end: c.end });
+      },
+    });
+  };
+
   const suppressed = () => performance.now() < suppressUntil.current;
   const single = days.length === 1;
 
@@ -171,7 +200,7 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
               {away && <span className="abs" title={away.title}>🏖 {away.title}</span>}
               {externalOn(data, d, true).map(x => (
                 <button key={x.id} type="button" className="allday" style={{ ['--c' as string]: externalColor(data, x) }}
-                  title={`${x.title} · ganztägig · aus Apple Kalender: ${x.calendar}`} onClick={() => onSelect({ kind: 'external', id: x.id })}>{x.title}</button>
+                  title={`${x.title} · ganztägig · aus Apple Kalender: ${x.calendar}`} onClick={e => onSelect({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>{x.title}</button>
               ))}
             </div>
           );
@@ -182,13 +211,14 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
           {hours.map(h => <div key={h} className={h * 60 < st.dayStart || h * 60 >= st.dayEnd ? 'off' : undefined} style={{ top: y(h * 60) }}>{h}:00</div>)}
         </div>
         {days.map(d => (
-          <DayColumn key={d} data={data} date={d} ws={ws} now={now} lo={lo} hi={hi} drag={drag}
+          <DayColumn key={d} data={data} date={d} ws={ws} now={now} lo={lo} hi={hi} drag={drag} creating={creating}
             colRef={el => { if (el) cols.current.set(d, el); else cols.current.delete(d); }}
             onItemDown={onItemDown}
-            onItemClick={s => { if (!suppressed()) onSelect(s); }}
+            onItemClick={(s, anchor) => { if (!suppressed()) onSelect(s, anchor); }}
+            onEmptyDown={onEmptyDown}
             onEmptyClick={(date, clientY) => {
               if (suppressed()) return;
-              onCreate({ date, start: clamp(floor15(minuteAt(date, clientY)), 0, 24 * 60 - 15) });
+              onCreate({ date, ...tapRange(minuteAt(date, clientY)) });
             }} />
         ))}
       </div>
