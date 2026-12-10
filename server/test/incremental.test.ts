@@ -293,6 +293,16 @@ describe('Inkrementeller Abgleich', () => {
     expect(long.ics).toContain('DTEND;VALUE=DATE:20270420');
   });
 
+  it('gekürzte ICS behält die Ganztags-Kennzeichnung (Outlook-Art) fürs Nachrechnen', () => {
+    const ev = evaluateResource(VCAL(['UID:ms', 'SUMMARY:Homeoffice', 'DTSTART;TZID=Europe/Berlin:20261204T000000',
+      'DTEND;TZID=Europe/Berlin:20261205T000000', 'RRULE:FREQ=WEEKLY', 'X-MICROSOFT-CDO-ALLDAYEVENT:TRUE']), TZ, '2026-12-02', '2027-04-08');
+    expect(ev.occ.every(o => o.allDay && o.start === 0 && o.end === 1440)).toBe(true);
+    expect(ev.ics).toContain('X-MICROSOFT-CDO-ALLDAYEVENT:TRUE');
+    const again = evaluateResource(ev.ics!, TZ, '2027-04-01', '2027-08-01');
+    expect(again.occ.length).toBeGreaterThan(10);
+    expect(again.occ.every(o => o.allDay)).toBe(true);
+  });
+
   it('sparsamer ETag-Leser: Präfixe, Standard-Namespace, &quot;, 404, <getetag/> in 404-propstat', () => {
     const xml = '<?xml version="1.0"?><multistatus xmlns="DAV:"><response><href>/c/a.ics</href><propstat><prop><getetag>&quot;1&quot;</getetag></prop>' +
       '<status>HTTP/1.1 200 OK</status></propstat></response>' +
