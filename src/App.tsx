@@ -25,7 +25,8 @@ import { AccountPanel, SyncBadge, usePlannerSync, useSyncState } from './Account
 import { assignableCalendars } from './appleCalendars';
 import { Sheet } from './Sheet';
 import { GearIcon, ManageIcon, PlusIcon, UndoIcon } from './icons';
-import { nextFullHour, todayTarget } from './today';
+import { isAtToday, nextFullHour, todayTarget } from './today';
+import { H } from './DayColumn';
 import { Popup } from './Popup';
 
 /** Reiter im Sheet „Verwalten“ (Symbol mit Liste in der Kopfzeile) */
@@ -81,18 +82,44 @@ export default function App() {
   const changeView = useCallback((v: CalView) => { setScrollReq(null); setView(v); }, []);
   // „Heute“: breit (Mac) Woche, Handy hochkant Tag, Handy quer Woche; aktuelle volle Stunde oben – auch erneut in derselben Ansicht
   const wide = useMedia(WIDE);
+  const calRef = useRef<HTMLDivElement>(null);
+  // Sichtbarer Zustand inkl. Scrollposition des Zeitrasters (nur Tag/Woche haben eins)
+  const calState = (n = now) => {
+    const box = calRef.current;
+    const grid = shown === 'day' || shown === 'week';
+    return { t: todayTarget(n, landscape, wide), cur: { shown, day, ws, scrollTop: grid && box ? box.scrollTop : null } };
+  };
   const goToday = () => {
     const n = nowInfo();
-    const t = todayTarget(n, landscape, wide);
+    const { t, cur } = calState(n);
+    // Schon im „Heute“-Zustand: nichts Sichtbares tun (kein Scrollen, kein Hereinschieben, kein Neuzeichnen).
+    // Unsichtbares (gespeicherte Ansicht/Tag hinter der Woche im Querformat) still angleichen.
+    if (isAtToday(t, cur, H)) {
+      if (view !== t.view) setView(t.view);
+      if (day !== t.day) setDay(t.day);
+      return;
+    }
     setNow(n);
     setDay(t.day); setWs(t.ws); setView(t.view);
     setScrollReq({ min: t.scrollMin, key: ++scrollSeq.current });
   };
+  // „Heute“-Knopf zurückhaltend darstellen, solange „Heute“ nichts ändern würde (folgt dem Scrollen)
+  const [atToday, setAtToday] = useState(false);
+  const checkToday = useRef(() => {});
+  checkToday.current = () => { const { t, cur } = calState(); setAtToday(isAtToday(t, cur, H)); };
+  useLayoutEffect(() => checkToday.current());
+  useEffect(() => {
+    const box = calRef.current;
+    if (!box) return;
+    let raf = 0;
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; checkToday.current(); }); };
+    box.addEventListener('scroll', onScroll, { passive: true });
+    return () => { box.removeEventListener('scroll', onScroll); cancelAnimationFrame(raf); };
+  }, []);
   const openMonth = useCallback((d: string) => { goDay(d); setView('month'); }, [goDay]);
   // Wischen (Finger): Tag, Monat, Jahr – und die Woche, wenn sie ganz auf den Bildschirm passt (Handy quer).
   // Trackpad (waagerecht mit zwei Fingern): in allen Ansichten, sofern nichts darunter selbst waagerecht scrollt.
   // Karussell: die Nachbarseiten liegen schon gerendert links/rechts daneben und gleiten mit (swipe.ts).
-  const calRef = useRef<HTMLDivElement>(null);
   const swipeOn = shown !== 'week' || landscape;
   const navKey = shown === 'day' ? day : shown === 'week' ? ws : shown === 'month' ? day.slice(0, 7) : day.slice(0, 4);
   const keyOf = (d: string) => (shown === 'day' ? d : shown === 'week' ? weekStartOf(d) : shown === 'month' ? d.slice(0, 7) : d.slice(0, 4));
@@ -154,7 +181,7 @@ export default function App() {
           <SyncBadge client={sync} onOpen={() => setSheet({ kind: 'settings' })} />
         </div>
         <CalendarNav view={shown} setView={changeView} day={day} setDay={d => { setDay(d); setScrollReq(null); }} ws={ws}
-          setWs={w => { setWs(w); setScrollReq(null); }} today={now.date} onToday={goToday} noDay={landscape} />
+          setWs={w => { setWs(w); setScrollReq(null); }} today={now.date} onToday={goToday} atToday={atToday} noDay={landscape} />
         <div className="actions">
           <button className="icon-btn" aria-label="Neuer Eintrag" title="Neuer Eintrag"
             onClick={() => { const start = nextFullHour(nowInfo().min); setCreate({ date: day, start, end: start + 60 }); }}><PlusIcon /></button>
@@ -172,7 +199,7 @@ export default function App() {
             <WeekStrip day={day} today={now.date} summarize={summarize} onPick={goDay} onWeek={dir => goDay(addDays(day, 7 * dir))} />
           )}
           <div ref={calRef} className={'cal-scroll' + (swipeOn ? ' swipeable' : '')} {...swipe}>
-            {shown === 'week' && <WeekView data={data} ws={ws} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
+            {shown === 'week' && <WeekView data={data} ws={ws} focusDay={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
             {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
             {shown === 'month' && (
               <CarouselPages fill cur={monthStartOf(day)} prev={monthStartOf(addMonths(day, -1))} next={monthStartOf(addMonths(day, 1))}

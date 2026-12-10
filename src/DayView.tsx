@@ -29,6 +29,8 @@ interface NavProps {
   today: string;
   /** „Heute“: springt zu heute (breit und Handy quer: Woche, Handy hochkant: Tag) und scrollt zur aktuellen Stunde */
   onToday: () => void;
+  /** Kalender steht schon im „Heute“-Zustand: Knopf zurückhaltend (bleibt antippbar, bewirkt dann nichts) */
+  atToday?: boolean;
   /** Handy quer: „Tag“ nicht anbieten (dort wird immer die Woche gezeigt) */
   noDay?: boolean;
 }
@@ -44,7 +46,7 @@ export function stepDay(view: CalView, day: string, dir: -1 | 1) {
  * Umschalter „Tag | Woche | Monat | Jahr“ plus Vor/Zurück/Heute. Hält Tag und Woche (ws) synchron.
  * `view` ist die tatsächlich angezeigte Ansicht (Handy quer: Woche statt Tag).
  */
-export function CalendarNav({ view, setView, day, setDay, ws, setWs, today, onToday, noDay }: NavProps) {
+export function CalendarNav({ view, setView, day, setDay, ws, setWs, today, onToday, atToday, noDay }: NavProps) {
   const goDay = (d: string) => { setDay(d); setWs(weekStartOf(d)); };
   const step = (dir: -1 | 1) => {
     if (view === 'week') { setWs(addDays(ws, 7 * dir)); setDay(addDays(day, 7 * dir)); }
@@ -75,7 +77,8 @@ export function CalendarNav({ view, setView, day, setDay, ws, setWs, today, onTo
         ))}
       </div>
       <button className="step" onClick={() => step(-1)} aria-label={PREV[view]} title={PREV[view]}><ChevronLeft /></button>
-      <button className="today-btn" onClick={onToday}>Heute</button>
+      <button className={'today-btn' + (atToday ? ' at' : '')} onClick={onToday} aria-current={atToday ? 'date' : undefined}
+        title={atToday ? 'Heute wird schon angezeigt' : 'Zu heute und zur aktuellen Stunde'}>Heute</button>
       <button className="step" onClick={() => step(1)} aria-label={NEXT[view]} title={NEXT[view]}><ChevronRight /></button>
       <span className="wk" title={label}><span className="wk-long">{label}</span><span className="wk-short" aria-hidden>{short}</span></span>
     </div>

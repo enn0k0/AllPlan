@@ -1,6 +1,6 @@
 import { createElement, ReactNode, RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
-import { Dir, neighbourDir, panes, settle, snapMs, targetOffset, WheelSwipe, wheelPx } from './carousel';
+import { Dir, navAnim, neighbourDir, panes, settle, snapMs, targetOffset, WheelSwipe, wheelPx } from './carousel';
 
 /** Dauer des Hereinschiebens nach Knopf/Tippen (ms) */
 export const SLIDE_IN_MS = 250;
@@ -126,7 +126,9 @@ export function useCarousel(o: CarouselOpts) {
   useLayoutEffect(() => {
     const p = last.current;
     last.current = { navKey: o.navKey, prev: o.prevKey, next: o.nextKey, group: o.group };
-    if (p.navKey === o.navKey && p.group === o.group) return;
+    // gleicher Stand (z. B. „Heute“ auf heute): keine Animation, laufende Bewegungen nicht stören
+    const kind = navAnim(p, o.navKey, o.group);
+    if (kind === 'none') return;
     const s = st.current;
     if (s.own) return;
     s.complete = null;
@@ -135,11 +137,11 @@ export function useCarousel(o: CarouselOpts) {
     setOffset(0, ts);
     const root = o.root.current;
     if (!root || reducedMotion() || typeof root.animate !== 'function') return;
-    if (p.group !== o.group) {
+    if (kind === 'fade') {
       root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
       return;
     }
-    const dir = neighbourDir(o.navKey, p);
+    const dir = kind === 'slide' ? neighbourDir(o.navKey, p) : 0;
     const w = width(ts);
     if (dir) { animate(dir * w, 0, SLIDE_IN_MS); return; }
     // weiter Sprung: nur ein Stück in Richtung der Zeit schieben und einblenden

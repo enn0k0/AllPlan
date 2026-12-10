@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commitDistance, neighbourDir, panes, settle, snapMs, targetOffset, WheelAction, WheelSwipe, wheelPx } from './carousel';
+import { commitDistance, navAnim, neighbourDir, panes, settle, snapMs, targetOffset, WheelAction, WheelSwipe, wheelPx } from './carousel';
 
 describe('Karussell: Seiten und Einrasten', () => {
   it('drei Seiten, aktuelle zuerst, Nachbarn links/rechts', () => {
@@ -169,5 +169,18 @@ describe('Trackpad-Wischen: Folgen wie von macOS (Schwung-Nachlauf, keine Mauser
     const g = new WheelSwipe();
     const acts = swipe(1).map(([d], i) => g.push(0, d, i * 16, W));
     expect(acts.every(a => a.type === 'pass')).toBe(true);
+  });
+});
+
+describe('Übergang bei Wechsel per Knopf', () => {
+  const before = { navKey: '2026-12-10', prev: '2026-12-09', next: '2026-12-11', group: 'day' };
+  it('gleicher Stand: keine Animation (z. B. „Heute“ auf heute)', () => {
+    expect(navAnim(before, '2026-12-10', 'day')).toBe('none');
+  });
+  it('Nachbar: hereinschieben, weiter Sprung: Sprung, andere Ansicht: einblenden', () => {
+    expect(navAnim(before, '2026-12-11', 'day')).toBe('slide');
+    expect(navAnim(before, '2026-12-09', 'day')).toBe('slide');
+    expect(navAnim(before, '2026-12-24', 'day')).toBe('jump');
+    expect(navAnim(before, '2026-12-10', 'week')).toBe('fade');
   });
 });

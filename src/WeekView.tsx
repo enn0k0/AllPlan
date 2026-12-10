@@ -9,6 +9,7 @@ import { dragRange, Range, tapRange } from './gridCreate';
 import { paneProps, reducedMotion } from './swipe';
 import { panes } from './carousel';
 import { EntryIcon, entryIcons } from './entryIcon';
+import { TODAY_PAD } from './today';
 
 export type { Selection } from './DayColumn';
 
@@ -32,6 +33,8 @@ interface Props {
   days?: string[];
   /** Zeitraster so scrollen, dass `min` oben steht – bei jedem neuen `key` (z. B. „Heute“) */
   scrollTo?: GridScroll | null;
+  /** gewählter Tag: ist er heute, wird die Heute-Markierung im Tageskopf hervorgehoben */
+  focusDay?: string;
 }
 
 /** Rückmeldungen der Tagesspalten – über eine stabile Hülle, damit memoisierte Spalten nicht neu rendern */
@@ -88,7 +91,7 @@ export function scrollGridTo(el: Element | null, min: number, pad = 8, extend = 
 /** Kalenderraster mit beliebig vielen Tagesspalten (Woche = 7, Tag = 1). */
 export const WeekView = memo(WeekViewImpl);
 
-function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysProp, scrollTo }: Props) {
+function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysProp, scrollTo, focusDay }: Props) {
   const days = daysProp ?? weekDays(ws);
   const st = data.settings;
   // Das Raster zeigt immer den ganzen Tag (0–24 Uhr); beim Öffnen steht der Tagesbeginn oben.
@@ -104,7 +107,7 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
     // Beim Öffnen der Ansicht steht der Tagesbeginn oben (nicht bei jedem Tageswechsel);
     // eine Scroll-Anforderung (z. B. „Heute“) gilt beim Öffnen und bei jeder neuen Anforderung.
     // „Heute“ in schon offener Ansicht: weich hinscrollen
-    if (scrollTo) scrollGridTo(root.current, scrollTo.min, 8, true, !first);
+    if (scrollTo) scrollGridTo(root.current, scrollTo.min, TODAY_PAD, true, !first);
     else if (first) scrollGridTo(root.current, Math.floor(st.dayStart / 60) * 60, 10, false);
   }, [scrollTo?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -265,7 +268,7 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
   const headCell = (d: string) => {
     const away = absenceOn(data, d);
     return (
-      <div key={d} className={'dh' + (d === now.date ? ' today' : '') + (away ? ' absent' : '')}>
+      <div key={d} className={'dh' + (d === now.date ? ' today' + (d === focusDay ? ' focus' : '') : '') + (away ? ' absent' : '')}>
         {!single && <>{WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b></>}
         {away && <span className="abs" title={`${urlaubLabel(away)} – es wird nichts automatisch geplant`}>🏖 {away.title}</span>}
         {externalOn(data, d, true).map(x => (

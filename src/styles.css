@@ -694,3 +694,23 @@ input.color-in.dot { width: 34px; height: 34px; padding: 2px; border-radius: 50%
 /* Farbauswahl bei Zielen: Palette des aktiven Profils, gut antippbar */
 .colors { flex-wrap: wrap; gap: 8px; }
 .colors button { width: 30px; height: 30px; }
+
+/* ===== Heute deutlich erkennbar (WeekStrip.tsx, WeekView.tsx, App.tsx/DayView.tsx „Heute“) =====
+   Ist heute der gewählte/angezeigte Tag, wird der Akzentkreis etwas größer und bekommt einen weichen Hof.
+   Vergrößert wird per transform: der Platz bleibt reserviert, Leiste und Tageskopf verschieben sich nicht. */
+.wstrip-day b { transition: transform .18s ease-out, box-shadow .18s ease-out; }
+/* heute, aber nicht gewählt: Akzentschrift (wie bisher) plus dünner Akzentring */
+.wstrip-day.today:not(.sel) b { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
+/* heute gewählt: größerer gefüllter Akzentkreis */
+.wstrip-day.sel.today b { transform: scale(1.14); font-weight: 700;
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 22%, transparent), 0 1px 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+/* Wochenansicht: Tageskopf von heute, wenn heute der gewählte Tag ist */
+.dh.today b { display: inline-block; margin-left: 3px; transition: transform .18s ease-out; }
+.dh.today.focus b { transform: scale(1.1); font-weight: 700; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+.dh.today.focus { color: var(--accent-text); font-weight: 600; }
+/* „Heute“-Knopf, wenn heute schon angezeigt wird: zurückhaltend, aber weiter antippbar (bewirkt dann nichts) */
+.nav .today-btn.at { color: var(--muted); background: transparent; border-color: var(--line); font-weight: 500; }
+.nav .today-btn.at:hover:not(:disabled) { border-color: var(--line); }
+@media (prefers-reduced-motion: reduce) {
+  .wstrip-day b, .dh.today b { transition: none; }
+}

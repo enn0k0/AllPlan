@@ -54,6 +54,19 @@ export function neighbourDir<K>(key: K, before: { prev: K; next: K }): Offset {
   return key === before.next ? 1 : key === before.prev ? -1 : 0;
 }
 
+/** Art des Übergangs bei einem Wechsel per Knopf: keiner, Einblenden (andere Ansicht), Hereinschieben (Nachbar), Sprung. */
+export type NavAnim = 'none' | 'fade' | 'slide' | 'jump';
+
+/**
+ * Übergang vom alten Stand `before` zum neuen (`navKey`, `group`). Unveränderter Stand (z. B. „Heute“, wenn
+ * heute schon angezeigt wird) = 'none': nichts schiebt oder blendet.
+ */
+export function navAnim<K>(before: { navKey: K; prev: K; next: K; group?: string }, navKey: K, group?: string): NavAnim {
+  if (before.group !== group) return 'fade';
+  if (before.navKey === navKey) return 'none';
+  return neighbourDir(navKey, before) ? 'slide' : 'jump';
+}
+
 /** Wheel-Deltas in Pixel (deltaMode 1 = Zeilen, 2 = Seiten). */
 export const wheelPx = (delta: number, mode: number, page: number) => (mode === 1 ? delta * 16 : mode === 2 ? delta * page : delta);
 
