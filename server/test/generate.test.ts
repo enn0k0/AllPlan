@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockToIcs, effectiveExtras, escapeText, foldLine, foreignLines } from '../src/ics/generate';
+import { blockToIcs, effectiveExtras, escapeText, eventExtras, foldLine, foreignLines } from '../src/ics/generate';
 import { findComponents, parseIcs, textOf, unfold } from '../src/ics/parse';
 import { alarmMinutesOf, eventsFromIcs } from '../src/ics/events';
 import type { Block } from '../src/types';
@@ -60,6 +60,21 @@ describe('ICS-Erzeugung', () => {
     const d2 = sampleData();
     d2.settings = {};
     expect(blockToIcs(d2, d2.blocks[1], 'Europe/Berlin').ics).not.toContain('VALARM');
+  });
+
+  it('Standard-Erinnerung: defaultAlarms, sonst remindMin älterer App-Versionen; [] = keine', () => {
+    const d = sampleData();
+    const blk = d.blocks[1];
+    d.settings = { remindMin: 15 };
+    expect(effectiveExtras(d, blk).alarms).toEqual([15]);
+    expect(eventExtras(d, { id: 'e', title: 'Arzt' }).alarms).toEqual([15]);
+    d.settings = { remindMin: 15, defaultAlarms: [] };
+    expect(effectiveExtras(d, blk).alarms).toEqual([]);
+    expect(blockToIcs(d, blk, 'Europe/Berlin').ics).not.toContain('VALARM');
+    d.settings = { remindMin: 15, defaultAlarms: [30] };
+    expect(blockToIcs(d, blk, 'Europe/Berlin').ics).toContain('TRIGGER:-PT30M');
+    d.settings = { remindMin: -1 };
+    expect(effectiveExtras(d, blk).alarms).toBeUndefined();
   });
 
   it('andere Zeitzonen werden als UTC geschrieben; Ende 1440 = Mitternacht', () => {

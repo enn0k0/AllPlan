@@ -361,6 +361,49 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     return `Sport-Block ${blk.date} ${blk.start}–${blk.end} → ${moved ? `${moved.date} ${moved.start}–${moved.end} (${moved.status})` : 'neu verteilt'}`;
   });
 
+  await step('Apple 2b) Ganztägige Termine (1 Tag und 3 Tage) aus „Privat“: in Woche, Tag und Monat sichtbar, blockieren nicht', async () => {
+    const todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+    const plus = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const ymd = d => d.replace(/-/g, '');
+    const vcal = (uid, title, from, toExcl) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Apple Inc.//macOS 15.0//EN', 'BEGIN:VEVENT',
+      `UID:${uid}`, `SUMMARY:${title}`, `DTSTART;VALUE=DATE:${ymd(from)}`, `DTEND;VALUE=DATE:${ymd(toExcl)}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    await fake('PUT', '/__fake/object?cal=Privat&name=feiertag.ics', vcal('e2e-feiertag', 'Feiertag', todayStr, plus(todayStr, 1)));
+    await fake('PUT', '/__fake/object?cal=Privat&name=messe.ics', vcal('e2e-messe', 'Messe', todayStr, plus(todayStr, 3)));
+    await tab(A, '⚙');
+    await A.getByRole('button', { name: 'Jetzt mit Apple abgleichen' }).click();
+    await waitFor(async () => (await localData(A)).external?.filter(e => e.title === 'Messe').length === 3, 'ganztägige Termine in der App', 30000);
+    await settled(A);
+    const d = await localData(A);
+    const all = d.external.filter(e => e.title === 'Messe' || e.title === 'Feiertag');
+    assert(all.every(e => e.allDay && e.start === 0 && e.end === 1440), `nicht ganztägig: ${JSON.stringify(all)}`);
+    assert(JSON.stringify(all.filter(e => e.title === 'Messe').map(e => e.date)) === JSON.stringify([todayStr, plus(todayStr, 1), plus(todayStr, 2)]), 'Messe nicht an 3 Tagen');
+    // Ganztägige Termine blockieren die Planung nicht: an den Messe-Tagen (ab morgen, in dieser Woche) wird weiter geplant
+    const wsOf = x => { const t = new Date(`${x}T12:00:00Z`); return plus(x, -((t.getUTCDay() + 6) % 7)); };
+    const later = [plus(todayStr, 1), plus(todayStr, 2)].filter(x => wsOf(x) === wsOf(todayStr));
+    if (later.length) assert(d.blocks.some(b => b.status === 'planned' && later.includes(b.date)), `keine Blöcke an ${later.join(', ')}`);
+    // Mac: „Heute“ → Wochenansicht, ganztägige Termine in der Kopfzeile des heutigen Tages
+    await syncNow(B);
+    await closeSheet(B);
+    await B.getByRole('button', { name: 'Heute', exact: true }).click();
+    await B.locator('.week-head .dh.today .allday', { hasText: 'Feiertag' }).waitFor({ timeout: 10000 });
+    await B.locator('.week-head .dh.today .allday', { hasText: 'Messe' }).waitFor({ timeout: 10000 });
+    assert(!(await B.locator('.item.ext', { hasText: 'Messe' }).count()), 'ganztägiger Termin im Zeitraster statt in der Kopfzeile');
+    await shot(B, 'apple2b-mac-woche-ganztaegig');
+    // Monat: als ganztägiger Eintrag
+    await B.getByRole('button', { name: 'Monat', exact: true }).click();
+    await B.locator('.mday.today .mev.allday', { hasText: 'Messe' }).waitFor({ timeout: 10000 });
+    await shot(B, 'apple2b-mac-monat');
+    await B.getByRole('button', { name: 'Woche', exact: true }).click();
+    // iPhone: „Heute“ → Tagesansicht mit Ganztagszeile
+    await closeSheet(A);
+    await A.getByRole('button', { name: 'Heute', exact: true }).click();
+    await A.locator('.week-head.allday-row .allday', { hasText: 'Feiertag' }).waitFor({ timeout: 10000 });
+    await A.locator('.week-head.allday-row .allday', { hasText: 'Messe' }).waitFor({ timeout: 10000 });
+    await shot(A, 'apple2b-iphone-tag');
+    await tab(A, '⚙'); // die folgenden Schritte starten in den Einstellungen
+    return `${all.length} ganztägige Tageseinträge (Feiertag ${todayStr}, Messe 3 Tage)`;
+  });
+
   await step('Apple 3) Blöcke landen im Kalender „AllPlan“ (inkl. LOCATION/VALARM)', async () => {
     // Weiterer Abgleich überträgt die nach dem Ausweichen geänderten Blöcke
     await A.getByRole('button', { name: 'Jetzt mit Apple abgleichen' }).click();

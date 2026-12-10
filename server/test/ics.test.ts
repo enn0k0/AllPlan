@@ -75,6 +75,40 @@ describe('Zeiten und Zeitzonen', () => {
     expect(brief(eventsFromIcs([one], opts('2026-12-01', '2026-12-31')))).toEqual(['2026-12-12 0-1440 G Geburtstag']);
   });
 
+  it('ganztägig: Beginn vor dem Fenster, Geburtstag (jährlich, EXDATE), mehrtägige Serie', () => {
+    const ics = cal(
+      ev('UID:vor', 'SUMMARY:Reise', 'DTSTART;VALUE=DATE:20261128', 'DTEND;VALUE=DATE:20261204'),
+      ev('UID:bd', 'SUMMARY:Geburtstag Oma', 'DTSTART;VALUE=DATE:19501215', 'DTEND;VALUE=DATE:19501216', 'RRULE:FREQ=YEARLY', 'EXDATE;VALUE=DATE:20251215'),
+      ev('UID:wk', 'SUMMARY:Messe', 'DTSTART;VALUE=DATE:20261207', 'DTEND;VALUE=DATE:20261209', 'RRULE:FREQ=WEEKLY;COUNT=2'),
+    );
+    expect(brief(eventsFromIcs([ics], opts('2026-12-02', '2026-12-31')))).toEqual([
+      '2026-12-02 0-1440 G Reise', '2026-12-03 0-1440 G Reise',
+      '2026-12-07 0-1440 G Messe', '2026-12-08 0-1440 G Messe',
+      '2026-12-14 0-1440 G Messe', '2026-12-15 0-1440 G Geburtstag Oma', '2026-12-15 0-1440 G Messe',
+    ]);
+  });
+
+  it('ganztägig nach Outlook/Exchange-Art (Mitternacht bis Mitternacht mit X-MICROSOFT-CDO-ALLDAYEVENT)', () => {
+    const ics = cal(
+      ev('UID:ms1', 'SUMMARY:Betriebsausflug', 'DTSTART;TZID=W. Europe Standard Time:20261218T000000',
+        'DTEND;TZID=W. Europe Standard Time:20261219T000000', 'X-MICROSOFT-CDO-ALLDAYEVENT:TRUE'),
+      ev('UID:ms3', 'SUMMARY:Konferenz', 'DTSTART;TZID=America/New_York:20261221T000000',
+        'DTEND;TZID=America/New_York:20261224T000000', 'X-MICROSOFT-CDO-ALLDAYEVENT:TRUE'),
+      // Serie mit abgesagtem Vorkommen (EXDATE als Uhrzeit, wie Outlook es schreibt)
+      ev('UID:ms-s', 'SUMMARY:Homeoffice', 'DTSTART;TZID=Europe/Berlin:20261201T000000', 'DTEND;TZID=Europe/Berlin:20261202T000000',
+        'RRULE:FREQ=WEEKLY;COUNT=3', 'EXDATE;TZID=Europe/Berlin:20261208T000000', 'X-MICROSOFT-CDO-ALLDAYEVENT:TRUE'),
+      // ohne Kennzeichen bleibt ein Termin über 24 h ein Termin mit Uhrzeit (blockiert die Planung)
+      ev('UID:block', 'SUMMARY:Blocker', 'DTSTART;TZID=Europe/Berlin:20261229T000000', 'DTEND;TZID=Europe/Berlin:20261230T000000'),
+    );
+    const r = eventsFromIcs([ics], opts('2026-12-01', '2026-12-31'));
+    expect(brief(r)).toEqual([
+      '2026-12-01 0-1440 G Homeoffice', '2026-12-15 0-1440 G Homeoffice',
+      '2026-12-18 0-1440 G Betriebsausflug',
+      '2026-12-21 0-1440 G Konferenz', '2026-12-22 0-1440 G Konferenz', '2026-12-23 0-1440 G Konferenz',
+      '2026-12-29 0-1440 Blocker',
+    ]);
+  });
+
   it('teilt Termine über Mitternacht auf und schneidet am Fenster ab', () => {
     const ics = cal(ev('UID:n', 'SUMMARY:Nachtschicht', 'DTSTART;TZID=Europe/Berlin:20261210T220000', 'DTEND;TZID=Europe/Berlin:20261211T060000'));
     expect(brief(eventsFromIcs([ics], opts('2026-12-01', '2026-12-31')))).toEqual(['2026-12-10 1320-1440 Nachtschicht', '2026-12-11 0-360 Nachtschicht']);

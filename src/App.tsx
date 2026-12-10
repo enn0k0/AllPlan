@@ -13,7 +13,7 @@ import { MonthView } from './MonthView';
 import { YearView } from './YearView';
 import { WeekStrip } from './WeekStrip';
 import { makeSummarizer, monthStartOf } from './calgrid';
-import { PHONE_LANDSCAPE, useMedia } from './media';
+import { PHONE_LANDSCAPE, useMedia, WIDE } from './media';
 import { CreateDialog } from './CreateDialog';
 import { EventDialog } from './EventDialog';
 import { EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
@@ -73,10 +73,11 @@ export default function App() {
   const goDay = useCallback((d: string) => { setDay(d); setWs(weekStartOf(d)); setScrollReq(null); }, []);
   const openDay = useCallback((d: string) => { goDay(d); setView('day'); }, [goDay]);
   const changeView = useCallback((v: CalView) => { setScrollReq(null); setView(v); }, []);
-  // „Heute“: Tagesansicht von heute (Handy quer: aktuelle Woche), aktuelle volle Stunde oben – auch erneut in derselben Ansicht
+  // „Heute“: breit (Mac) Woche, Handy hochkant Tag, Handy quer Woche; aktuelle volle Stunde oben – auch erneut in derselben Ansicht
+  const wide = useMedia(WIDE);
   const goToday = () => {
     const n = nowInfo();
-    const t = todayTarget(n, landscape);
+    const t = todayTarget(n, landscape, wide);
     setNow(n);
     setDay(t.day); setWs(t.ws); setView(t.view);
     setScrollReq({ min: t.scrollMin, key: ++scrollSeq.current });
@@ -112,7 +113,7 @@ export default function App() {
       setNow(n);
       setData(d => plan(d));
       const d = dataRef.current;
-      // Erinnerungen: alarms von Block/Quelle/Termin, sonst settings.defaultAlarms bzw. remindMin
+      // Erinnerungen: alarms von Block/Quelle/Termin, sonst die Standard-Erinnerung (settings.defaultAlarms)
       for (const it of dueReminders(d, n, notified.current)) {
         const msg = `${it.title} ${it.date === n.date ? '' : 'morgen '}um ${minToHm(it.start)}`;
         setToast(msg);
@@ -146,7 +147,7 @@ export default function App() {
           <button className="icon-btn" aria-label="Neuer Eintrag" title="Neuer Eintrag"
             onClick={() => { const start = nextFullHour(nowInfo().min); setCreate({ date: day, start, end: start + 60 }); }}><PlusIcon /></button>
           <button className={'icon-btn' + (warn ? ' has-dot' : '')} aria-label={warn ? 'Verwalten (Hinweise vorhanden)' : 'Verwalten'}
-            title="Ziele, Aufgaben, Termine, Abwesenheiten, Hinweise" onClick={() => openManage(warn ? 'assistant' : lastTab.current)}>
+            title="Ziele, Aufgaben, Termine, Urlaub, Hinweise" onClick={() => openManage(warn ? 'assistant' : lastTab.current)}>
             <ManageIcon />{warn && <span className="dot" aria-hidden />}
           </button>
           <button className="icon-btn" aria-label="Einstellungen" title="Einstellungen" onClick={() => setSheet({ kind: 'settings' })}><GearIcon /></button>

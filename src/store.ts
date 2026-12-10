@@ -26,12 +26,26 @@ const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
   1: d => ({ ...d, version: 2, history: Array.isArray(d.history) ? d.history : [], external: Array.isArray(d.external) ? d.external : [] }),
 };
 
-export const defaultSettings: Settings = { dayStart: 7 * 60, dayEnd: 22 * 60, buffer: 15, maxPerDay: 300, remindMin: 10, freeDays: [], highlightApple: false };
+export const defaultSettings: Settings = { dayStart: 7 * 60, dayEnd: 22 * 60, buffer: 15, maxPerDay: 300, defaultAlarms: [10], freeDays: [], highlightApple: false };
 
 export const emptyData = (): Data => ({
   version: CURRENT_VERSION, events: [], goals: [], tasks: [], blocks: [], absences: [], history: [], external: [],
-  settings: { ...defaultSettings, freeDays: [] },
+  settings: { ...defaultSettings, freeDays: [], defaultAlarms: [...defaultSettings.defaultAlarms] },
 });
+
+/** Gültige Erinnerungszeiten: Minuten ≥ 0, ganzzahlig, eindeutig, aufsteigend. */
+const alarmList = (a: unknown[]) =>
+  [...new Set(a.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0).map(Math.round))].sort((x, y) => x - y);
+
+/**
+ * Eine gemeinsame „Standard-Erinnerung“: bisher gab es `remindMin` (nur In-App) und `defaultAlarms` (App und Apple,
+ * optional). Vorrang hat ein vorhandenes `defaultAlarms`, sonst wird `remindMin` übernommen, sonst der Standard.
+ */
+function standardAlarms(s: Record<string, unknown>): number[] {
+  if (Array.isArray(s.defaultAlarms)) return alarmList(s.defaultAlarms);
+  if (typeof s.remindMin === 'number' && Number.isFinite(s.remindMin) && s.remindMin >= 0) return [Math.round(s.remindMin)];
+  return [...defaultSettings.defaultAlarms];
+}
 
 /**
  * Bringt rohe Daten beliebiger (älterer) Version auf CURRENT_VERSION und normalisiert sie. Fehlt `version`, gilt 1.
@@ -62,9 +76,10 @@ const arr = <T,>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
 /** Standardwerte und Typen absichern; unbekannte Felder (auch Zusatzfelder) werden durchgereicht. */
 export function normalize(d: Partial<Data>): Data {
   const e = emptyData();
-  const settings = { ...defaultSettings, ...d.settings };
+  const raw = (d.settings && typeof d.settings === 'object' ? d.settings : {}) as Record<string, unknown>;
+  const { remindMin: _old, ...rest } = raw;
+  const settings = { ...defaultSettings, ...(rest as Partial<Settings>), defaultAlarms: standardAlarms(raw) };
   if (!Array.isArray(settings.freeDays)) settings.freeDays = [];
-  if (settings.defaultAlarms !== undefined && !Array.isArray(settings.defaultAlarms)) delete settings.defaultAlarms;
   settings.highlightApple = settings.highlightApple === true;
   return {
     ...e, ...d, version: CURRENT_VERSION, settings,

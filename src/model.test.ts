@@ -51,7 +51,9 @@ describe('migrate', () => {
     expect(d.goals).toEqual(v1.goals);
     expect(d.tasks).toEqual(v1.tasks);
     expect(d.blocks).toEqual(v1.blocks);
-    expect(d.settings).toMatchObject(v1.settings);
+    // remindMin geht in die gemeinsame Standard-Erinnerung über
+    const { remindMin, ...settings } = v1.settings;
+    expect(d.settings).toMatchObject({ ...settings, defaultAlarms: [remindMin] });
     expect((d as unknown as Record<string, unknown>).unbekannt).toEqual({ bleibt: true });
   });
 
@@ -73,7 +75,23 @@ describe('migrate', () => {
     const bad = normalize({ external: 'x', history: 3, settings: { defaultAlarms: 'x' } } as unknown as Partial<Data>);
     expect(bad.external).toEqual([]);
     expect(bad.history).toEqual([]);
-    expect(bad.settings.defaultAlarms).toBeUndefined();
+    expect(bad.settings.defaultAlarms).toEqual([10]);
+  });
+
+  it('eine Standard-Erinnerung: defaultAlarms vor remindMin, remindMin wird übernommen und entfernt', () => {
+    const s = (x: Record<string, unknown>) => normalize({ settings: x } as unknown as Partial<Data>).settings as unknown as Record<string, unknown>;
+    // vorhandenes defaultAlarms gewinnt (auch „keine“)
+    expect(s({ remindMin: 5, defaultAlarms: [60, 15, 15] })).toMatchObject({ defaultAlarms: [15, 60] });
+    expect(s({ remindMin: 5, defaultAlarms: [] }).defaultAlarms).toEqual([]);
+    // sonst die bisherige In-App-Erinnerung
+    expect(s({ remindMin: 30 }).defaultAlarms).toEqual([30]);
+    expect(s({ remindMin: 0 }).defaultAlarms).toEqual([0]);
+    // ohne beides: Standard 10 min
+    expect(s({}).defaultAlarms).toEqual([10]);
+    expect(s({ remindMin: -3, defaultAlarms: 'x' }).defaultAlarms).toEqual([10]);
+    expect(s({ remindMin: 30 })).not.toHaveProperty('remindMin');
+    // alte v1-Daten (nur remindMin)
+    expect(migrate(v1).settings.defaultAlarms).toEqual([10]);
   });
 });
 
@@ -269,25 +287,25 @@ describe('Detailfelder', () => {
     expect(resolveExtras(d, { ...b, location: '', notes: '', alarms: [] })).toEqual({ location: undefined, notes: undefined, url: 'https://x.de', alarms: [] });
   });
 
-  it('alarms: Quelle → settings.defaultAlarms → undefined', () => {
+  it('alarms: Quelle → Standard-Erinnerung (settings.defaultAlarms)', () => {
     const plain = goal();
-    expect(resolveExtras(data({ goals: [plain] }), b).alarms).toBeUndefined();
+    expect(resolveExtras(data({ goals: [plain] }), b).alarms).toEqual([10]);
     const d = data({ goals: [plain], settings: { ...emptyData().settings, defaultAlarms: [15] } });
     expect(resolveExtras(d, b).alarms).toEqual([15]);
     expect(resolveExtras(data({ goals: [{ ...plain, alarms: [] }], settings: d.settings }), b).alarms).toEqual([]);
   });
 
-  it('dueReminders nutzt alarms, sonst remindMin; jede Erinnerung nur einmal', () => {
+  it('dueReminders nutzt alarms, sonst die Standard-Erinnerung; jede Erinnerung nur einmal', () => {
     const d = data({
       goals: [g],
       blocks: [{ ...b, start: 600, end: 660 }],
       events: [{ id: 'e', title: 'Arzt', date: WS, start: 700, end: 730 }],
     });
     const seen = new Set<string>();
-    expect(dueReminders(d, { date: WS, min: 580 }, seen)).toEqual([]); // 20 min vorher: weder 10 noch remindMin 10
+    expect(dueReminders(d, { date: WS, min: 580 }, seen)).toEqual([]); // 20 min vorher: weder 10 noch Standard 10
     expect(dueReminders(d, { date: WS, min: 591 }, seen).map(r => r.title)).toEqual(['Sport']);
     expect(dueReminders(d, { date: WS, min: 592 }, seen)).toEqual([]);
-    expect(dueReminders(d, { date: WS, min: 690 }, seen).map(r => r.title)).toEqual(['Arzt']); // remindMin 10
+    expect(dueReminders(d, { date: WS, min: 690 }, seen).map(r => r.title)).toEqual(['Arzt']); // Standard-Erinnerung 10
     // mehrere Erinnerungen: 60 und 10 min vorher, beim späten Öffnen nur eine
     const d2 = data({ goals: [{ ...g, alarms: [10, 60] }], blocks: [{ ...b, start: 600, end: 660 }] });
     const s2 = new Set<string>();

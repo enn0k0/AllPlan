@@ -6,7 +6,7 @@ type Update = (fn: (d: Data) => Data) => void;
 
 const span = (a: Absence) => (a.from === a.to ? fmtDay(a.from) : `${fmtDay(a.from)} – ${fmtDay(a.to)}`);
 
-/** Urlaub und Abwesenheiten: Liste plus Formular (anlegen, bearbeiten, löschen). */
+/** Urlaub (in der Oberfläche immer „Urlaub“, auch für krank o. Ä.): Liste plus Formular (anlegen, bearbeiten, löschen). */
 export function AbsencesPanel({ data, update, today }: { data: Data; update: Update; today: string }) {
   const blank = (): Absence => ({ id: uid(), title: 'Urlaub', from: today, to: today, skipRecurring: true });
   const [a, setA] = useState<Absence>(blank);
@@ -31,7 +31,7 @@ export function AbsencesPanel({ data, update, today }: { data: Data; update: Upd
 
   return (
     <div className="panel absences">
-      <h3>Urlaub und Abwesenheit</h3>
+      <h3>Urlaub</h3>
       {sorted.length ? (
         <ul className="list">
           {sorted.map(x => (
@@ -42,10 +42,10 @@ export function AbsencesPanel({ data, update, today }: { data: Data; update: Upd
             </li>
           ))}
         </ul>
-      ) : <p className="muted small">An diesen Tagen plant der Assistent nichts ein; Wochenziele werden anteilig gekürzt.</p>}
+      ) : <p className="muted small">Noch kein Urlaub eingetragen. An Urlaubstagen plant der Assistent nichts ein; Wochenziele werden anteilig gekürzt.</p>}
       <form className="form" onSubmit={e => { e.preventDefault(); save(); }}>
         <label className="field"><span>Titel</span>
-          <input value={a.title} onChange={e => set({ title: e.target.value })} placeholder="z. B. Urlaub, krank" />
+          <input value={a.title} onChange={e => set({ title: e.target.value })} placeholder="z. B. Sommerurlaub, krank" />
         </label>
         <div className="grid2">
           <label className="field"><span>Von</span>
@@ -61,7 +61,7 @@ export function AbsencesPanel({ data, update, today }: { data: Data; update: Upd
         </label>
         {bad && <p className="err">Das Ende muss am oder nach dem Beginn liegen.</p>}
         <div className="row">
-          <button className="primary" type="submit" disabled={bad || !a.title.trim()}>{editing ? 'Speichern' : 'Abwesenheit hinzufügen'}</button>
+          <button className="primary" type="submit" disabled={bad || !a.title.trim()}>{editing ? 'Speichern' : 'Urlaub hinzufügen'}</button>
           {editing && <>
             <button type="button" onClick={() => setA(blank())}>Abbrechen</button>
             <button type="button" className="danger" onClick={remove}>Löschen</button>

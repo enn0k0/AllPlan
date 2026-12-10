@@ -269,7 +269,8 @@ interface CalendarExtras {
 
 interface Settings {
   // …
-  defaultAlarms?: number[]; // gilt, wenn weder Block noch Ziel/Aufgabe `alarms` haben
+  defaultAlarms?: number[]; // „Standard-Erinnerung“: gilt, wenn weder Block noch Ziel/Aufgabe `alarms` haben
+  remindMin?: number;       // nur ältere App-Versionen (In-App-Erinnerung); die App überführt ihn in defaultAlarms
 }
 ```
 
@@ -278,11 +279,12 @@ Regeln, nach denen der Server den Wert für einen Block bestimmt:
 1. **Block-Feld vor Feld der Quelle** (Ziel bzw. Aufgabe).
 2. Ein Block-Feld gilt auch, wenn es **leer** ist: `location: ""` bzw. `alarms: []` bedeutet „ausdrücklich
    kein Ort / keine Erinnerung“, auch wenn das Ziel einen hat. Fehlt das Feld (`undefined`), gilt die Quelle.
-3. `alarms` fehlt überall → `settings.defaultAlarms`; fehlt auch das → keine Erinnerung.
+3. `alarms` fehlt überall → `settings.defaultAlarms` (Standard-Erinnerung, `[]` = keine); fehlt das Feld (Daten
+   einer älteren App-Version), gilt `[settings.remindMin]`; fehlt auch das → keine Erinnerung.
 4. Ändert der Nutzer Ort/Notiz/URL/Erinnerungen in Apple Kalender, setzt der Server die entsprechenden
    **Block-Felder** (siehe oben) – die Quelle bleibt unverändert.
 
-Für **`FixedEvent`s** gelten die Felder des Termins; `alarms` fehlt → `settings.defaultAlarms` (wie in der App).
+Für **`FixedEvent`s** gelten die Felder des Termins; `alarms` fehlt → Standard-Erinnerung wie oben (wie in der App).
 
 ## Apple-Kalender je Ziel, Aufgabe und Termin
 
@@ -337,7 +339,7 @@ data.appleCalendars?: AppleCalendarInfo[];
 - Beim Lesen werden AllPlan-eigene Termine übersprungen (siehe „Ablauf“, Schritt 4).
 
 Erinnerungen über Apple Kalender erscheinen auf dem iPhone als normale Mitteilungen, **auch wenn AllPlan
-geschlossen ist** – eine gute Ergänzung zu den bisherigen In-App-Erinnerungen (`remindMin`).
+geschlossen ist** – die App nutzt dieselbe Standard-Erinnerung (`settings.defaultAlarms`) auch für ihre In-App-Mitteilungen.
 
 ## Stand im Client
 

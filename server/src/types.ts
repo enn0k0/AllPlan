@@ -72,7 +72,8 @@ export interface Data {
   goals: Source[];
   tasks: Source[];
   blocks: Block[];
-  settings: { defaultAlarms?: number[]; [k: string]: unknown };
+  /** defaultAlarms = „Standard-Erinnerung“; remindMin nur in Daten älterer App-Versionen (siehe standardAlarms). */
+  settings: { defaultAlarms?: number[]; remindMin?: number; [k: string]: unknown };
   external?: ExternalEvent[];
   appleCalendars?: AppleCalendarInfo[];
   [k: string]: unknown;

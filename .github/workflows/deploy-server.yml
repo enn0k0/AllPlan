@@ -71,7 +71,9 @@ jobs:
               exit 1
             fi
           fi
-          # Erlaubte App-Adressen in wrangler.toml eintragen (die lokalen Entwicklungsadressen bleiben erhalten)
+          # Erlaubte App-Adressen in wrangler.toml eintragen. In Produktion stehen dort NUR die App-Adresse(n): die lokalen
+          # Entwicklungsadressen aus wrangler.toml (http://localhost:…, für `wrangler dev`) werden ersetzt, und lokale
+          # Adressen (localhost, 127.0.0.1, [::1]) werden auch aus der Variable ALLOWED_ORIGINS entfernt.
           if [ -n "$ORIGINS_VAR" ]; then
             ORIGINS=$(printf '%s' "$ORIGINS_VAR" | tr -d ' ')
           else
@@ -81,8 +83,17 @@ jobs:
             echo "::error::ALLOWED_ORIGINS ist ungültig: erwartet z. B. https://<dein-name>.github.io (ohne Pfad, ohne / am Ende, mehrere durch Komma getrennt)."
             exit 1
           fi
-          sed -i -E "s|^ALLOWED_ORIGINS = \"|ALLOWED_ORIGINS = \"$ORIGINS,|" wrangler.toml
-          grep -q "^ALLOWED_ORIGINS = \"$ORIGINS," wrangler.toml || { echo "::error::ALLOWED_ORIGINS konnte nicht in wrangler.toml eingetragen werden."; exit 1; }
+          ORIGINS=$(printf '%s\n' "$ORIGINS" | tr ',' '\n' | { grep -Ev '^https?://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$' || true; } | awk 'NF && !seen[$0]++' | paste -sd, -)
+          if [ -z "$ORIGINS" ]; then
+            echo "::error::ALLOWED_ORIGINS enthält nur lokale Adressen (localhost) – für den Deploy wird die Adresse der App gebraucht, z. B. https://<dein-name>.github.io."
+            exit 1
+          fi
+          sed -i -E "s|^ALLOWED_ORIGINS = \".*\"[[:space:]]*$|ALLOWED_ORIGINS = \"$ORIGINS\"|" wrangler.toml
+          grep -qxF "ALLOWED_ORIGINS = \"$ORIGINS\"" wrangler.toml || { echo "::error::ALLOWED_ORIGINS konnte nicht in wrangler.toml eingetragen werden."; exit 1; }
+          if grep '^ALLOWED_ORIGINS' wrangler.toml | grep -Eq 'localhost|127\.0\.0\.1|\[::1\]'; then
+            echo "::error::In ALLOWED_ORIGINS steht noch eine lokale Adresse."
+            exit 1
+          fi
           echo "Erlaubte Ursprünge: $(grep '^ALLOWED_ORIGINS' wrangler.toml)"
           echo "deploy=true" >> "$GITHUB_OUTPUT"
 

@@ -46,19 +46,19 @@ export interface Reminder { key: string; title: string; date: string; start: num
 
 /**
  * Fällige In-App-Erinnerungen (heute und morgen): je Termin bzw. geplantem Block und Erinnerungszeit.
- * Erinnerungen: Block → resolveExtras().alarms, fester Termin → alarms ?? settings.defaultAlarms, Apple-Termin → alarms;
- * fehlen sie, gilt settings.remindMin. Fällig ist eine Erinnerung von (Beginn − alarm) bis Beginn. `seen` enthält die
+ * Erinnerungen: Block → resolveExtras().alarms, fester Termin und Apple-Termin → eigene alarms; fehlen sie, gilt die
+ * Standard-Erinnerung settings.defaultAlarms (dieselbe, die der Server nach Apple schreibt). Fällig ist eine Erinnerung von (Beginn − alarm) bis Beginn. `seen` enthält die
  * Schlüssel bereits gemeldeter Erinnerungen und wird ergänzt; pro Eintrag wird höchstens eine gemeldet (die nächste),
  * frühere Erinnerungszeiten gelten dann mit als gemeldet.
  */
 export function dueReminders(data: Data, now: Now, seen: Set<string>): Reminder[] {
   const out: Reminder[] = [];
-  const fallback = [data.settings.remindMin];
+  const fallback = data.settings.defaultAlarms ?? [];
   for (const [offset, date] of [[0, now.date], [1440, addDays(now.date, 1)]] as const) {
     const items = [
       ...activeEvents(data, date).map(e => ({
         id: `e${e.id}${date}`, title: e.title, start: e.start,
-        alarms: e.ext ? e.alarms ?? fallback : e.alarms ?? data.settings.defaultAlarms ?? fallback,
+        alarms: e.alarms ?? fallback,
       })),
       ...data.blocks.filter(b => b.date === date && b.status === 'planned').map(b => ({
         id: `b${b.id}`, title: titleOf(data, b), start: b.start, alarms: resolveExtras(data, b).alarms ?? fallback,

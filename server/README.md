@@ -16,7 +16,8 @@ Es läuft im **kostenlosen Tarif** von Cloudflare und ist für **eine Person** g
 
 > **Tipp:** Erinnerungen, die über Apple Kalender laufen, kommen als ganz normale iPhone-Mitteilungen an –
 > auch wenn AllPlan geschlossen ist. Dafür reicht es, an einem Ziel, einer Aufgabe oder einem Block Erinnerungen
-> (z. B. „10 Minuten vorher“) einzustellen oder in den Einstellungen Standard-Erinnerungen festzulegen.
+> (z. B. „10 Minuten vorher“) einzustellen; alles ohne eigene Erinnerung bekommt die **Standard-Erinnerung** aus den
+> Einstellungen (dieselbe gilt für die Mitteilungen in der App).
 
 > **Einrichtung ohne Terminal:** Die Schritt-für-Schritt-Anleitung für eine eigene Installation (Fork, Cloudflare
 > im Browser, automatischer Deploy über GitHub Actions) steht in der [Haupt-README](../README.md#teil-b-eigenen-sync-server-einrichten-optional).
@@ -84,14 +85,16 @@ database_id = "00000000-0000-0000-0000-000000000000"
 durch deine ID. (Die ID ist kein Geheimnis und darf ins Repository. Wer über GitHub Actions deployt, lässt den
 Platzhalter stehen und setzt stattdessen die Repository-Variable `D1_DATABASE_ID`, siehe unten.)
 
-Trage außerdem in `wrangler.toml` unter `ALLOWED_ORIGINS` die Adresse deiner App vorne ein (ohne Pfad, ohne `/` am
+Trage außerdem in `wrangler.toml` unter `ALLOWED_ORIGINS` die Adresse deiner App ein (ohne Pfad, ohne `/` am
 Ende), z. B.
 
 ```toml
-ALLOWED_ORIGINS = "https://<dein-name>.github.io,http://localhost:5173,http://localhost:4173"
+ALLOWED_ORIGINS = "https://<dein-name>.github.io"
 ```
 
-Sonst lehnt der Server Anfragen der App ab (CORS). Beim Deploy über GitHub Actions passiert das automatisch.
+Sonst lehnt der Server Anfragen der App ab (CORS). Die `localhost`-Adressen, die dort standardmäßig stehen, sind nur
+für die lokale Entwicklung (`wrangler dev`) gedacht und gehören nicht in den Produktivbetrieb. Beim Deploy über
+GitHub Actions passiert beides automatisch.
 
 Dann die Tabellen anlegen:
 
@@ -184,6 +187,23 @@ lehnt iCloud das Schreiben trotzdem ab (403), landen die Termine in „AllPlan�
 - Erster Abgleich nach dem Update: Die festen Termine werden einmalig angelegt (bei vielen wöchentlichen Terminen
   verteilt auf ein paar Läufe, siehe Anfragekontingent). Bestehende Blöcke bleiben unverändert im Kalender „AllPlan“.
 
+### Ganztägige Termine
+
+Ganztägige Termine aus den gelesenen Kalendern (`DTSTART;VALUE=DATE`, auch mehrtägig – das Ende ist wie in
+iCalendar exklusiv – und wiederkehrend, z. B. Geburtstage als jährliche Serie) erscheinen in AllPlan in der
+Ganztagszeile über dem Zeitraster (Tag und Woche), als ganztägiger Eintrag im Monat und als Punkt in Jahr und
+Wochenleiste. Termine nach Outlook-Art (00:00 bis 00:00 mit `X-MICROSOFT-CDO-ALLDAYEVENT:TRUE`, z. B. Einladungen
+aus Outlook) gelten ebenfalls als ganztägig.
+
+- **Planung:** Ganztägige Termine blockieren die automatische Planung **nicht** (ein Geburtstag oder „Messe“ heißt
+  nicht, dass den ganzen Tag keine Zeit ist). Soll an einem Tag nichts geplant werden, trage in AllPlan **Urlaub**
+  ein. Ein Termin mit Uhrzeit von 0 bis 24 Uhr ohne Outlook-Kennzeichen bleibt ein Termin mit Uhrzeit und blockiert.
+- **Nicht sichtbar** sind ganztägige Termine, wenn ihr Kalender nicht zum Lesen ausgewählt ist, außerhalb des
+  Lesefensters (heute − 7 bis heute + 56 Tage – der Monat bzw. das Jahr weiter in der Zukunft zeigt daher keine
+  Apple-Termine), im Kalender „AllPlan“ selbst (er wird nie gelesen) sowie aus Kalendern, die iCloud nicht als
+  CalDAV-Kalender anbietet: den automatischen **Geburtstagen** (kommen aus den Kontakten) und **abonnierten
+  Kalendern** wie Feiertagen. Wer Feiertage in AllPlan sehen möchte, legt sie in einem normalen iCloud-Kalender an.
+
 ---
 
 ## Automatisch deployen mit GitHub Actions (optional)
@@ -205,9 +225,11 @@ Vor dem Deploy trägt der Workflow in `wrangler.toml` ein:
 
 - die `D1_DATABASE_ID` anstelle des Platzhalters `00000000-0000-0000-0000-000000000000` (wird auf das UUID-Format
   geprüft, damit nicht versehentlich der Name eingetragen wird),
-- vorne in `ALLOWED_ORIGINS` die Adresse der App: den Inhalt der Variable `ALLOWED_ORIGINS` oder, wenn sie fehlt,
-  `https://<besitzer>.github.io` (aus `github.repository_owner`, kleingeschrieben). Die lokalen
-  Entwicklungsadressen bleiben erhalten. Der Lauf gibt die Zeile „Erlaubte Ursprünge: …“ aus.
+- als `ALLOWED_ORIGINS` **nur** die Adresse(n) der App: den Inhalt der Variable `ALLOWED_ORIGINS` oder, wenn sie
+  fehlt, `https://<besitzer>.github.io` (aus `github.repository_owner`, kleingeschrieben). Die lokalen
+  Entwicklungsadressen (`http://localhost:…`) aus `wrangler.toml` werden dabei ersetzt – im Repository bleiben sie
+  für `wrangler dev` stehen; lokale Adressen in der Variable werden ebenfalls entfernt. Der Lauf gibt die Zeile
+  „Erlaubte Ursprünge: …“ aus.
 
 Ohne `CLOUDFLARE_API_TOKEN` laufen nur die Tests, der Job bleibt grün. Die Secrets aus Schritt 5 (`APP_PASSWORD`,
 `APPLE_ID`, `APPLE_APP_PASSWORD`) setzt du einmalig mit `wrangler secret put` oder im Cloudflare-Dashboard – sie bleiben bei

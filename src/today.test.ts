@@ -13,6 +13,15 @@ describe('Heute-Knopf', () => {
     expect(t.ws).toBe('2026-12-07');
     expect(t.scrollMin).toBe(9 * 60);
   });
+  it('breiter Bildschirm (Mac): Wochenansicht der aktuellen Woche, volle Stunde oben', () => {
+    const t = todayTarget({ date: '2026-12-10', min: 8 * 60 + 5 }, false, true);
+    expect(t).toEqual({ view: 'week', shown: 'week', day: '2026-12-10', ws: '2026-12-07', scrollMin: 8 * 60 });
+  });
+  it('Handy quer bleibt bei gespeicherter Tagesansicht, auch wenn der Bildschirm breit ist', () => {
+    const t = todayTarget({ date: '2026-12-10', min: 9 * 60 }, true, true);
+    expect(t.view).toBe('day');
+    expect(t.shown).toBe('week');
+  });
   it('volle Stunde an den Rändern', () => {
     expect(fullHour(0)).toBe(0);
     expect(fullHour(59)).toBe(0);

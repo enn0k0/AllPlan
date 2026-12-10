@@ -1,5 +1,5 @@
 import { memo, PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { absenceOn, externalOn, titleOf, weekDays } from './scheduler';
+import { absenceOn, externalOn, titleOf, urlaubLabel, weekDays } from './scheduler';
 import { clamp, scrollParent, snap15, startGesture } from './dnd';
 import { DayColumn, Drag, DragMode, externalColor, H, Item, itemColor, Selection } from './DayColumn';
 import { addDays, minToHm, Now, parseISODate, weekdayOf, WEEKDAYS } from './time';
@@ -204,7 +204,7 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
           return (
             <div key={d} className={'dh' + (d === now.date ? ' today' : '') + (away ? ' absent' : '')}>
               {!single && <>{WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b></>}
-              {away && <span className="abs" title={away.title}>🏖 {away.title}</span>}
+              {away && <span className="abs" title={`${urlaubLabel(away)} – es wird nichts automatisch geplant`}>🏖 {away.title}</span>}
               {externalOn(data, d, true).map(x => (
                 <button key={x.id} type="button" className="allday" style={{ ['--c' as string]: externalColor(data, x) }}
                   title={`${x.title} · ganztägig · aus Apple Kalender: ${x.calendar}`} onClick={e => onSelect({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>

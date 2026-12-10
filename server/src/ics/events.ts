@@ -11,7 +11,8 @@ import { Component, findComponents, parseDuration, parseIcs, Prop, prop, props, 
 
 /** Zeitwert eines iCalendar-Eigenschaft: ganztägig oder Wanduhrzeit in einer Zeitzone. */
 export type DT =
-  | { allDay: true; day: number }
+  /** `keyTz`: ganztägig erst durch Umdeutung (Outlook-Art, siehe msAllDay) – Schlüssel wie der Zeitwert 00:00 in keyTz */
+  | { allDay: true; day: number; keyTz?: string }
   | { allDay: false; wall: Wall; tz: string; /** UTC oder floating ohne TZID */ kind: 'utc' | 'tzid' | 'floating' };
 
 const WINDOWS_TZ: Record<string, string> = {
@@ -69,6 +70,10 @@ export function parseDateValue(value: string, params: Record<string, string>, de
 
 /** Normalisierter Schlüssel eines Zeitpunkts (für EXDATE / RECURRENCE-ID): UTC-ms bzw. 'D'+Tag. */
 export function dtKey(dt: DT): string {
+  if (dt.allDay && dt.keyTz) {
+    const f = fromDayNumber(dt.day);
+    return String(wallToUtc({ y: f.y, m: f.m, d: f.d, h: 0, mi: 0, s: 0 }, dt.keyTz));
+  }
   return dt.allDay ? `D${dt.day}` : String(wallToUtc(dt.wall, dt.tz));
 }
 
@@ -339,15 +344,31 @@ export function eventInfo(ev: Component): EventInfo {
   return info;
 }
 
+/**
+ * Ganztägig nach Outlook/Exchange-Art: Beginn (und Ende) um 00:00 mit Uhrzeit statt VALUE=DATE, gekennzeichnet durch
+ * X-MICROSOFT-CDO-ALLDAYEVENT bzw. X-MICROSOFT-MSNCALENDAR-ALLDAYEVENT. Solche Termine (z. B. Einladungen aus Outlook)
+ * wären sonst ein Termin „0–24 Uhr“, der die ganze Planung des Tages blockiert. Ohne Kennzeichen bleibt ein Termin
+ * von Mitternacht bis Mitternacht bewusst ein Termin mit Uhrzeit (er kann absichtlich als Blocker gedacht sein).
+ */
+const MS_ALLDAY = ['X-MICROSOFT-CDO-ALLDAYEVENT', 'X-MICROSOFT-MSNCALENDAR-ALLDAYEVENT'];
+const msAllDay = (ev: Component) => MS_ALLDAY.some(n => prop(ev, n)?.value.trim().toUpperCase() === 'TRUE');
+const atMidnight = (w: Wall) => w.h === 0 && w.mi === 0 && w.s === 0;
+
 /** Beginn/Ende eines einzelnen VEVENT (ohne Serie). */
 export function eventTimes(ev: Component, tz: string): { start: DT; durationMs: number; durationDays: number } | null {
   const ds = prop(ev, 'DTSTART');
   if (!ds) return null;
-  const start = parseDateValue(ds.value, ds.params, tz);
+  let start = parseDateValue(ds.value, ds.params, tz);
   if (!start) return null;
   const de = prop(ev, 'DTEND');
   const du = prop(ev, 'DURATION');
-  const end = de ? parseDateValue(de.value, de.params, tz) : null;
+  let end = de ? parseDateValue(de.value, de.params, tz) : null;
+  if (!start.allDay && atMidnight(start.wall) && msAllDay(ev) && (!end || (!end.allDay && atMidnight(end.wall)))) {
+    const w = start.wall;
+    const day = dayNumber(w.y, w.m, w.d);
+    start = { allDay: true, day, keyTz: start.tz };
+    if (end && !end.allDay) end = { allDay: true, day: dayNumber(end.wall.y, end.wall.m, end.wall.d) };
+  }
   if (start.allDay) {
     let days = 1;
     if (end?.allDay) days = Math.max(1, end.day - start.day);
@@ -387,7 +408,7 @@ function masterOccurrences(ev: Component, tz: string, fromDay: number, toDay: nu
 
   const push = (dt: DT) => {
     const key = dtKey(dt);
-    if (ex.has(key)) return;
+    if (ex.has(key) || (dt.allDay && dt.keyTz && ex.has(`D${dt.day}`))) return;
     if (dt.allDay) occ.push({ key, allDay: true, startMs: dt.day, endMs: dt.day + t.durationDays, ev });
     else {
       const s = wallToUtc(dt.wall, dt.tz);
@@ -418,7 +439,7 @@ function masterOccurrences(ev: Component, tz: string, fromDay: number, toDay: nu
   for (const d of days) {
     if (d + spanDays + 1 < fromDay) continue;
     if (occ.length >= MAX_ENTRIES) break; // nur bei manipulierten Serien (z. B. tägliche Termine über Jahrhunderte)
-    if (st.allDay) push({ allDay: true, day: d });
+    if (st.allDay) push({ allDay: true, day: d, ...(st.keyTz ? { keyTz: st.keyTz } : {}) });
     else {
       const f = fromDayNumber(d);
       push({ allDay: false, wall: { ...st.wall, y: f.y, m: f.m, d: f.d }, tz: st.tz, kind: st.kind });
