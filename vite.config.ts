@@ -36,6 +36,9 @@ const csp = (): Plugin => ({
 // base './' damit die App auch unter einem Unterpfad (z. B. GitHub Pages) läuft
 export default defineConfig({
   base: './',
+  // Browser-Ziel wie bisher (Vite-5-Standard) – Vite 7+ zielt standardmäßig erst auf Safari 16.4/Chrome 111,
+  // ältere iPhones/iPads sollen die App aber weiter laden können
+  build: { target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'] },
   plugins: [
     react(),
     csp(),
