@@ -1,12 +1,12 @@
 # AllPlan-API – Vertrag für den Client
 
-Basis-URL: die Worker-URL, z. B. `https://allplan-api.<name>.workers.dev`. Alle Pfade beginnen mit `/api/`.
+Basis-URL: die Worker-URL, z. B. `https://allplan-api.<dein-name>.workers.dev`. Alle Pfade beginnen mit `/api/`.
 
 ## Allgemeines
 
 - Anfragen und Antworten sind JSON (`Content-Type: application/json`). Antworten tragen `Cache-Control: no-store`.
-- **CORS:** Nur Ursprünge aus `ALLOWED_ORIGINS` (`https://enn0k0.github.io`, `http://localhost:5173`,
-  `http://localhost:4173`). Andere Browser-Ursprünge bekommen `403`. Erlaubte Kopfzeilen: `Authorization`,
+- **CORS:** Nur Ursprünge aus `ALLOWED_ORIGINS` (die Adresse der App, z. B. `https://<dein-name>.github.io` –
+  beim Deploy per GitHub Actions automatisch eingetragen –, dazu `http://localhost:5173` und `http://localhost:4173`). Andere Browser-Ursprünge bekommen `403`. Erlaubte Kopfzeilen: `Authorization`,
   `Content-Type`; Methoden: `GET, POST, PUT, OPTIONS`.
 - **Fehler** haben immer die Form `{ "error": "Text auf Deutsch" }` (bei 409 zusätzlich `version` und `data`).
 - Statuscodes: `400` ungültige Eingabe, `401` nicht angemeldet/Token abgelaufen, `403` Ursprung nicht erlaubt,

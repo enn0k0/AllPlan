@@ -1,7 +1,12 @@
 name: Server testen und deployen
 
 # Tests laufen bei jedem Push (alle Branches); deployt wird nur von den Branches, von denen auch die App
-# veröffentlicht wird (siehe pages.yml) – nie von Feature-Branches. Pull Requests aus Forks lösen nichts aus.
+# veröffentlicht wird (siehe pages.yml): `main` und der Standard-Branch des Repositorys – nie von Feature-Branches.
+# Pull Requests aus Forks lösen nichts aus.
+#
+# Einstellungen (GitHub → Settings → Secrets and variables → Actions):
+#   Secrets:   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
+#   Variablen: D1_DATABASE_ID (Pflicht für den Deploy), ALLOWED_ORIGINS (optional, siehe unten)
 on:
   push:
     paths:
@@ -40,10 +45,14 @@ jobs:
       # Deploy nur, wenn das Secret CLOUDFLARE_API_TOKEN gesetzt ist – sonst endet der Job hier grün.
       - name: Deploy-Voraussetzungen prüfen
         id: check
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/eloquent-archimedes-xkyavp'
+        if: github.ref == 'refs/heads/main' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           D1_ID: ${{ vars.D1_DATABASE_ID }}
+          # Adresse der App: Repository-Variable ALLOWED_ORIGINS (kommagetrennt, z. B. für eine eigene Domain) oder
+          # sonst automatisch die GitHub-Pages-Adresse des Repository-Besitzers, https://<besitzer>.github.io
+          ORIGINS_VAR: ${{ vars.ALLOWED_ORIGINS }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           if [ -z "$CF_TOKEN" ]; then
             echo "::notice::CLOUDFLARE_API_TOKEN ist nicht gesetzt – Tests sind gelaufen, Deploy wird übersprungen."
@@ -62,6 +71,19 @@ jobs:
               exit 1
             fi
           fi
+          # Erlaubte App-Adressen in wrangler.toml eintragen (die lokalen Entwicklungsadressen bleiben erhalten)
+          if [ -n "$ORIGINS_VAR" ]; then
+            ORIGINS=$(printf '%s' "$ORIGINS_VAR" | tr -d ' ')
+          else
+            ORIGINS="https://$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]').github.io"
+          fi
+          if ! printf '%s' "$ORIGINS" | grep -Eq '^https?://[A-Za-z0-9.:-]+(,https?://[A-Za-z0-9.:-]+)*$'; then
+            echo "::error::ALLOWED_ORIGINS ist ungültig: erwartet z. B. https://<dein-name>.github.io (ohne Pfad, ohne / am Ende, mehrere durch Komma getrennt)."
+            exit 1
+          fi
+          sed -i -E "s|^ALLOWED_ORIGINS = \"|ALLOWED_ORIGINS = \"$ORIGINS,|" wrangler.toml
+          grep -q "^ALLOWED_ORIGINS = \"$ORIGINS," wrangler.toml || { echo "::error::ALLOWED_ORIGINS konnte nicht in wrangler.toml eingetragen werden."; exit 1; }
+          echo "Erlaubte Ursprünge: $(grep '^ALLOWED_ORIGINS' wrangler.toml)"
           echo "deploy=true" >> "$GITHUB_OUTPUT"
 
       - name: D1-Migrationen anwenden

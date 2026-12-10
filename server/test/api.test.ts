@@ -10,7 +10,7 @@ import { kvGet } from '../src/db';
 import { K } from '../src/apple/sync';
 import { FakeICloud, HOME_PATH, PASS, USER } from './helpers/fakeICloud';
 
-const ORIGIN = 'https://enn0k0.github.io';
+const ORIGIN = 'https://beispiel.github.io';
 const PLANNER = '/api/docs/planner';
 
 function setup(opts: { icloud?: FakeICloud; env?: Partial<Env> } = {}) {
@@ -18,7 +18,7 @@ function setup(opts: { icloud?: FakeICloud; env?: Partial<Env> } = {}) {
   const icloud = opts.icloud ?? new FakeICloud();
   const env: Env = {
     DB: db,
-    ALLOWED_ORIGINS: 'https://enn0k0.github.io,http://localhost:5173,http://localhost:4173',
+    ALLOWED_ORIGINS: 'https://beispiel.github.io,http://localhost:5173,http://localhost:4173',
     TIMEZONE: 'Europe/Berlin',
     APP_PASSWORD: 'richtig',
     APPLE_ID: USER,

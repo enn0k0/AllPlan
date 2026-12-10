@@ -109,7 +109,7 @@ export function AccountPanel({ client }: { client: SyncClient }) {
           : <p className="muted">Optional: Mit deinem AllPlan-Server synchronisierst du mehrere Geräte und Apple Kalender. Ohne Anmeldung bleiben die Daten nur in diesem Browser.</p>}
         <form noValidate onSubmit={e => { e.preventDefault(); void login(); }}>
           <label className="field"><span>Server-Adresse</span>
-            <input type="text" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="url" placeholder="https://allplan-api.….workers.dev" value={url} onChange={e => setUrl(e.target.value)} />
+            <input type="text" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="url" placeholder="https://allplan-api.<dein-name>.workers.dev" value={url} onChange={e => setUrl(e.target.value)} />
           </label>
           <label className="field"><span>Passwort</span>
             <input type="password" autoComplete="current-password" value={pw} onChange={e => setPw(e.target.value)} />

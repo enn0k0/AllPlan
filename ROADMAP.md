@@ -10,7 +10,7 @@ Legende: ✅ fertig · 🚧 in Arbeit · ⬜ geplant
 - ✅ Assistent: Tagesagenda, Fortschritt, Hinweise; verpasste Blöcke werden neu eingeplant
 - ✅ Blöcke abhaken / verschieben / fixieren, Erinnerungen bei offenem Tab
 - ✅ Lokale Speicherung, Backup per Export/Import
-- ✅ Online über GitHub Pages: https://enn0k0.github.io/AllPlan/
+- ✅ Online über GitHub Pages (`https://<dein-name>.github.io/<repo>/`, Einrichtung siehe README)
 
 ## Phase 1 – Planung & Bedienung (ohne Server) ✅
 **Bedienung**

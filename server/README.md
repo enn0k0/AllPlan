@@ -18,6 +18,10 @@ Es läuft im **kostenlosen Tarif** von Cloudflare und ist für **eine Person** g
 > auch wenn AllPlan geschlossen ist. Dafür reicht es, an einem Ziel, einer Aufgabe oder einem Block Erinnerungen
 > (z. B. „10 Minuten vorher“) einzustellen oder in den Einstellungen Standard-Erinnerungen festzulegen.
 
+> **Einrichtung ohne Terminal:** Die Schritt-für-Schritt-Anleitung für eine eigene Installation (Fork, Cloudflare
+> im Browser, automatischer Deploy über GitHub Actions) steht in der [Haupt-README](../README.md#teil-b-eigenen-sync-server-einrichten-optional).
+> Dieser Text beschreibt den Weg per Terminal (`wrangler`) und die technischen Details.
+
 ---
 
 ## Was du brauchst
@@ -77,7 +81,17 @@ Die Ausgabe enthält eine Zeile wie `database_id = "1234abcd-…"`. Öffne `wran
 database_id = "00000000-0000-0000-0000-000000000000"
 ```
 
-durch deine ID. (Die ID ist kein Geheimnis und darf ins Repository.)
+durch deine ID. (Die ID ist kein Geheimnis und darf ins Repository. Wer über GitHub Actions deployt, lässt den
+Platzhalter stehen und setzt stattdessen die Repository-Variable `D1_DATABASE_ID`, siehe unten.)
+
+Trage außerdem in `wrangler.toml` unter `ALLOWED_ORIGINS` die Adresse deiner App vorne ein (ohne Pfad, ohne `/` am
+Ende), z. B.
+
+```toml
+ALLOWED_ORIGINS = "https://<dein-name>.github.io,http://localhost:5173,http://localhost:4173"
+```
+
+Sonst lehnt der Server Anfragen der App ab (CORS). Beim Deploy über GitHub Actions passiert das automatisch.
 
 Dann die Tabellen anlegen:
 
@@ -98,6 +112,7 @@ für Kalender/Kontakte/Mail-Protokolle gilt und das du jederzeit einzeln widerru
 ## Schritt 5: Geheimnisse (Secrets) setzen
 
 Jeder Befehl fragt nach dem Wert; der Wert wird verschlüsselt bei Cloudflare gespeichert und taucht nirgends im Code auf.
+(Gleichwertig im Dashboard: Workers & Pages → allplan-api → Settings → Variables and Secrets → Add, Type „Secret“.)
 
 ```bash
 npx wrangler secret put APP_PASSWORD        # ein selbst gewähltes, langes Passwort für die AllPlan-Anmeldung
@@ -174,18 +189,28 @@ lehnt iCloud das Schreiben trotzdem ab (403), landen die Termine in „AllPlan�
 ## Automatisch deployen mit GitHub Actions (optional)
 
 Die Datei `.github/workflows/deploy-server.yml` testet den Server bei jedem Push, der `server/` ändert, und
-deployt ihn – nur von den Branches `main` und `claude/eloquent-archimedes-xkyavp` (dieselben wie für die App in
-`pages.yml`), nie von anderen Branches – **wenn** folgende Repository-Secrets gesetzt sind
-(GitHub → Repository → Settings → Secrets and variables → Actions):
+deployt ihn – nur von `main` und vom Standard-Branch des Repositorys (dieselben Branches wie für die App in
+`pages.yml`), nie von anderen Branches – **wenn** folgende Werte gesetzt sind
+(GitHub → Repository → Settings → Secrets and variables → Actions). Manuell starten: Actions →
+„Server testen und deployen“ → Run workflow.
 
 | Name | Art | Inhalt |
 | --- | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | Secret | API-Token aus Schritt 2, Variante B |
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | deine Cloudflare-Account-ID |
-| `D1_DATABASE_ID` | Variable (optional) | nur nötig, wenn du die ID nicht in `wrangler.toml` einträgst |
+| `D1_DATABASE_ID` | Variable | Database ID (nicht der Name!); nur entbehrlich, wenn die ID in `wrangler.toml` steht |
+| `ALLOWED_ORIGINS` | Variable (optional) | Adresse(n) der App, kommagetrennt, z. B. für eine eigene Domain |
+
+Vor dem Deploy trägt der Workflow in `wrangler.toml` ein:
+
+- die `D1_DATABASE_ID` anstelle des Platzhalters `00000000-0000-0000-0000-000000000000` (wird auf das UUID-Format
+  geprüft, damit nicht versehentlich der Name eingetragen wird),
+- vorne in `ALLOWED_ORIGINS` die Adresse der App: den Inhalt der Variable `ALLOWED_ORIGINS` oder, wenn sie fehlt,
+  `https://<besitzer>.github.io` (aus `github.repository_owner`, kleingeschrieben). Die lokalen
+  Entwicklungsadressen bleiben erhalten. Der Lauf gibt die Zeile „Erlaubte Ursprünge: …“ aus.
 
 Ohne `CLOUDFLARE_API_TOKEN` laufen nur die Tests, der Job bleibt grün. Die Secrets aus Schritt 5 (`APP_PASSWORD`,
-`APPLE_ID`, `APPLE_APP_PASSWORD`) setzt du weiterhin einmalig mit `wrangler secret put` – sie bleiben bei
+`APPLE_ID`, `APPLE_APP_PASSWORD`) setzt du einmalig mit `wrangler secret put` oder im Cloudflare-Dashboard – sie bleiben bei
 späteren Deploys erhalten.
 
 ---
