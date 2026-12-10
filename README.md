@@ -1,4 +1,53 @@
+<a id="top"></a>
+
 # AllPlan
+
+Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planner with a personal assistant.
+
+**Sprache / Language:** [🇩🇪 Deutsch](#deutsch) · [🇬🇧 English](#english)
+
+<table>
+<tr>
+<td valign="top">
+
+**[🇩🇪 Deutsch](#deutsch)**
+
+- [Funktionen](#de-funktionen)
+- [Was du brauchst](#de-voraussetzungen)
+- [Teil A: App kopieren und online stellen](#de-teil-a)
+- [Teil B: Eigenen Sync-Server einrichten](#de-teil-b)
+- [Teil C: Apple Kalender verbinden](#de-teil-c)
+- [Teil D: In der App anmelden und Geräte verbinden](#de-teil-d)
+- [Welches Passwort gehört wohin](#de-passwoerter)
+- [Fehlerbehebung](#de-fehlerbehebung)
+- [Updates aus dem Original übernehmen](#de-updates)
+- [Entwicklung](#de-entwicklung)
+
+</td>
+<td valign="top">
+
+**[🇬🇧 English](#english)**
+
+- [Features](#en-features)
+- [What you need](#en-requirements)
+- [Part A: Copy the app and put it online](#en-part-a)
+- [Part B: Set up your own sync server](#en-part-b)
+- [Part C: Connect Apple Calendar](#en-part-c)
+- [Part D: Sign in to the app and connect devices](#en-part-d)
+- [Which password goes where](#en-passwords)
+- [Troubleshooting](#en-troubleshooting)
+- [Pulling in updates from the original](#en-updates)
+- [Development](#en-development)
+
+</td>
+</tr>
+</table>
+
+---
+
+<a id="deutsch"></a>
+
+# 🇩🇪 Deutsch
 
 Ein flexibler Wochenplaner mit persönlichem Assistenten. Statt starrer Termine legst du fest,
 **was** du pro Woche schaffen willst – AllPlan verteilt es automatisch in deine freie Zeit.
@@ -10,21 +59,31 @@ zwischen mehreren Geräten abgleicht und AllPlan mit **Apple Kalender (iCloud)**
 Dieses Repository kannst du kopieren („forken“) und damit deine **eigene** AllPlan-Installation betreiben. Die
 Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne Terminal, nur im Browser.
 
+<a id="de-funktionen"></a>
+
 ## Funktionen
 - **Feste Termine** (einmalig oder wöchentlich) – z. B. Arbeit, Arzt.
 - **Wochenziele** – „3× Sport à 60 min, abends“ oder „3 h Projekt in 90‑min‑Blöcken“.
 - **Aufgaben** mit Aufwand, Deadline und Priorität – werden vor der Deadline eingeplant.
+- **Urlaub und Abwesenheiten** – an diesen Tagen plant der Assistent nichts ein, Wochenziele werden anteilig
+  gekürzt, wöchentliche Termine können entfallen.
 - **Automatische Planung** ohne Überschneidungen, mit Puffer und Tageslimit; Sitzungen werden über die Woche verteilt.
 - **Assistent**: Tagesagenda, Fortschritt der Wochenziele, Warnungen bei Überschneidungen,
   gefährdeten Deadlines und verpassten Blöcken. Verpasstes wird automatisch neu eingeplant.
 - Ansichten **Tag, Woche, Monat, Jahr**; Einträge antippen öffnet ein Popup (Uhrzeit per Drehrad ändern),
   freie Stelle antippen oder aufziehen legt einen Eintrag an, Blöcke und Termine lassen sich ziehen.
 - Blöcke **abhaken**, **verschieben** (Assistent sucht neuen Platz) oder **fixieren**.
+- **Bedienung:** Das **Listen-Symbol** oben rechts öffnet **„Verwalten“** mit den Reitern „Assistent“, „Ziele“,
+  „Aufgaben“, „Termine“ und „Urlaub“; das **Zahnrad** öffnet die **„Einstellungen“** (u. a. „Konto & Sync“).
 - **Erinnerungen** im Browser (solange der Tab offen ist) bzw. über Apple Kalender als iPhone-Mitteilung.
-- Daten liegen lokal im Browser; Backup per JSON-Export/-Import.
+- Daten liegen lokal im Browser; Backup per JSON-Export/-Import (Zahnrad → „Backup exportieren“).
 - Optional: **Sync** zwischen Geräten und **Apple Kalender** in beide Richtungen (eigener Server, siehe Teil B/C).
 
+[↑ nach oben](#top)
+
 ---
+
+<a id="de-voraussetzungen"></a>
 
 ## Was du brauchst
 
@@ -41,15 +100,19 @@ von Cloudflare (Workers Free + D1 Free) – AllPlan braucht nur einen Bruchteil 
 Die Einrichtung hat vier Teile. **Nur Teil A ist Pflicht** – danach kannst du AllPlan schon benutzen (Daten bleiben
 dann im Browser des jeweiligen Geräts).
 
-- **Teil A:** App kopieren und online stellen (ca. 10 Minuten)
-- **Teil B:** eigenen Sync-Server einrichten (optional, ca. 20 Minuten)
-- **Teil C:** Apple Kalender verbinden (optional, braucht Teil B)
-- **Teil D:** in der App anmelden, weitere Geräte verbinden
+- **[Teil A](#de-teil-a):** App kopieren und online stellen (ca. 10 Minuten)
+- **[Teil B](#de-teil-b):** eigenen Sync-Server einrichten (optional, ca. 20 Minuten)
+- **[Teil C](#de-teil-c):** Apple Kalender verbinden (optional, braucht Teil B)
+- **[Teil D](#de-teil-d):** in der App anmelden, weitere Geräte verbinden
 
 In den Beispielen steht `<dein-name>` für deinen GitHub-Benutzernamen (bzw. deine Cloudflare-Subdomain) und
 `<repo>` für den Namen deiner Kopie (normalerweise `AllPlan`). Spitze Klammern nie mit eintippen.
 
+[↑ nach oben](#top)
+
 ---
+
+<a id="de-teil-a"></a>
 
 ## Teil A: App kopieren und online stellen
 
@@ -69,9 +132,9 @@ In Forks sind die automatischen Abläufe („Workflows“) anfangs ausgeschaltet
 
 ### A4. App zum ersten Mal veröffentlichen
 1. Reiter **Actions** → links **Deploy to GitHub Pages** → rechts **Run workflow**.
-2. Bei „Use workflow from“ den vorausgewählten Standard-Branch lassen und auf den grünen Knopf **Run workflow** klicken.
-3. Nach 1–2 Minuten erscheint ein grüner Haken. Danach wird die App bei jeder Änderung auf dem Standard-Branch
-   (oder `main`) automatisch neu veröffentlicht.
+2. Bei „Use workflow from“ den vorausgewählten Branch **`main`** lassen und auf den grünen Knopf **Run workflow** klicken.
+3. Nach 1–2 Minuten erscheint ein grüner Haken. Danach wird die App bei jeder Änderung auf `main` automatisch neu
+   veröffentlicht.
 
 > Erscheint ein roter Fehler „Pages … not enabled“ oder Ähnliches, prüfe Schritt A3 und starte den Workflow erneut.
 
@@ -86,14 +149,19 @@ https://<dein-name>.github.io/<repo>/
 dabei kleingeschrieben.
 
 Du kannst AllPlan ab sofort **ohne Server** benutzen: Alles wird im Browser gespeichert. Sichere deine Daten ab und
-zu über den Export (JSON-Backup), denn Browser-Daten können z. B. beim Löschen des Verlaufs verloren gehen.
+zu über den Export (Zahnrad → „Backup exportieren“), denn Browser-Daten können z. B. beim Löschen des Verlaufs
+verloren gehen.
 
 ### A6. Auf den iPhone-Home-Bildschirm legen
 1. Den App-Link in **Safari** öffnen.
 2. Unten auf **Teilen** (Quadrat mit Pfeil) tippen → **Zum Home-Bildschirm** → **Hinzufügen**.
 3. AllPlan startet ab dann im Vollbild wie eine normale App und funktioniert auch ohne Internet.
 
+[↑ nach oben](#top)
+
 ---
+
+<a id="de-teil-b"></a>
 
 ## Teil B: Eigenen Sync-Server einrichten (optional)
 
@@ -101,7 +169,7 @@ Der Server ist ein Cloudflare Worker mit einer kleinen Datenbank (D1). Er wird *
 installiert – du musst nur ein paar Werte von Cloudflare nach GitHub kopieren.
 
 > **Notiere dir die folgenden Werte** in einer Notiz oder besser in deinem Passwort-Manager. Die Übersicht
-> [„Welches Passwort gehört wohin“](#welches-passwort-gehört-wohin) fasst alles zusammen.
+> [„Welches Passwort gehört wohin“](#de-passwoerter) fasst alles zusammen.
 
 ### B1. Cloudflare-Konto anlegen
 1. <https://dash.cloudflare.com/sign-up> öffnen, registrieren, E-Mail-Adresse bestätigen.
@@ -165,13 +233,12 @@ Adresse(n) ein, ohne Pfad und ohne `/` am Ende, mehrere durch Komma getrennt, z.
 `https://plan.example.org,https://<dein-name>.github.io`.
 
 ### B7. Server installieren (deployen)
-1. Reiter **Actions** → links **Server testen und deployen** → **Run workflow** → Standard-Branch lassen →
+1. Reiter **Actions** → links **Server testen und deployen** → **Run workflow** → Branch **`main`** lassen →
    **Run workflow**.
 2. Nach 1–3 Minuten sollte ein grüner Haken erscheinen. Ein Klick auf den Lauf zeigt bei Problemen die
-   Fehlermeldung (siehe [Fehlerbehebung](#fehlerbehebung)).
+   Fehlermeldung (siehe [Fehlerbehebung](#de-fehlerbehebung)).
 
-Künftig wird der Server bei jeder Änderung im Ordner `server/` auf dem Standard-Branch (oder `main`) automatisch
-neu installiert.
+Künftig wird der Server bei jeder Änderung im Ordner `server/` auf `main` automatisch neu installiert.
 
 ### B8. Server-Adresse herausfinden
 Im Cloudflare-Dashboard unter **Workers & Pages** steht jetzt ein Worker **allplan-api**. Seine Adresse lautet
@@ -204,9 +271,13 @@ Diese Werte bekommt nur der Server – nicht GitHub.
 
 Secrets bleiben bei späteren automatischen Deploys erhalten; du setzt sie nur einmal.
 
-Weiter mit **Teil D**, wenn du Apple Kalender nicht brauchst – sonst zuerst Teil C.
+Weiter mit **[Teil D](#de-teil-d)**, wenn du Apple Kalender nicht brauchst – sonst zuerst [Teil C](#de-teil-c).
+
+[↑ nach oben](#top)
 
 ---
+
+<a id="de-teil-c"></a>
 
 ## Teil C: Apple Kalender verbinden (optional)
 
@@ -227,8 +298,9 @@ Wie in B9 (Cloudflare → allplan-api → Settings → Variables and Secrets →
 Dann **Deploy** klicken.
 
 ### C3. Abgleich in der App einschalten
-Voraussetzung: Du bist in der App angemeldet (Teil D1).
-1. In AllPlan oben rechts auf das **Zahnrad** (Einstellungen) tippen → Abschnitt **Konto & Sync**. Im Abschnitt **Apple Kalender** muss jetzt **„Eingerichtet: ja“** stehen.
+Voraussetzung: Du bist in der App angemeldet ([Teil D1](#de-teil-d)).
+1. In AllPlan oben rechts auf das **Zahnrad** (Einstellungen) tippen → Abschnitt **Konto & Sync**. Im Abschnitt
+   **Apple Kalender** muss jetzt **„Eingerichtet: ja“** stehen.
 2. **„Mit Apple Kalender abgleichen“** einschalten.
 3. Für den Anfang **„Nur auf Knopfdruck“** wählen und auf **„Jetzt mit Apple abgleichen“** tippen. Dabei legt AllPlan
    in iCloud den Kalender **„AllPlan“** an, in dem deine geplanten Blöcke erscheinen.
@@ -241,8 +313,8 @@ noch (x von y)“.
 
 ### C4. Gut zu wissen
 - **Eigener Kalender je Ziel, Aufgabe oder Termin:** Nach dem ersten Abgleich gibt es beim Bearbeiten von Zielen,
-  Aufgaben und festen Terminen das Feld **„Apple-Kalender“**. Standard ist „AllPlan“; wählst du z. B. „Arbeit“,
-  landen die Einträge dort und erscheinen in AllPlan in dessen Farbe.
+  Aufgaben und festen Terminen (Listen-Symbol → „Verwalten“) das Feld **„Apple-Kalender“**. Standard ist „AllPlan“;
+  wählst du z. B. „Arbeit“, landen die Einträge dort und erscheinen in AllPlan in dessen Farbe.
 - **Keine Doppel:** Liest AllPlan einen Kalender, in den es auch selbst schreibt, werden die eigenen Einträge beim
   Lesen übersprungen. AllPlan ändert oder löscht nur Termine, die es selbst angelegt hat.
 - **Feste Termine nur in eine Richtung:** Feste Termine aus AllPlan werden nach Apple geschrieben. Änderst oder
@@ -254,7 +326,11 @@ noch (x von y)“.
 - Lässt sich der Kalender „AllPlan“ nicht anlegen, lege ihn in Apple Kalender selbst an (iCloud, Name genau `AllPlan`).
 - **Zugriff widerrufen:** auf account.apple.com beim app-spezifischen Passwort „AllPlan“ auf **Widerrufen**.
 
+[↑ nach oben](#top)
+
 ---
+
+<a id="de-teil-d"></a>
 
 ## Teil D: In der App anmelden und Geräte verbinden
 
@@ -280,7 +356,11 @@ noch (x von y)“.
   löschen/neu erstellen, das Apple-Passwort widerrufen und neu erstellen, `APP_PASSWORD` neu setzen (alle
   App-Sitzungen beenden: siehe [server/README.md](server/README.md#zugriff-widerrufen)).
 
+[↑ nach oben](#top)
+
 ---
+
+<a id="de-passwoerter"></a>
 
 ## Welches Passwort gehört wohin
 
@@ -295,7 +375,11 @@ noch (x von y)“.
 | `APPLE_APP_PASSWORD` | app-spezifisches Passwort von account.apple.com (C1) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | **ja** |
 | Server-Adresse | `https://allplan-api.<dein-name>.workers.dev` (B8) | in der App: Zahnrad (Einstellungen) → Konto & Sync | nein |
 
+[↑ nach oben](#top)
+
 ---
+
+<a id="de-fehlerbehebung"></a>
 
 ## Fehlerbehebung
 
@@ -306,6 +390,7 @@ noch (x von y)“.
 | „In server/wrangler.toml steht noch die Platzhalter-database_id“ | Variable `D1_DATABASE_ID` fehlt oder ist falsch benannt (Reiter **Variables**, nicht Secrets). |
 | Fehler „Authentication error“ / „not authorized“ beim Deploy | Token ohne die nötigen Rechte (B5: Vorlage „Edit Cloudflare Workers“ **plus** Account → D1 → Edit) oder falsche `CLOUDFLARE_ACCOUNT_ID`. Neues Token erstellen und Secret ersetzen. |
 | Fehler „Couldn't find a D1 DB with the name … allplan“ | Die Datenbank heißt anders. In Cloudflare eine Datenbank mit genau dem Namen `allplan` anlegen und deren ID verwenden. |
+| Workflow läuft nach einem Push nicht oder deployt nicht | App und Server werden nur von `main` (bzw. dem Standard-Branch des Repositorys) veröffentlicht. Auf anderen Branches wird nichts veröffentlicht; der Server-Workflow führt dort nur die Tests aus. |
 | App meldet beim Anmelden **„Falsches Passwort.“** (401) | Eingegebenes Passwort ≠ `APP_PASSWORD` beim Worker. Auf Tippfehler, Leerzeichen am Ende und Groß-/Kleinschreibung achten; ggf. `APP_PASSWORD` neu setzen (B9). Nach 10 Fehlversuchen pro Stunde ist die Anmeldung vorübergehend gesperrt. |
 | App meldet **„Server nicht erreichbar“**, obwohl die Adresse im Browser `{"error":"Nicht angemeldet."}` zeigt | Die Adresse der App ist beim Server nicht freigegeben (CORS). Prüfe im letzten Deploy-Lauf die Zeile „Erlaubte Ursprünge“. Läuft die App nicht unter `https://<dein-name>.github.io`, die Variable `ALLOWED_ORIGINS` setzen (B6) und den Server-Workflow neu starten. |
 | „Server nicht erreichbar“ und auch im Browser kommt keine Antwort | Server-Adresse falsch (Subdomain prüfen, B8) oder Deploy fehlgeschlagen (Reiter Actions). Die Adresse muss mit `https://` beginnen. |
@@ -314,13 +399,22 @@ noch (x von y)“.
 | Unten erscheint **„Neue Version verfügbar“** | Es gibt ein Update der App. Auf **„Neu laden“** tippen. Auf dem iPhone ggf. die App ganz schließen und neu öffnen. |
 | App-Link zeigt „404 – There isn't a GitHub Pages site here“ | Pages-Quelle nicht auf „GitHub Actions“ gestellt (A3) oder der Pages-Workflow ist noch nicht gelaufen (A4). |
 
+[↑ nach oben](#top)
+
 ---
+
+<a id="de-updates"></a>
 
 ## Updates aus dem Original übernehmen
 Auf der GitHub-Seite deiner Kopie zeigt GitHub an, wenn das Original neuere Änderungen hat. Mit **Sync fork** →
-**Update branch** übernimmst du sie; App und Server werden danach automatisch neu installiert.
+**Update branch** übernimmst du sie auf deinen Branch `main`; App und Server werden danach automatisch neu
+installiert.
+
+[↑ nach oben](#top)
 
 ---
+
+<a id="de-entwicklung"></a>
 
 ## Entwicklung
 ```bash
@@ -337,4 +431,403 @@ Server, Einrichtung per Terminal (`wrangler`), API, lokale Tests und technische 
 [server/README.md](server/README.md) und [server/CLIENT_CONTRACT.md](server/CLIENT_CONTRACT.md).
 
 Automatische Abläufe (`.github/workflows/`): `pages.yml` veröffentlicht die App, `deploy-server.yml` testet den
-Server bei jedem Push und installiert ihn – beide nur vom Standard-Branch des Repositorys oder von `main`.
+Server bei jedem Push und installiert ihn – veröffentlicht wird beides nur von `main` (bzw. dem Standard-Branch des
+Repositorys).
+
+[↑ nach oben](#top)
+
+---
+
+<a id="english"></a>
+
+# 🇬🇧 English
+
+A flexible weekly planner with a personal assistant. Instead of rigid appointments, you decide
+**what** you want to get done each week – AllPlan automatically fits it into your free time.
+
+AllPlan is a web app (PWA): it runs in the browser, can be added to the iPhone home screen like a regular app, and
+also works offline. Optionally there is a small server of your own that syncs your data across several devices and
+connects AllPlan to **Apple Calendar (iCloud)**.
+
+You can copy (“fork”) this repository and run your **own** AllPlan installation with it. The guide below walks you
+through the setup step by step – no terminal needed, everything happens in the browser.
+
+> **Note on language:** the app's user interface is in German. This guide quotes the German labels as they appear
+> in the app, usually followed by an English translation in parentheses.
+
+<a id="en-features"></a>
+
+## Features
+- **Fixed appointments** (one-off or weekly) – e.g. work, doctor.
+- **Weekly goals** – “3× workout, 60 min each, in the evening” or “3 h of project work in 90-min blocks”.
+- **Tasks** with effort, deadline and priority – scheduled before the deadline.
+- **Vacation and absences** – on those days the assistant schedules nothing, weekly goals are reduced
+  proportionally, and weekly appointments can be skipped.
+- **Automatic scheduling** without overlaps, with buffers and a daily limit; sessions are spread across the week.
+- **Assistant**: daily agenda, progress on weekly goals, warnings about overlaps, deadlines at risk and missed
+  blocks. Anything missed is rescheduled automatically.
+- **Day, week, month and year** views; tapping an entry opens a popup (change the time with a scroll wheel),
+  tapping or dragging across an empty spot creates an entry, blocks and appointments can be dragged.
+- **Check off**, **reschedule** (the assistant finds a new slot) or **pin** blocks.
+- **Navigation:** the **list icon** at the top right opens **„Verwalten“** (Manage) with the tabs „Assistent“
+  (Assistant), „Ziele“ (Goals), „Aufgaben“ (Tasks), „Termine“ (Appointments) and „Urlaub“ (Vacation); the **gear
+  icon** opens **„Einstellungen“** (Settings), including „Konto & Sync“ (Account & sync).
+- **Reminders** in the browser (as long as the tab is open) or via Apple Calendar as iPhone notifications.
+- Data is stored locally in the browser; backup via JSON export/import (gear icon → „Backup exportieren“).
+- Optional: **sync** between devices and two-way **Apple Calendar** integration (your own server, see Parts B/C).
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-requirements"></a>
+
+## What you need
+
+| | What for | Required? |
+| --- | --- | --- |
+| **GitHub account** (free, <https://github.com/signup>) | Copy of the code and publishing the app via GitHub Pages | yes |
+| **Cloudflare account** (free, <https://dash.cloudflare.com/sign-up>, no credit card needed) | Sync server (Part B) | only for sync/Apple |
+| **Apple ID with two-factor authentication** | Syncing with Apple Calendar (Part C) | only for Apple Calendar |
+
+**Cost:** none. GitHub Pages is free for public repositories, and the server runs on Cloudflare's free plan
+(Workers Free + D1 Free) – AllPlan only needs a fraction of it (details, in German, in
+[server/README.md](server/README.md#was-der-kostenlose-tarif-abdeckt)).
+
+The setup has four parts. **Only Part A is required** – after that you can already use AllPlan (your data then stays
+in the browser of each device).
+
+- **[Part A](#en-part-a):** copy the app and put it online (about 10 minutes)
+- **[Part B](#en-part-b):** set up your own sync server (optional, about 20 minutes)
+- **[Part C](#en-part-c):** connect Apple Calendar (optional, requires Part B)
+- **[Part D](#en-part-d):** sign in to the app, connect more devices
+
+In the examples, `<your-name>` stands for your GitHub username (or your Cloudflare subdomain) and `<repo>` for the
+name of your copy (usually `AllPlan`). Never type the angle brackets.
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-part-a"></a>
+
+## Part A: Copy the app and put it online
+
+### A1. Fork the repository
+1. Sign in to GitHub and open this repository's page.
+2. Click **Fork** at the top right → **Create fork**. You can keep the name.
+3. You end up in your copy at `https://github.com/<your-name>/<repo>`. All further steps happen there.
+
+### A2. Enable GitHub Actions
+In forks, the automated runs (“workflows”) are disabled at first.
+1. Open the **Actions** tab in your copy.
+2. Click **I understand my workflows, go ahead and enable them**.
+
+### A3. Enable GitHub Pages
+1. **Settings** tab → **Pages** on the left.
+2. Under **Build and deployment** → **Source**, choose **GitHub Actions**. (There is nothing else to configure here.)
+
+### A4. Publish the app for the first time
+1. **Actions** tab → **Deploy to GitHub Pages** on the left → **Run workflow** on the right.
+2. Under “Use workflow from”, keep the preselected branch **`main`** and click the green **Run workflow** button.
+3. After 1–2 minutes a green check mark appears. From then on, the app is republished automatically on every change
+   to `main`.
+
+> If you see a red error like “Pages … not enabled”, check step A3 and run the workflow again.
+
+### A5. Open the app
+Your app now lives at
+
+```
+https://<your-name>.github.io/<repo>/
+```
+
+(The exact link is also shown under **Settings → Pages** or in the workflow run under “deploy”.) The GitHub name is
+written in lowercase there.
+
+You can start using AllPlan **without a server** right away: everything is stored in the browser. Back up your data
+now and then using the export (gear icon → „Backup exportieren“, i.e. export backup), because browser data can be
+lost, e.g. when clearing your history.
+
+### A6. Add it to the iPhone home screen
+1. Open the app link in **Safari**.
+2. Tap **Share** at the bottom (square with an arrow) → **Add to Home Screen** → **Add**.
+3. From then on, AllPlan starts full-screen like a regular app and also works without internet.
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-part-b"></a>
+
+## Part B: Set up your own sync server (optional)
+
+The server is a Cloudflare Worker with a small database (D1). It is **installed automatically from GitHub** – you
+only need to copy a few values from Cloudflare to GitHub.
+
+> **Write down the following values** in a note, or better, in your password manager. The overview
+> [“Which password goes where”](#en-passwords) sums everything up.
+
+### B1. Create a Cloudflare account
+1. Open <https://dash.cloudflare.com/sign-up>, register and confirm your email address.
+2. If Cloudflare asks for a website/domain, you can skip that – AllPlan doesn't need a domain of its own.
+
+### B2. Choose your Workers subdomain
+1. In the Cloudflare dashboard, open **Workers & Pages** (or **Compute (Workers)**) on the left.
+2. On your first visit, Cloudflare asks for your **workers.dev subdomain** – pick a name, e.g. your username. Your
+   server address will later be `https://allplan-api.<your-name>.workers.dev`.
+   (If you weren't asked, the subdomain is shown on the right of the Workers & Pages overview page.)
+
+### B3. Copy the Account ID
+On the **Workers & Pages** overview page, the **Account ID** is shown on the right (alternatively: on your account's
+home page, click “⋯” next to the account name → **Copy account ID**). It is a 32-character string of digits and the
+letters a–f. → value **`CLOUDFLARE_ACCOUNT_ID`**.
+
+### B4. Create the database
+1. On the left, **Storage & Databases** → **D1 SQL Database** → **Create** (or “Create Database”).
+2. Enter **exactly `allplan`** as the name (lowercase); you can leave the location as it is → **Create**.
+3. The new database's page shows the **Database ID** – a string in the format
+   `1a2b3c4d-1234-5678-9abc-1234567890ab`. → value **`D1_DATABASE_ID`**.
+
+> Careful: you need the **ID**, not the name `allplan`.
+
+You don't need to create any tables – the deploy takes care of that automatically.
+
+### B5. Create an API token
+This token allows GitHub to install the server on Cloudflare.
+1. Top right, click the person icon → **My Profile** (or **Profile**) → **API Tokens** on the left → **Create Token**.
+2. Next to the **“Edit Cloudflare Workers”** template, click **Use template**.
+3. Under **Permissions**, click **+ Add more** and add a row **Account** → **D1** → **Edit**.
+4. Under **Account Resources**: **Include** → your account. Under **Zone Resources**: **Include** → **All zones**
+   (leave as preset).
+5. **Continue to summary** → **Create Token**.
+6. **Copy the token right away** – it is shown only once. → value **`CLOUDFLARE_API_TOKEN`**.
+   The token is secret: enter it only in GitHub (next step), nowhere else.
+
+### B6. Enter the values in GitHub
+In your copy on GitHub: **Settings** → **Secrets and variables** on the left → **Actions**.
+
+On the **Secrets** tab, click **New repository secret** twice:
+
+| Name | Value |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | the token from B5 |
+| `CLOUDFLARE_ACCOUNT_ID` | the Account ID from B3 |
+
+On the **Variables** tab, click **New repository variable**:
+
+| Name | Value |
+| --- | --- |
+| `D1_DATABASE_ID` | the Database ID from B4 (the long ID, **not** `allplan`) |
+| `ALLOWED_ORIGINS` | **optional**, usually leave it out (see below) |
+
+The names must be spelled exactly like this (capital letters, underscores).
+
+**About `ALLOWED_ORIGINS`:** for security reasons, the server only accepts requests from your app's address. The
+deploy enters this address (`https://<your-name>.github.io`) **automatically**, derived from your GitHub name. You
+only need the variable if the app runs somewhere else (e.g. on a custom domain). In that case, enter the
+address(es) there, without a path and without a trailing `/`, separated by commas, e.g.
+`https://plan.example.org,https://<your-name>.github.io`.
+
+### B7. Install (deploy) the server
+1. **Actions** tab → **Server testen und deployen** (test and deploy server) on the left → **Run workflow** → keep
+   the branch **`main`** → **Run workflow**.
+2. After 1–3 minutes a green check mark should appear. If something goes wrong, clicking the run shows the error
+   message (see [Troubleshooting](#en-troubleshooting)).
+
+From now on, the server is reinstalled automatically whenever something changes in the `server/` folder on `main`.
+
+### B8. Find your server address
+In the Cloudflare dashboard, **Workers & Pages** now lists a worker called **allplan-api**. Its address is
+
+```
+https://allplan-api.<your-name>.workers.dev
+```
+
+(it is also shown on the worker's page under **Domains & Routes** or “Visit”). To test it, open
+`https://allplan-api.<your-name>.workers.dev/api/docs/planner` in your browser – the response
+`{"error":"Nicht angemeldet."}` (“not signed in”) means the server is running.
+
+### B9. Store secrets in the worker
+Only the server gets these values – not GitHub.
+1. Cloudflare dashboard → **Workers & Pages** → **allplan-api** → **Settings** → **Variables and Secrets** → **+ Add**.
+2. For each entry, choose **Type: Secret** (not “Text”!) and enter the name and value. If there is an
+   **Environment** selection, leave it at **Production**.
+3. Finally, click **Deploy** (or “Save and deploy”).
+
+| Name | Value | When? |
+| --- | --- | --- |
+| `APP_PASSWORD` | a **long random password you make up yourself** (at least 20 characters) – you use it to sign in to the app | now |
+| `APPLE_ID` | your Apple ID (the email address of your Apple account) | only in Part C |
+| `APPLE_APP_PASSWORD` | the app-specific password from Apple | only in Part C |
+
+> **Choose `APP_PASSWORD` carefully:** the server address is publicly reachable, and this password is the only
+> thing protecting your data. Use **at least 20 random characters** – the easiest way is to let your password
+> manager generate it (or run `openssl rand -base64 24` in a terminal) and store it there. No words, no names, no
+> password you use anywhere else.
+
+Secrets are kept across later automatic deploys; you only set them once.
+
+Continue with **[Part D](#en-part-d)** if you don't need Apple Calendar – otherwise do [Part C](#en-part-c) first.
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-part-c"></a>
+
+## Part C: Connect Apple Calendar (optional)
+
+### C1. Create an app-specific password at Apple
+AllPlan does **not** get your normal Apple password but a separate “app-specific password”. It only works for
+calendars and similar protocols (not for payments, iCloud Drive, etc.) and can be revoked individually at any time.
+Two-factor authentication is required (standard for Apple IDs today).
+1. Open <https://account.apple.com> and sign in.
+2. **Sign-In and Security** → **App-Specific Passwords** → **+** or **Generate password**.
+3. Enter `AllPlan` as the label.
+4. Apple shows a password in the format `abcd-efgh-ijkl-mnop` – **copy it right away**, it is shown only once.
+
+### C2. Store your Apple credentials in the worker
+As in B9 (Cloudflare → allplan-api → Settings → Variables and Secrets → **+ Add**, **Type: Secret**):
+- `APPLE_ID` = your Apple ID (email address)
+- `APPLE_APP_PASSWORD` = the password from C1 (with hyphens, exactly as shown)
+
+Then click **Deploy**.
+
+### C3. Turn on syncing in the app
+Prerequisite: you are signed in to the app ([Part D1](#en-part-d)).
+1. In AllPlan, tap the **gear icon** at the top right („Einstellungen“, Settings) → section **„Konto & Sync“**
+   (Account & sync). In the **„Apple Kalender“** section, it must now say **„Eingerichtet: ja“** (set up: yes).
+2. Turn on **„Mit Apple Kalender abgleichen“** (sync with Apple Calendar).
+3. To start with, choose **„Nur auf Knopfdruck“** (only on demand) and tap **„Jetzt mit Apple abgleichen“** (sync
+   with Apple now). AllPlan then creates the calendar **“AllPlan”** in iCloud, where your scheduled blocks appear.
+4. Under **„Diese Kalender als feste Termine lesen“** (read these calendars as fixed appointments), tick which of
+   your calendars AllPlan should take into account (e.g. “Work”, “Personal”). Sync again.
+5. Once everything works as you want, switch to **„Automatisch (alle 15 min)“** (automatic, every 15 min).
+
+The very first sync of large calendars may be spread over several runs; the app then shows „Abgleich läuft noch
+(x von y)“ (sync still running, x of y).
+
+### C4. Good to know
+- **A separate calendar per goal, task or appointment:** after the first sync, editing goals, tasks and fixed
+  appointments (list icon → „Verwalten“) offers a **„Apple-Kalender“** field. The default is “AllPlan”; if you choose
+  e.g. “Work”, the entries end up there and appear in AllPlan in that calendar's color.
+- **No duplicates:** if AllPlan reads a calendar it also writes to, its own entries are skipped when reading.
+  AllPlan only changes or deletes events it created itself.
+- **Fixed appointments are one-way only:** fixed appointments from AllPlan are written to Apple. If you change or
+  delete such an appointment in Apple Calendar, the next sync restores the AllPlan version – so please change fixed
+  appointments in AllPlan. (Scheduled **blocks**, on the other hand, may be moved or deleted in Apple; AllPlan picks
+  that up.)
+- **Reminders** for blocks arrive via Apple Calendar as normal iPhone notifications – even when AllPlan is closed.
+- If the “AllPlan” calendar cannot be created, create it yourself in Apple Calendar (iCloud, name exactly `AllPlan`).
+- **Revoke access:** on account.apple.com, click **Revoke** next to the app-specific password “AllPlan”.
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-part-d"></a>
+
+## Part D: Sign in to the app and connect devices
+
+### D1. First device
+1. Open AllPlan → tap the **gear icon** at the top right („Einstellungen“, Settings) → section **„Konto & Sync“**
+   (Account & sync).
+2. **„Server-Adresse“** (server address): `https://allplan-api.<your-name>.workers.dev` (from B8).
+3. **„Passwort“** (password): your `APP_PASSWORD` (from B9).
+4. **„Anmelden“** (sign in). If you have already planned without a server, that data is uploaded.
+
+### D2. More devices (e.g. Mac and iPhone)
+1. On the second device, open the app (same link as in A5) and sign in the same way.
+2. If the app asks „Auf dem Server und auf diesem Gerät gibt es schon Daten. Was soll gelten?“ (there is already
+   data on the server and on this device – which should apply?), choose **„Server-Daten übernehmen“** (use server
+   data) on a new device. („Zusammenführen“ (merge) keeps entries from both sides; „Lokale Daten hochladen“ (upload
+   local data) **overwrites** the server – only choose it if you really mean it.)
+3. From then on, the devices sync automatically. Changes made offline are transferred later.
+
+### D3. Security
+- Enter your `APP_PASSWORD` **only** in the app when signing in. Enter the Cloudflare token, the Account ID and
+  your Apple credentials **only** in the places named in this guide – never in the app, in a file in the
+  repository, in an issue, a chat or an email.
+- The repository itself contains no secrets. The Database ID and the GitHub/subdomain name are not secret.
+- If you accidentally published a secret: delete/recreate the Cloudflare token under My Profile → API Tokens,
+  revoke and recreate the Apple password, set a new `APP_PASSWORD` (to end all app sessions, see
+  [server/README.md](server/README.md#zugriff-widerrufen), in German).
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-passwords"></a>
+
+## Which password goes where
+
+| Name | What is it? | Where to enter it? | Secret? |
+| --- | --- | --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Token that allows GitHub to install the server (B5) | GitHub → Settings → Secrets and variables → Actions → **Secrets** | **yes** |
+| `CLOUDFLARE_ACCOUNT_ID` | ID of your Cloudflare account (B3) | GitHub → … → Actions → **Secrets** | no (but well kept there) |
+| `D1_DATABASE_ID` | ID of the `allplan` database (B4) | GitHub → … → Actions → **Variables** | no |
+| `ALLOWED_ORIGINS` | Address(es) of the app, optional (B6) | GitHub → … → Actions → **Variables** | no |
+| `APP_PASSWORD` | Password of your choice for signing in to the app (B9) | Cloudflare → allplan-api → Settings → Variables and Secrets (**Secret**) – and when signing in to the app | **yes** |
+| `APPLE_ID` | Your Apple ID (email address) (C2) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | yes (personal) |
+| `APPLE_APP_PASSWORD` | App-specific password from account.apple.com (C1) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | **yes** |
+| Server address | `https://allplan-api.<your-name>.workers.dev` (B8) | In the app: gear icon („Einstellungen“) → „Konto & Sync“ | no |
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-troubleshooting"></a>
+
+## Troubleshooting
+
+| Problem | Cause and solution |
+| --- | --- |
+| Workflow „Server testen und deployen“ finishes green, but there is no worker | `CLOUDFLARE_API_TOKEN` is missing or misnamed (the run says „Deploy wird übersprungen“, deploy skipped). Create the secret (B6) and run the workflow again. |
+| „D1_DATABASE_ID ist keine gültige Database ID“ (not a valid Database ID) or **“Invalid uuid”** | The variable contains the **name** (`allplan`) instead of the **ID**. Enter the long ID from B4. |
+| „In server/wrangler.toml steht noch die Platzhalter-database_id“ (placeholder database_id still in wrangler.toml) | Variable `D1_DATABASE_ID` is missing or misnamed (**Variables** tab, not Secrets). |
+| Error “Authentication error” / “not authorized” during deploy | Token lacks the required permissions (B5: template “Edit Cloudflare Workers” **plus** Account → D1 → Edit) or wrong `CLOUDFLARE_ACCOUNT_ID`. Create a new token and replace the secret. |
+| Error “Couldn't find a D1 DB with the name … allplan” | The database has a different name. Create a database named exactly `allplan` in Cloudflare and use its ID. |
+| Workflow doesn't run or doesn't deploy after a push | App and server are only published from `main` (or the repository's default branch). Nothing is published from other branches; there, the server workflow only runs the tests. |
+| The app says **„Falsches Passwort.“** (wrong password, 401) when signing in | The password you entered ≠ `APP_PASSWORD` in the worker. Watch out for typos, trailing spaces and upper/lower case; if necessary, set `APP_PASSWORD` again (B9). After 10 failed attempts per hour, sign-in is temporarily blocked. |
+| The app says **„Server nicht erreichbar“** (server unreachable), although the address shows `{"error":"Nicht angemeldet."}` in the browser | The app's address is not allowed by the server (CORS). Check the line „Erlaubte Ursprünge“ (allowed origins) in the last deploy run. If the app doesn't run at `https://<your-name>.github.io`, set the `ALLOWED_ORIGINS` variable (B6) and rerun the server workflow. |
+| „Server nicht erreichbar“ and the browser gets no response either | Wrong server address (check the subdomain, B8) or the deploy failed (Actions tab). The address must start with `https://`. |
+| Apple Calendar: **„Eingerichtet: nein“** (set up: no) | `APPLE_ID` and/or `APPLE_APP_PASSWORD` are missing in the worker, were created as “Text” instead of “Secret”, or were not saved with **Deploy** (C2). |
+| Apple sync reports “401” | Apple rejects the credentials: Apple ID misspelled or app-specific password revoked/wrong. Create a new password (C1) and replace the secret. |
+| **„Neue Version verfügbar“** (new version available) appears at the bottom | There is an app update. Tap **„Neu laden“** (reload). On the iPhone, you may need to close the app completely and reopen it. |
+| The app link shows “404 – There isn't a GitHub Pages site here” | Pages source not set to “GitHub Actions” (A3) or the Pages workflow hasn't run yet (A4). |
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-updates"></a>
+
+## Pulling in updates from the original
+On your copy's GitHub page, GitHub tells you when the original has newer changes. Use **Sync fork** →
+**Update branch** to pull them into your `main` branch; the app and server are then reinstalled automatically.
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-development"></a>
+
+## Development
+```bash
+npm install
+npm run dev      # local development server (http://localhost:5173)
+npm test         # tests for the scheduling logic
+npm run build    # production build into dist/
+```
+
+Core logic: `src/scheduler.ts` (scheduling + analysis), UI: `src/App.tsx`, `src/WeekView.tsx`, `src/Popup.tsx`,
+`src/Panels.tsx`, sync: `src/sync.ts`, `src/Account.tsx`.
+
+Server, setup via terminal (`wrangler`), API, local tests and technical details (in German):
+[server/README.md](server/README.md) and [server/CLIENT_CONTRACT.md](server/CLIENT_CONTRACT.md).
+
+Automated workflows (`.github/workflows/`): `pages.yml` publishes the app, `deploy-server.yml` tests the server on
+every push and installs it – both are only published from `main` (or the repository's default branch).
+
+[↑ back to top](#top)
