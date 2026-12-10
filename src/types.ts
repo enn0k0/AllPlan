@@ -99,6 +99,8 @@ export interface Settings {
   freeDays?: number[];
   /** Erinnerungen (min vorher), wenn weder Block noch Quelle `alarms` haben. */
   defaultAlarms?: number[];
+  /** Apple-Termine hervorheben (gestrichelter Rahmen + 🍎). Standard false: sie sehen aus wie alle Einträge. */
+  highlightApple?: boolean;
 }
 
 /** Urlaub/Abwesenheit: an diesen Tagen wird nichts automatisch geplant. */

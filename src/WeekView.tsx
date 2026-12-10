@@ -1,7 +1,7 @@
 import { PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
 import { absenceOn, activeEvents, externalOn, titleOf, weekDays } from './scheduler';
 import { clamp, floor15, snap15, startGesture } from './dnd';
-import { colorOf, DayColumn, Drag, DragMode, H, Item, Selection } from './DayColumn';
+import { DayColumn, Drag, DragMode, externalColor, H, Item, itemColor, Selection } from './DayColumn';
 import { addDays, minToHm, Now, parseISODate, weekdayOf, WEEKDAYS } from './time';
 import { Data } from './types';
 import { moveOccurrence, resetOccurrence } from './exceptions';
@@ -97,7 +97,7 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
     const base: Drag = {
       key: it.key, kind: it.kind, id: it.kind === 'event' ? it.ev.id : it.b.id, mode, series,
       title: it.kind === 'event' ? it.ev.title : titleOf(data, it.b),
-      color: it.kind === 'event' ? 'var(--event)' : colorOf(data, it.b),
+      color: itemColor(data, it),
       from: { date, start: it.start, end: it.end }, date, start: it.start, end: it.end,
     };
     const grab = minuteAt(date, e.clientY) - it.start;
@@ -139,7 +139,7 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
               {WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b>
               {away && <span className="abs" title={away.title}>🏖 {away.title}</span>}
               {externalOn(data, d, true).map(x => (
-                <button key={x.id} type="button" className="allday" style={{ ['--c' as string]: x.color ?? 'var(--event)' }}
+                <button key={x.id} type="button" className="allday" style={{ ['--c' as string]: externalColor(data, x) }}
                   title={`${x.title} · ganztägig · aus Apple Kalender: ${x.calendar}`} onClick={() => onSelect({ kind: 'external', id: x.id })}>{x.title}</button>
               ))}
             </div>

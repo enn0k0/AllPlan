@@ -295,6 +295,12 @@ export function SettingsPanel({ data, update }: { data: Data; update: Update }) 
       <p className="muted small">Gilt für Ziele, Aufgaben und Termine ohne eigene Erinnerung – in der App und in Apple Kalender.
         „wie oben“: nur die In-App-Erinnerung, in Apple Kalender keine.</p>
       <Field label="Freie Tage (keine Ziele und Aufgaben)"><DayPicker value={s.freeDays ?? []} onChange={freeDays => set({ freeDays })} /></Field>
+      <h3>Darstellung</h3>
+      <label className="abs-check">
+        <input type="checkbox" checked={!!s.highlightApple} onChange={e => set({ highlightApple: e.target.checked })} />Apple-Termine hervorheben
+      </label>
+      <p className="muted small">An: Termine aus Apple Kalender mit gestricheltem Rahmen und 🍎. Aus: sie sehen aus wie alle
+        anderen Einträge, nur in ihrer Farbe.</p>
       <h3>Daten</h3>
       <p className="muted">Ohne Anmeldung liegen deine Daten nur in diesem Browser. Mach ab und zu ein Backup.</p>
       <div className="row">
