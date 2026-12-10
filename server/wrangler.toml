@@ -8,7 +8,12 @@ compatibility_date = "2026-11-01"
 crons = ["*/15 * * * *"]
 
 [vars]
-ALLOWED_ORIGINS = "https://enn0k0.github.io,http://localhost:5173,http://localhost:4173"
+# Browser-Adressen, von denen die App den Server benutzen darf (kommagetrennt, ohne Pfad und ohne "/" am Ende).
+# Hier stehen nur die lokalen Entwicklungsadressen. Die Adresse deiner App (z. B. https://<dein-name>.github.io)
+# trägt der GitHub-Workflow .github/workflows/deploy-server.yml beim Deploy automatisch ein (aus dem Namen des
+# Repository-Besitzers bzw. aus der Repository-Variable ALLOWED_ORIGINS). Wer ohne GitHub Actions deployt,
+# ergänzt sie hier von Hand, z. B. "https://<dein-name>.github.io,http://localhost:5173,http://localhost:4173".
+ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173"
 TIMEZONE = "Europe/Berlin"
 # Rechenbudget je Abgleich für das Auswerten gelesener Termine (Workers Free: 10 ms CPU je Aufruf).
 # Gezählt wird nach Gewicht, nicht nach Zeit (die Uhr steht in Workers während der Ausführung still):
@@ -25,7 +30,8 @@ PARSE_BUDGET = "100"
 [[d1_databases]]
 binding = "DB"
 database_name = "allplan"
-# Platzhalter: nach `npx wrangler d1 create allplan` die ausgegebene database_id hier eintragen.
+# Platzhalter: Der GitHub-Workflow ersetzt ihn beim Deploy durch die Repository-Variable D1_DATABASE_ID.
+# Ohne GitHub Actions: nach `npx wrangler d1 create allplan` die ausgegebene database_id hier eintragen.
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 

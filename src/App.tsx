@@ -199,7 +199,7 @@ export default function App() {
       {(block || ev || ext) && (
         <Popup onClose={() => setSel(null)} anchor={anchor} label={block ? 'Block' : ext ? 'Apple-Termin' : 'Termin'}>
             {block && <BlockDialog key={block.id} data={data} block={block} update={update} onClose={() => setSel(null)} />}
-            {ext && <ExternalDialog ev={ext} onClose={() => setSel(null)} />}
+            {ext && <ExternalDialog ev={ext} data={data} onClose={() => setSel(null)} />}
             {ev && sel?.kind === 'event' && (
               <EventDialog key={`${ev.id}|${sel.date}`} data={data} ev={ev} date={sel.date} update={update}
                 onClose={() => setSel(null)} onEdit={() => { openManage('events'); setSel(null); }} />
