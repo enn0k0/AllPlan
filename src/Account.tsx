@@ -2,6 +2,7 @@ import { MutableRefObject, useCallback, useEffect, useRef, useState, useSyncExte
 import { normalize } from './store';
 import { AppleMode, AppleStatus, appleProgressText as progressText, appleSummaryText as summaryText, errorText, FirstChoice, SyncClient, SyncState } from './sync';
 import type { Data } from './types';
+import { safeHex } from './appleCalendars';
 import './account.css';
 
 export const PLANNER = 'planner';
@@ -61,7 +62,7 @@ export function SyncBadge({ client, onOpen }: { client: SyncClient; onOpen: () =
     synced: ['✓', `Synchronisiert${s.lastSync ? ` (${fmtTime(s.lastSync)})` : ''}`, 'ok'],
     syncing: ['⟳', 'Synchronisierung läuft …', 'busy'],
     offline: ['⏸', 'Offline – Änderungen werden später übertragen', 'off'],
-    error: ['⚠', `${s.message ?? 'Fehler bei der Synchronisierung'} – Klick öffnet die Einstellungen`, 'err'],
+    error: ['⚠', `${s.message ?? 'Fehler bei der Synchronisierung'} – Antippen öffnet die Einstellungen`, 'err'],
   }[s.status];
   if (!icon) return null;
   return (
@@ -213,7 +214,7 @@ function AppleSection({ client }: { client: SyncClient }) {
                   <label className="acc-check">
                     <input type="checkbox" checked={c.read}
                       onChange={e => void save({ read: cals.filter(x => (x.id === c.id ? e.target.checked : x.read)).map(x => x.id) })} />
-                    <span className="acc-dot" style={{ background: c.color || 'var(--event)' }} />
+                    <span className="acc-dot" style={{ background: safeHex(c.color) ?? 'var(--event)' }} />
                     <span>{c.name}</span>
                   </label>
                 </li>

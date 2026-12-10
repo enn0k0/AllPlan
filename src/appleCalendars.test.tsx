@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppleCalendarField, assignableCalendars, CalendarBadge, calendarColor, safeHex } from './appleCalendars';
 import { itemColor } from './DayColumn';
 import { canonical, mergeData } from './merge';
 import { emptyData, normalize } from './store';
-import { AppleCalendarInfo, Block, Data, FixedEvent } from './types';
+import { AppleCalendarInfo, Block, Data, ExternalEvent, FixedEvent } from './types';
+import { ExternalDialog } from './BlockDialog';
+import { EventsPanel } from './Panels';
+import { WeekView } from './WeekView';
 
 const CALS: AppleCalendarInfo[] = [
   { id: 'https://p.icloud.com/1/calendars/allplan/', name: 'AllPlan', color: '#2F7DE1', allplan: true },
@@ -98,5 +101,52 @@ describe('Apple-Kalender: Synchronisierung', () => {
     const d = normalize(data());
     expect(d.appleCalendars).toHaveLength(3);
     expect(d.goals[0].appleCalendar).toBe(HOME);
+  });
+});
+
+describe('Apple-Termine: nur Hex-Farben in CSS', () => {
+  const x = (color?: string): ExternalEvent => ({
+    id: 'u|k|2026-12-10', uid: 'u', calendar: 'Privat', calendarId: HOME, color, title: 'Fremd', date: '2026-12-10', start: 600, end: 660, allDay: false,
+  });
+  it('Kalenderfarbe nur als #RRGGBB, sonst Standardfarbe', () => {
+    expect(itemColor(data(), { kind: 'external', x: x('#1BADF8') })).toBe('#1BADF8');
+    expect(itemColor(data(), { kind: 'external', x: x('url(https://evil.example/x)') })).toBe('var(--event)');
+    expect(itemColor(data(), { kind: 'external', x: x() })).toBe('var(--event)');
+  });
+  it('Popup eines Apple-Termins übernimmt keine fremde Farbe', () => {
+    const html = renderToStaticMarkup(<ExternalDialog ev={x('red;background:url(https://evil.example/x)')} data={data()} onClose={() => {}} />);
+    expect(html).not.toContain('evil.example');
+    expect(html).toContain('var(--event)');
+  });
+});
+
+describe('Termine: „Bearbeiten“ aus dem Popup', () => {
+  it('öffnet das Formular mit dem gewählten Termin', () => {
+    const html = renderToStaticMarkup(<EventsPanel data={data()} update={() => {}} today="2026-12-10" editId="e" />);
+    expect(html).toContain('Termin bearbeiten');
+    expect(html).toContain('value="Arzt"');
+  });
+  it('ohne Auswahl: neuer Termin', () => {
+    const html = renderToStaticMarkup(<EventsPanel data={data()} update={() => {}} today="2026-12-10" />);
+    expect(html).toContain('Neuer fester Termin');
+  });
+});
+
+describe('Ganztägige Apple-Termine', () => {
+  const allDay = (d: Data): Data => ({
+    ...d,
+    external: [{ id: 'g|k|2026-12-10', uid: 'g', calendar: 'Privat', calendarId: HOME, color: '#1BADF8', title: 'Geburtstag', date: '2026-12-10', start: 0, end: 1440, allDay: true }],
+  });
+  const render = (d: Data) => renderToStaticMarkup(
+    <WeekView data={d} ws="2026-12-07" now={{ date: '2026-12-10', min: 600 }} onSelect={() => {}} update={() => {}} onCreate={() => {}} />,
+  );
+  it('„Apple-Termine hervorheben“ gilt auch in der Ganztagszeile', () => {
+    // useLayoutEffect meldet sich beim Rendern ohne DOM – hier unerheblich
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const on = allDay(data());
+    on.settings = { ...on.settings, highlightApple: true };
+    expect(render(on)).toMatch(/class="allday"[^>]*>.*🍎.*Geburtstag/);
+    expect(render(allDay(data()))).not.toContain('🍎');
+    quiet.mockRestore();
   });
 });

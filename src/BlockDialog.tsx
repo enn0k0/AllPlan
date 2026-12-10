@@ -89,7 +89,7 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
 export function ExternalDialog({ ev, data, onClose }: { ev: ExternalEvent; data?: Data; onClose: () => void }) {
   const recurring = useMemo(() => recurringExternal(data?.external), [data?.external]);
   const icons = [...entryIcons({ kind: 'external', x: ev }, { recurringExternal: recurring }), ENTRY_ICONS.apple];
-  const color = safeHex(ev.color) ?? ev.color ?? 'var(--event)';
+  const color = safeHex(ev.color) ?? 'var(--event)';
   return (
     <div className="pop-body ext-dialog">
       <PopupHead color={color} icons={icons} title={ev.title} />

@@ -31,7 +31,7 @@ import { Popup } from './Popup';
 type Tab = 'assistant' | 'goals' | 'tasks' | 'events' | 'absences';
 const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['tasks', 'Aufgaben'], ['events', 'Termine'], ['absences', 'Urlaub']];
 /** Geöffnetes Sheet: Verwalten (mit Reiter) oder Einstellungen */
-type Open = { kind: 'manage'; tab: Tab } | { kind: 'settings' } | null;
+type Open = { kind: 'manage'; tab: Tab; editEvent?: string } | { kind: 'settings' } | null;
 
 const notifySupport = () => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
 
@@ -43,7 +43,7 @@ export default function App() {
   const closeSheet = useCallback(() => setSheet(null), []);
   // Zuletzt genutzter Reiter; bei Hinweisen öffnet das Symbol den Assistenten
   const lastTab = useRef<Tab>('assistant');
-  const openManage = (tab: Tab) => { lastTab.current = tab; setSheet({ kind: 'manage', tab }); };
+  const openManage = (tab: Tab, editEvent?: string) => { lastTab.current = tab; setSheet({ kind: 'manage', tab, editEvent }); };
   const [sel, setSel] = useState<Selection | null>(null);
   // Rechteck des angetippten Eintrags (Popup daneben auf breiten Bildschirmen)
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
@@ -185,7 +185,7 @@ export default function App() {
           )}
           {sheet.tab === 'goals' && <GoalsPanel data={data} update={update} appleCals={appleCals} />}
           {sheet.tab === 'tasks' && <TasksPanel data={data} update={update} appleCals={appleCals} />}
-          {sheet.tab === 'events' && <EventsPanel data={data} update={update} today={now.date} appleCals={appleCals} />}
+          {sheet.tab === 'events' && <EventsPanel key={sheet.editEvent ?? ''} data={data} update={update} today={now.date} appleCals={appleCals} editId={sheet.editEvent} />}
           {sheet.tab === 'absences' && <AbsencesPanel data={data} update={update} today={now.date} />}
         </Sheet>
       )}
@@ -202,7 +202,7 @@ export default function App() {
             {ext && <ExternalDialog ev={ext} data={data} onClose={() => setSel(null)} />}
             {ev && sel?.kind === 'event' && (
               <EventDialog key={`${ev.id}|${sel.date}`} data={data} ev={ev} date={sel.date} update={update}
-                onClose={() => setSel(null)} onEdit={() => { openManage('events'); setSel(null); }} />
+                onClose={() => setSel(null)} onEdit={() => { openManage('events', ev.id); setSel(null); }} />
             )}
         </Popup>
       )}

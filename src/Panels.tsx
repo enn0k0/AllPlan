@@ -124,9 +124,13 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
 
 /* ---------------- Termine ---------------- */
 
-export function EventsPanel({ data, update, today, appleCals }: { data: Data; update: Update; today: string; appleCals?: AppleCalendarInfo[] }) {
+export function EventsPanel({ data, update, today, appleCals, editId }: {
+  data: Data; update: Update; today: string; appleCals?: AppleCalendarInfo[];
+  /** Diesen Termin gleich zum Bearbeiten öffnen (z. B. „Bearbeiten“ im Termin-Popup) */
+  editId?: string;
+}) {
   const blank = (): FixedEvent => ({ id: uid(), title: '', start: 9 * 60, end: 10 * 60, date: today });
-  const [ev, setEv] = useState<FixedEvent>(blank);
+  const [ev, setEv] = useState<FixedEvent>(() => data.events.find(x => x.id === editId) ?? blank());
   const set = (p: Partial<FixedEvent>) => setEv({ ...ev, ...p });
   const editing = data.events.some(x => x.id === ev.id);
   const weekly = !ev.date;

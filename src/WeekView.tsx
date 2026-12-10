@@ -7,6 +7,7 @@ import { Data } from './types';
 import { moveOccurrence, resetOccurrence } from './exceptions';
 import { dragRange, Range, tapRange } from './gridCreate';
 import { reducedMotion } from './swipe';
+import { EntryIcon, entryIcons } from './entryIcon';
 
 export type { Selection } from './DayColumn';
 
@@ -206,7 +207,10 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
               {away && <span className="abs" title={away.title}>🏖 {away.title}</span>}
               {externalOn(data, d, true).map(x => (
                 <button key={x.id} type="button" className="allday" style={{ ['--c' as string]: externalColor(data, x) }}
-                  title={`${x.title} · ganztägig · aus Apple Kalender: ${x.calendar}`} onClick={e => onSelect({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>{x.title}</button>
+                  title={`${x.title} · ganztägig · aus Apple Kalender: ${x.calendar}`} onClick={e => onSelect({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>
+                  {/* wie bei Einträgen mit Uhrzeit: „Apple-Termine hervorheben“ zeigt das 🍎 */}
+                  <EntryIcon icons={entryIcons({ kind: 'external', x }, { highlightApple: !!st.highlightApple })} />{x.title}
+                </button>
               ))}
             </div>
           );

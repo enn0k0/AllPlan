@@ -4,7 +4,7 @@ import { resolveExtras } from './extras';
 import { minToHm, Now } from './time';
 import { Block, Data, ExternalEvent, FixedEvent, TASK_COLOR } from './types';
 import { EntryIcon, entryIcons, recurringExternal } from './entryIcon';
-import { blockCalendarColor, eventCalendarColor } from './appleCalendars';
+import { blockCalendarColor, eventCalendarColor, safeHex } from './appleCalendars';
 
 export type Selection = { kind: 'block'; id: string } | { kind: 'event'; id: string; date: string } | { kind: 'external'; id: string };
 
@@ -89,8 +89,8 @@ function layout(items: Item[]) {
 export const colorOf = (data: Data, b: Block) =>
   (b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color : TASK_COLOR) ?? TASK_COLOR;
 
-/** Farbe eines Apple-Termins (Kalenderfarbe). */
-export const externalColor = (_data: Data, x: ExternalEvent) => x.color ?? 'var(--event)';
+/** Farbe eines Apple-Termins (Kalenderfarbe; nur echte Hex-Farben gelangen in CSS). */
+export const externalColor = (_data: Data, x: ExternalEvent) => safeHex(x.color) ?? 'var(--event)';
 
 /** Endgültige Farbe eines Eintrags – die einzige Stelle, an der Einträge ihre Farbe bekommen. */
 export const itemColor = (data: Data, it: Item | { kind: 'event'; ev: FixedEvent } | { kind: 'block'; b: Block } | { kind: 'external'; x: ExternalEvent }) =>
