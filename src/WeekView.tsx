@@ -1,4 +1,4 @@
-import { PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { absenceOn, externalOn, titleOf, weekDays } from './scheduler';
 import { clamp, scrollParent, snap15, startGesture } from './dnd';
 import { DayColumn, Drag, DragMode, externalColor, H, Item, itemColor, Selection } from './DayColumn';
@@ -52,7 +52,10 @@ export function scrollGridTo(el: Element | null, min: number, pad = 8, extend = 
 }
 
 /** Kalenderraster mit beliebig vielen Tagesspalten (Woche = 7, Tag = 1). */
-export function WeekView({ data, ws, now, onSelect, update, onCreate, days = weekDays(ws), scrollTo }: Props) {
+export const WeekView = memo(WeekViewImpl);
+
+function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysProp, scrollTo }: Props) {
+  const days = daysProp ?? weekDays(ws);
   const st = data.settings;
   // Das Raster zeigt immer den ganzen Tag (0–24 Uhr); beim Öffnen steht der Tagesbeginn oben.
   // Stunden außerhalb des Planungsfensters (dayStart–dayEnd) sind leicht abgedunkelt.
@@ -214,7 +217,12 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
           <DayColumn key={d} data={data} date={d} ws={ws} now={now} lo={lo} hi={hi} drag={drag} creating={creating}
             colRef={el => { if (el) cols.current.set(d, el); else cols.current.delete(d); }}
             onItemDown={onItemDown}
-            onItemClick={(s, anchor) => { if (!suppressed()) onSelect(s, anchor); }}
+            onItemClick={(s, anchor) => {
+              // Nach dem Ziehen nicht öffnen; lange gedrückt und ohne Bewegung losgelassen = Antippen
+              const dr = dragRef.current;
+              if (suppressed() || (dr && !unchanged(dr))) return;
+              onSelect(s, anchor);
+            }}
             onEmptyDown={onEmptyDown}
             onEmptyClick={(date, clientY) => {
               if (suppressed()) return;

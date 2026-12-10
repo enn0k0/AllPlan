@@ -1,22 +1,41 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { titleOf } from './scheduler';
 import { resolveExtras, sourceOf } from './extras';
-import { BlockExtrasForm, ExtrasView } from './Details';
-import { fmtDay, minToHm } from './time';
+import { BlockExtrasForm } from './Details';
+import { addDays } from './time';
 import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent } from './types';
-import { CalendarBadge } from './appleCalendars';
+import { assignedCalendar, safeHex } from './appleCalendars';
+import { entryIcons, ENTRY_ICONS, recurringExternal } from './entryIcon';
+import { itemColor } from './DayColumn';
+import { ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, TimeEditor, TimeRow, TimeText } from './PopupParts';
+import { Span } from './wheel';
 
 type Update = (fn: (d: Data) => Data) => void;
 
-const STATUS: Record<BlockStatus, string> = { planned: 'geplant', done: 'erledigt', skipped: 'verschoben', missed: 'verpasst' };
+const STATUS: Record<BlockStatus, string> = { planned: 'Geplant', done: 'Erledigt', skipped: 'Verschoben', missed: 'Verpasst' };
 const FIELDS = ['location', 'notes', 'url', 'alarms'] as const;
 
-/** Inhalt des Dialogs beim Klick auf einen geplanten Block: Status ändern, fixieren, Block-Felder („nur dieser Termin“). */
+/** Zeile „Apple-Kalender“ (nur wenn ein Kalender zugewiesen bzw. bekannt ist) */
+export function CalendarRow({ name, color, suffix }: { name: string; color?: string; suffix?: string }) {
+  return (
+    <MetaRow icon={<i className="cal-dot pm-dot" aria-hidden />} label="Kalender" className="apple-cal-badge" style={{ ['--c' as string]: color ?? 'var(--event)' }}>
+      <span className="pm-cal">Apple-Kalender „{name}“</span>
+      {suffix && <span className="pm-sub">{suffix}</span>}
+    </MetaRow>
+  );
+}
+
+/** Inhalt des Popups beim Antippen eines geplanten Blocks: Status, Zeit (Drehräder), fixieren, Block-Felder („nur dieser Termin“). */
 export function BlockDialog({ data, block, update, onClose }: { data: Data; block: Block; update: Update; onClose: () => void }) {
   const [draft, setDraft] = useState<CalendarExtras>(() => Object.fromEntries(FIELDS.map(f => [f, block[f]])));
   const dirty = FIELDS.some(f => JSON.stringify(draft[f]) !== JSON.stringify(block[f]));
   const src = sourceOf(data, block);
   const inherited: CalendarExtras = { location: src?.location, notes: src?.notes, url: src?.url, alarms: src?.alarms ?? data.settings.defaultAlarms };
+  const movable = block.status === 'planned';
+  const [editing, setEditing] = useState(false);
+  const [span, setSpan] = useState<Span>({ start: block.start, end: block.end });
+  const [date, setDate] = useState(block.date);
+  const timeChanged = date !== block.date || span.start !== block.start || span.end !== block.end;
 
   const set = (p: Partial<Block>) => {
     const extras = Object.fromEntries(FIELDS.map(f => [f, draft[f]]));
@@ -24,36 +43,65 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
     onClose();
   };
   const eff = resolveExtras(data, { ...block, ...draft });
+  const cal = assignedCalendar(data, src?.appleCalendar);
+  const color = itemColor(data, { kind: 'block', b: block });
 
   return (
-    <>
-      <h3>{titleOf(data, block)}</h3>
-      <p className="muted">{fmtDay(block.date)} · {minToHm(block.start)}–{minToHm(block.end)} · {STATUS[block.status]}{block.locked ? ' · fixiert' : ''}</p>
-      <CalendarBadge data={data} id={src?.appleCalendar} />
-      <ExtrasView x={eff} />
-      <div className="row">
-        {block.status !== 'done' && <button className="primary" onClick={() => set({ status: 'done' })}>✓ Erledigt</button>}
-        {block.status === 'planned' && <button onClick={() => set({ status: 'skipped', locked: false })} title="Der Assistent sucht einen anderen Zeitpunkt">Verschieben</button>}
-        {block.status === 'planned' && <button onClick={() => set({ locked: !block.locked })}>{block.locked ? 'Lösen' : '📌 Fixieren'}</button>}
-        {block.status !== 'planned' && block.status !== 'missed' && <button onClick={() => set({ status: 'planned' })}>Zurücksetzen</button>}
-        {block.status === 'skipped' && <button className="danger" onClick={() => { update(d => ({ ...d, blocks: d.blocks.filter(x => x.id !== block.id) })); onClose(); }}>Entfernen</button>}
-      </div>
-      <p className="muted small">„Verschieben“ gibt den Zeitpunkt frei; der Assistent plant den Block an anderer Stelle neu. „Fixieren“ verhindert, dass er umgeplant wird.</p>
+    <div className="pop-body">
+      <PopupHead color={color} icons={entryIcons({ kind: 'block', b: block })} title={titleOf(data, block)} />
+      <Meta>
+        <MetaRow icon={MetaIcons.date} label="Datum">{fmtLongDay(block.date)}</MetaRow>
+        <TimeRow span={{ start: block.start, end: block.end }} editable={movable} open={editing} onToggle={() => setEditing(v => !v)} />
+        <MetaRow icon={MetaIcons.status} label="Status">
+          <span className={'pm-status s-' + block.status}>{STATUS[block.status]}</span>
+          <span className="pm-sub">{block.source.type === 'goal' ? 'Einheit eines Ziels' : 'Aufgabe'}{block.locked ? ' · 📌 fixiert' : ''}</span>
+        </MetaRow>
+        {cal && <CalendarRow name={cal.name} color={safeHex(cal.color)} />}
+        <ExtrasRows x={eff} />
+      </Meta>
+      {editing && movable && (
+        // Datum nur innerhalb der Woche des Blocks (wie beim Ziehen)
+        <TimeEditor date={date} onDate={setDate} minDate={block.weekStart} maxDate={addDays(block.weekStart, 6)} span={span} onSpan={setSpan}>
+          <div className="pop-actions">
+            <button className="primary" disabled={!timeChanged} onClick={() => set({ date, start: span.start, end: span.end, locked: true })}>Zeit übernehmen</button>
+            <button onClick={() => { setEditing(false); setSpan({ start: block.start, end: block.end }); setDate(block.date); }}>Abbrechen</button>
+          </div>
+          <p className="pop-hint">Der Block wird an der neuen Zeit fixiert.</p>
+        </TimeEditor>
+      )}
+      {!editing && (
+        <div className="pop-actions">
+          {block.status !== 'done' && <button className="primary" onClick={() => set({ status: 'done' })}>✓ Erledigt</button>}
+          {movable && <button onClick={() => set({ status: 'skipped', locked: false })} title="Gibt den Zeitpunkt frei; der Assistent plant den Block an anderer Stelle neu">Verschieben</button>}
+          {movable && <button onClick={() => set({ locked: !block.locked })} title="Fixierte Blöcke werden nicht umgeplant">{block.locked ? 'Lösen' : '📌 Fixieren'}</button>}
+          {block.status !== 'planned' && block.status !== 'missed' && <button onClick={() => set({ status: 'planned' })}>Zurücksetzen</button>}
+          {block.status === 'skipped' && <button className="danger" onClick={() => { update(d => ({ ...d, blocks: d.blocks.filter(x => x.id !== block.id) })); onClose(); }}>Entfernen</button>}
+        </div>
+      )}
       <BlockExtrasForm value={draft} inherited={inherited} onChange={p => setDraft(x => ({ ...x, ...p }))} />
-      {dirty && <div className="row"><button className="primary" onClick={() => set({})}>Details speichern</button><button onClick={onClose}>Verwerfen</button></div>}
-    </>
+      {dirty && <div className="pop-actions"><button className="primary" onClick={() => set({})}>Details speichern</button><button onClick={onClose}>Verwerfen</button></div>}
+      {movable && !editing && <p className="pop-hint">„Verschieben“ gibt den Zeitpunkt frei, der Assistent plant neu. „Fixieren“ verhindert das Umplanen.</p>}
+    </div>
   );
 }
 
-/** Nur lesbarer Dialog für einen Termin aus Apple Kalender. */
-export function ExternalDialog({ ev, onClose }: { ev: ExternalEvent; onClose: () => void }) {
+/** Nur lesbares Popup für einen Termin aus Apple Kalender. */
+export function ExternalDialog({ ev, data, onClose }: { ev: ExternalEvent; data?: Data; onClose: () => void }) {
+  const recurring = useMemo(() => recurringExternal(data?.external), [data?.external]);
+  const icons = [...entryIcons({ kind: 'external', x: ev }, { recurringExternal: recurring }), ENTRY_ICONS.apple];
+  const color = safeHex(ev.color) ?? ev.color ?? 'var(--event)';
   return (
-    <div className="ext-dialog" style={{ ['--c' as string]: ev.color ?? 'var(--event)' }}>
-      <h3><i className="cal-dot" /> {ev.title}</h3>
-      <p className="muted">{fmtDay(ev.date)} · {ev.allDay ? 'ganztägig' : `${minToHm(ev.start)}–${minToHm(ev.end)}`} · Kalender „{ev.calendar}“</p>
-      <ExtrasView x={ev} />
-      <p className="muted small ext-hint">🍎 Aus Apple Kalender – nur lesbar. In Apple Kalender bearbeiten.</p>
-      <div className="row"><button onClick={onClose}>Schließen</button></div>
+    <div className="pop-body ext-dialog">
+      <PopupHead color={color} icons={icons} title={ev.title} />
+      <Meta>
+        <MetaRow icon={MetaIcons.date} label="Datum">{fmtLongDay(ev.date)}</MetaRow>
+        <MetaRow icon={MetaIcons.time} label="Zeit">{ev.allDay ? <span className="pm-time">ganztägig</span> : <TimeText start={ev.start} end={ev.end} />}</MetaRow>
+        {recurring.has(ev.uid) && <MetaRow icon={MetaIcons.repeat} label="Wiederholung">Wiederkehrend</MetaRow>}
+        <CalendarRow name={ev.calendar} color={color} suffix="nur lesbar" />
+        <ExtrasRows x={ev} />
+      </Meta>
+      <div className="pop-actions"><button onClick={onClose}>Schließen</button></div>
+      <p className="pop-hint">Aus Apple Kalender – Änderungen bitte in Apple Kalender vornehmen.</p>
     </div>
   );
 }

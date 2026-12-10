@@ -1,4 +1,4 @@
-import { ComponentProps } from 'react';
+import { ComponentProps, useMemo } from 'react';
 import { addDays, fmtDay, parseISODate, weekStartOf } from './time';
 import { WeekView, weekLabel } from './WeekView';
 import { addMonths, monthLabel } from './calgrid';
@@ -14,7 +14,9 @@ export const defaultView = (): CalView => (typeof window !== 'undefined' && wind
 
 /** Tagesansicht: dieselbe Rasterkomponente wie die Woche, nur mit einer Spalte. */
 export function DayView({ day, ...rest }: Omit<ComponentProps<typeof WeekView>, 'days'> & { day: string }) {
-  return <WeekView {...rest} days={[day]} />;
+  // Gleiche Tagesliste je Tag, damit das (memoisierte) Raster beim Öffnen eines Popups nicht neu rendert
+  const days = useMemo(() => [day], [day]);
+  return <WeekView {...rest} days={days} />;
 }
 
 interface NavProps {

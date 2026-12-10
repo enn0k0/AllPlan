@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import { absenceOn, activeEvents, externalOn, titleOf } from './scheduler';
 import { resolveExtras } from './extras';
 import { minToHm, Now } from './time';
@@ -33,6 +33,39 @@ export interface Drag {
 }
 
 export const H = 44; // Pixel pro Stunde
+
+/** Bewegung (px), bis zu der eine Berührung noch als Antippen gilt */
+const TAP_SLOP = 10;
+
+/**
+ * Antippen eines Eintrags öffnet sofort beim Loslassen des Fingers (pointerup) – ohne auf den von iOS nachgereichten
+ * Klick zu warten (der kommt verzögert oder gar nicht, wenn iOS die Berührung als „Hover“ wertet oder sie wegen
+ * des Halte-Timers fürs Ziehen beobachtet). Der nachgereichte Klick wird dann unterdrückt (touchend.preventDefault,
+ * zusätzlich ignoriert). Maus und Tastatur öffnen weiter per Klick.
+ */
+function useTap() {
+  const down = useRef<{ id: number; x: number; y: number; key: string } | null>(null);
+  const handled = useRef<{ key: string; t: number } | null>(null);
+  const recent = (key: string) => !!handled.current && handled.current.key === key && performance.now() - handled.current.t < 800;
+  return (key: string, open: (anchor: DOMRect) => void) => ({
+    onPointerDownCapture: (e: ReactPointerEvent) => {
+      down.current = e.pointerType === 'mouse' ? null : { id: e.pointerId, x: e.clientX, y: e.clientY, key };
+    },
+    onPointerUp: (e: ReactPointerEvent<HTMLElement>) => {
+      const d = down.current;
+      down.current = null;
+      if (!d || d.id !== e.pointerId || d.key !== key || Math.hypot(e.clientX - d.x, e.clientY - d.y) > TAP_SLOP) return;
+      handled.current = { key, t: performance.now() };
+      open(e.currentTarget.getBoundingClientRect());
+    },
+    onPointerCancel: () => { down.current = null; },
+    onTouchEnd: (e: ReactTouchEvent) => { if (recent(key) && e.cancelable) e.preventDefault(); },
+    onClick: (e: ReactMouseEvent<HTMLElement>) => {
+      if (recent(key)) { handled.current = null; return; }
+      open(e.currentTarget.getBoundingClientRect());
+    },
+  });
+}
 
 /** Verteilt sich überlappende Einträge eines Tages nebeneinander. */
 function layout(items: Item[]) {
@@ -90,6 +123,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
   const y = (m: number) => ((m - lo) / 60) * H;
   const highlightApple = !!data.settings.highlightApple;
   const recurring = useMemo(() => recurringExternal(data.external), [data.external]);
+  const tap = useTap();
   const iconsOf = (it: Item) => <EntryIcon icons={entryIcons(it, { highlightApple, recurringExternal: recurring })} />;
   const items: Item[] = [
     ...activeEvents(data, d, { external: false }).map(ev => ({ key: ev.id, kind: 'event' as const, ev, start: ev.start, end: ev.end, lane: 0, lanes: 1 })),
@@ -120,7 +154,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           return (
             <button key={it.key} className={'item ext' + (highlightApple ? ' apple-hl' : '')} style={{ ...style, ['--c' as string]: itemColor(data, it) }}
               title={`${x.title} ${minToHm(x.start)}–${minToHm(x.end)} · aus Apple Kalender: ${x.calendar}${x.location ? ` · ${x.location}` : ''}`}
-              onClick={e => onItemClick({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>
+              {...tap(it.key, a => onItemClick({ kind: 'external', id: x.id }, a))}>
               <b>{iconsOf(it)}{x.title}</b>{!short && <span>{minToHm(x.start)}–{minToHm(x.end)}</span>}{loc(x.location)}
             </button>
           );
@@ -129,7 +163,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           return (
             <button key={it.key} className={'item event draggable' + dragging} style={{ ...style, ['--c' as string]: itemColor(data, it) }} title={`${it.ev.title} ${time}`}
               onPointerDown={e => onItemDown(e, it, d, 'move')}
-              onClick={e => onItemClick({ kind: 'event', id: it.ev.id, date: d }, e.currentTarget.getBoundingClientRect())}>
+              {...tap(it.key, a => onItemClick({ kind: 'event', id: it.ev.id, date: d }, a))}>
               <b>{iconsOf(it)}{it.ev.title}</b>{!short && <span>{time}</span>}{loc(it.ev.location)}
               {handle}
             </button>
@@ -140,7 +174,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           <button key={it.key} className={`item block ${b.status}` + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)} ${time}`}
             style={{ ...style, ['--c' as string]: itemColor(data, it) }}
             onPointerDown={movable ? e => onItemDown(e, it, d, 'move') : undefined}
-            onClick={e => onItemClick({ kind: 'block', id: b.id }, e.currentTarget.getBoundingClientRect())}>
+            {...tap(it.key, a => onItemClick({ kind: 'block', id: b.id }, a))}>
             <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc(resolveExtras(data, b).location)}
             {movable && handle}
           </button>

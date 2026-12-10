@@ -1,14 +1,15 @@
 import { FormEvent, useState } from 'react';
-import { fmtDay, fmtDuration, hmToMin, minToHm, uid, weekStartOf } from './time';
+import { fmtDay, minToHm, uid, weekStartOf } from './time';
 import { AppleCalendarInfo, Block, Data } from './types';
 import { AppleCalendarField } from './appleCalendars';
 import type { CreateAt } from './WeekView';
 import { DEFAULT_MIN } from './gridCreate';
 import { Popup } from './Popup';
+import { TimeRangeWheel } from './TimeWheel';
+import { Span, withStart } from './wheel';
 
 type Kind = 'event' | 'task' | 'goal';
 const KINDS: [Kind, string][] = [['event', 'Fester Termin'], ['task', 'Aufgabe hier erledigen'], ['goal', 'Einheit eines Ziels']];
-const DURATIONS = [15, 30, 45, 60, 90, 120, 150, 180, 240];
 
 interface Props {
   at: CreateAt;
@@ -24,11 +25,10 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
   const [kind, setKind] = useState<Kind>('event');
   const [title, setTitle] = useState('');
   const [goalId, setGoalId] = useState(data.goals[0]?.id ?? '');
-  const [start, setStart] = useState(at.start);
-  // Aufgezogener Bereich gibt die Dauer vor, sonst 1 Stunde
-  const [dur, setDur] = useState(at.end && at.end > at.start ? at.end - at.start : DEFAULT_MIN);
+  // Aufgezogener Bereich gibt die Dauer vor, sonst 1 Stunde; Beginn/Ende per Drehrad
+  const [span, setSpan] = useState<Span>(() => ({ start: at.start, end: Math.min(24 * 60, at.end && at.end > at.start ? at.end : at.start + DEFAULT_MIN) }));
+  const { start, end } = span;
   const [appleCalendar, setAppleCalendar] = useState<string | undefined>();
-  const end = Math.min(24 * 60, start + dur);
   const ok = kind === 'goal' ? data.goals.some(g => g.id === goalId) : title.trim() !== '';
 
   const lockedBlock = (source: Block['source']): Block => ({
@@ -54,13 +54,10 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
     onClose();
   };
 
-  // Die gewählte Dauer immer anbieten (z. B. Einheitenlänge eines Ziels)
-  const durations = [...new Set([...DURATIONS, dur])].sort((a, b) => a - b);
-
   return (
     <Popup onClose={onClose} label="Neuer Eintrag" className="create" center>
-      <form className="create form" onSubmit={submit}>
-        <h3>Neu am {fmtDay(at.date)}</h3>
+      <form className="create form pop-body" onSubmit={submit}>
+        <div className="pop-head" style={{ ['--c' as string]: 'var(--accent)' }}><i className="pop-bar" aria-hidden /><h3><span className="pop-title">Neu am {fmtDay(at.date)}</span></h3></div>
         <div className="seg wide" role="radiogroup" aria-label="Art">
           {KINDS.map(([k, l]) => (
             <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'on' : ''}
@@ -73,7 +70,7 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
             <select value={goalId} autoFocus onChange={e => {
               setGoalId(e.target.value);
               const g = data.goals.find(x => x.id === e.target.value);
-              if (g) setDur(g.sessionMinutes);
+              if (g) setSpan(r => withStart({ start: r.start, end: r.start + g.sessionMinutes }, r.start));
             }}>
               {data.goals.map(g => <option key={g.id} value={g.id}>{g.title}</option>)}
             </select>
@@ -85,19 +82,7 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
               placeholder={kind === 'event' ? 'z. B. Zahnarzt' : 'z. B. Steuererklärung'} />
           </label>
         )}
-        <div className="grid2">
-          <label className="field">
-            <span>Beginn</span>
-            <input type="time" step={900} value={minToHm(start)}
-              onChange={e => { if (e.target.value) setStart(hmToMin(e.target.value)); }} />
-          </label>
-          <label className="field">
-            <span>Dauer</span>
-            <select value={dur} onChange={e => setDur(Number(e.target.value))}>
-              {durations.map(m => <option key={m} value={m}>{fmtDuration(m)}</option>)}
-            </select>
-          </label>
-        </div>
+        <TimeRangeWheel value={span} onChange={setSpan} />
         {kind !== 'goal' && <AppleCalendarField calendars={appleCals} value={appleCalendar} onChange={setAppleCalendar} />}
         <p className="muted small">
           {minToHm(start)}–{minToHm(end)}
@@ -105,7 +90,7 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
           {kind === 'task' && ' · neue Aufgabe, an dieser Stelle fixiert'}
           {kind === 'goal' && ' · fixierte Einheit, zählt zum Wochenziel'}
         </p>
-        <div className="row">
+        <div className="pop-actions">
           <button type="submit" className="primary" disabled={!ok || end <= start}>Anlegen</button>
           <button type="button" onClick={onClose}>Abbrechen</button>
         </div>
