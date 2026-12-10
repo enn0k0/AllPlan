@@ -65,9 +65,9 @@ Noch nie gespeichert: `{ "version": 0, "updatedAt": null, "data": null }`.
 - Sonst `409 { "error": "Versionskonflikt", "version": 9, "data": { …Serverstand… } }`.
 - Höchstens ca. 1 MB je Dokument (sonst `413`). `data` muss ein Objekt sein. Bei `planner` müssen zusätzlich
   `events`, `goals`, `tasks`, `blocks`, wenn vorhanden, Arrays sein. Unbekannte Felder werden unverändert gespeichert.
-- **`planner`: `data.external` gehört dem Server:** Was der Client dort schickt, wird ignoriert; der Server behält
-  seine eigene Fassung (bzw. entfernt das Feld, solange er keine hat). Bei anderen Dokumenten hat `external` keine
-  Sonderrolle.
+- **`planner`: `data.external` und `data.appleCalendars` gehören dem Server:** Was der Client dort schickt, wird
+  ignoriert; der Server behält seine eigene Fassung (bzw. entfernt das Feld, solange er keine hat). Bei anderen
+  Dokumenten haben diese Schlüssel keine Sonderrolle.
 
 ### Wann ändert der Server das Dokument selbst?
 
@@ -79,6 +79,7 @@ Nur das Dokument `planner`, und nur beim Apple-Abgleich (im Modus „automatisch
 3. Blöcke, die in Apple Kalender **gelöscht** wurden: `status: "skipped"`.
 4. Ort/Notiz/URL/Erinnerungen, die in Apple Kalender an einem AllPlan-Termin **geändert** wurden, landen als
    Block-Felder `location`, `notes`, `url`, `alarms` am Block.
+5. `data.appleCalendars` wird ersetzt, wenn sich die beschreibbaren Kalender (Name, Farbe, Rechte) geändert haben.
 
 Der Server ändert sonst nichts – insbesondere plant er nicht. Planen bleibt Aufgabe des Clients.
 
@@ -94,7 +95,7 @@ Der Server ändert sonst nichts – insbesondere plant er nicht. Planen bleibt A
      Felder `date`, `start`, `end`, `weekStart`, `locked`, `status`, `location`, `notes`, `url`, `alarms` von
      Blöcken (das sind Änderungen aus Apple Kalender), sonst lokal;
    - lokal gelöscht und auf dem Server unverändert → löschen; neu auf einer Seite → übernehmen;
-   - `settings` lokal; `external` immer vom Server.
+   - `settings` lokal; `external` und `appleCalendars` immer vom Server.
    Danach erneut `PUT` mit der neuen `baseVersion`. Wem das zu aufwendig ist: Minimalvariante „Server gewinnt,
    lokale Änderungen der letzten Sekunden erneut anwenden“ – aber nie still verwerfen, ohne den Nutzer zu
    informieren.
@@ -117,8 +118,8 @@ Der Abgleich ist **standardmäßig ausgeschaltet** (`enabled: false`, `mode: "au
   "lastError": null,
   "progress": { "done": 120, "total": 340 },
   "calendars": [
-    { "id": "https://p42-caldav.icloud.com/123/calendars/home/", "name": "Privat", "color": "#1BADF8", "read": true },
-    { "id": "https://p42-caldav.icloud.com/123/calendars/work/", "name": "Arbeit", "read": false }
+    { "id": "https://p42-caldav.icloud.com/123/calendars/home/", "name": "Privat", "color": "#1BADF8", "read": true, "writable": true },
+    { "id": "https://p42-caldav.icloud.com/123/calendars/work/", "name": "Arbeit", "read": false, "writable": false }
   ]
 }
 ```
@@ -135,7 +136,9 @@ Der Abgleich ist **standardmäßig ausgeschaltet** (`enabled: false`, `mode: "au
   `POST /api/apple/sync` beschleunigt das.
 - `calendars`: erst nach dem ersten Abgleich gefüllt; enthält **nur Kalender mit Terminen (VEVENT)** und **nie den
   eigenen Kalender „AllPlan“**. `color` fehlt, wenn der Kalender keine Farbe hat; `read`: wird als feste Termine
-  gelesen.
+  gelesen; `writable`: `false`, wenn der Kalender laut iCloud nur lesbar ist (z. B. nur lesend geteilt) – solche
+  Kalender kann man nicht zuweisen. Für die Zuweisung nutzt der Client `data.appleCalendars` (siehe unten), nicht
+  diese Liste.
 
 ### `POST /api/apple/settings`
 
@@ -167,15 +170,18 @@ Sonst die Zusammenfassung:
 ```json
 {
   "ok": true, "startedAt": "…", "finishedAt": "…",
-  "created": 3, "updated": 1, "deleted": 0, "movedFromApple": 1, "externalEvents": 31, "pending": 0,
+  "created": 3, "updated": 1, "deleted": 0, "moved": 0, "movedFromApple": 1, "externalEvents": 31, "pending": 0,
   "calendarsRead": 2, "externalChanged": true, "forgotten": 0, "deletedInApple": 0, "extrasFromApple": 0,
   "docVersion": 12, "requests": 9, "warnings": [],
   "parsed": 3, "parseWork": 3, "parseBudget": 100, "readTotal": 340, "readPending": 0
 }
 ```
 
-- Für den Client wichtig: `ok`, `error?`, `skipped?`, `created`, `updated`, `deleted`, `movedFromApple`,
-  `externalEvents`, `pending`; die übrigen Felder dienen der Diagnose.
+- Für den Client wichtig: `ok`, `error?`, `skipped?`, `created`, `updated`, `deleted`, `moved`, `movedFromApple`,
+  `externalEvents`, `pending`, `warnings`; die übrigen Felder dienen der Diagnose. `created`/`updated`/`deleted`
+  zählen Blöcke und Vorkommen fester Termine; `moved`: in einen anderen Kalender umgezogen.
+- `warnings` enthält u. a. „Kalender „…“ ist nicht beschreibbar (403) – AllPlan verwendet stattdessen „AllPlan“.“,
+  wenn iCloud das Schreiben in einen zugewiesenen Kalender abgelehnt hat (die App zeigt diese Meldung an).
 - `ok: false` → `error` enthält die Meldung (wie `lastError`).
 - `skipped: true` (mit `ok: true`) → der Lauf hat nichts getan, der Grund steht in `message`, z. B. „Ein Abgleich
   läuft bereits.“ oder „Noch kein Datendokument gespeichert – die App muss zuerst einmal synchronisieren.“
@@ -196,18 +202,23 @@ Alle 15 Minuten, aber **nur wenn** Apple eingerichtet (`configured`), eingeschal
 2. Kalender **„AllPlan“** suchen bzw. anlegen: per `MKCALENDAR`; da die Workers-Laufzeit diese Methode nicht
    kennt, per erweitertem `MKCOL` (RFC 5689). Klappt beides nicht, meldet der Abgleich, dass man den Kalender
    „AllPlan“ in Apple Kalender selbst anlegen soll – er wird dann gefunden und benutzt.
-3. **Rückrichtung** für alle bereits geschriebenen Blöcke (siehe oben) – zuerst nur ETags, vollständig geholt
-   werden nur in Apple Kalender geänderte Termine.
+3. **Rückrichtung** für alle bereits geschriebenen Blöcke (siehe oben) – je Kalender mit AllPlan-Objekten, zuerst
+   nur ETags, vollständig geholt werden nur in Apple Kalender geänderte Termine (und gar nichts, solange sich der
+   ctag des Kalenders seit einem Lauf ohne eigene Schreibzugriffe nicht geändert hat).
 4. **Lesen** der ausgewählten Kalender (`read`) im Fenster *heute − 7* bis *heute + 56 Tage* → `data.external`.
    Inkrementell: nur neue/geänderte Termine werden geholt und ausgewertet (je Lauf begrenzt, siehe `progress`).
    `data.external` und `docVersion` ändern sich nur, wenn sich an den Terminen wirklich etwas geändert hat.
-5. **Schreiben** der Blöcke mit `status` `planned` oder `done` im Fenster *heute − 7* bis *heute + 28 Tage*
-   (nur Änderungen; Hash je Block). Blöcke, die entfernt, `skipped`/`missed` oder in die ferne Zukunft verschoben
-   wurden, werden in iCloud gelöscht. Blöcke, die älter als *heute − 7* werden, bleiben als Verlauf im Kalender.
+   Von AllPlan selbst geschriebene Termine (Dateiname bzw. UID beginnt mit `allplan-`) werden übersprungen – auch
+   wenn sie in einem gelesenen Kalender liegen (keine Doppel).
+5. **Schreiben** der Blöcke mit `status` `planned` oder `done` und der **Vorkommen fester Termine** im Fenster
+   *heute − 7* bis *heute + 28 Tage* (nur Änderungen; Fingerabdruck/Hash je Eintrag) in den zugewiesenen Kalender
+   (siehe „Apple-Kalender je Ziel, Aufgabe und Termin“). Einträge, die entfernt, `skipped`/`missed`, abgesagt oder
+   in die ferne Zukunft verschoben wurden, werden in iCloud gelöscht. Einträge, die älter als *heute − 7* werden,
+   bleiben als Verlauf im Kalender.
 
 So sieht ein geschriebener Block aus:
 
-- `UID: allplan-<blockId>`, Datei `allplan-<blockId>.ics` im Kalender „AllPlan“
+- `UID: allplan-<blockId>`, Datei `allplan-<blockId>.ics` im zugewiesenen Kalender (Standard: „AllPlan“)
 - Titel = Titel des Ziels bzw. der Aufgabe, bei `done` mit vorangestelltem „✓ “
 - `DTSTART`/`DTEND` mit `TZID=Europe/Berlin` (+ `VTIMEZONE`), bei anderen Zeitzonen in UTC
 - `LOCATION`, `DESCRIPTION`, `URL`, `VALARM` aus den Zusatzfeldern (siehe unten)
@@ -271,8 +282,59 @@ Regeln, nach denen der Server den Wert für einen Block bestimmt:
 4. Ändert der Nutzer Ort/Notiz/URL/Erinnerungen in Apple Kalender, setzt der Server die entsprechenden
    **Block-Felder** (siehe oben) – die Quelle bleibt unverändert.
 
-`FixedEvent`s werden (noch) nicht nach Apple geschrieben; die Felder dort sind für die Anzeige in der App und
-eine spätere Erweiterung gedacht.
+Für **`FixedEvent`s** gelten die Felder des Termins; `alarms` fehlt → `settings.defaultAlarms` (wie in der App).
+
+## Apple-Kalender je Ziel, Aufgabe und Termin
+
+```ts
+interface Goal / Task / FixedEvent {
+  // …
+  appleCalendar?: string;   // id aus data.appleCalendars; fehlt = Kalender „AllPlan“
+}
+
+// Vom Server gepflegt (wie external): beschreibbare Kalender mit Name und Farbe
+interface AppleCalendarInfo {
+  id: string;        // Kalender-URL (= calendars[].id im Status)
+  name: string;
+  color?: string;    // nur "#RRGGBB"
+  allplan?: true;    // der Kalender „AllPlan“ (immer der erste Eintrag)
+}
+data.appleCalendars?: AppleCalendarInfo[];
+```
+
+- **Zuweisung** nur an Ziel, Aufgabe oder festem Termin, nicht an einzelnen Blöcken. Alle Blöcke eines Ziels bzw.
+  einer Aufgabe und alle Vorkommen eines Termins landen im zugewiesenen Kalender.
+- **Ausweichen auf „AllPlan“**, wenn nichts zugewiesen ist, der Kalender nicht mehr existiert, laut iCloud nur lesbar
+  ist (`current-user-privilege-set` ohne Schreibrecht, abonniert) oder ein Schreiben mit **403** abgelehnt hat. Bei
+  403 legt der Server den Eintrag im selben Lauf in „AllPlan“ an, meldet es in `warnings` und versucht den Kalender
+  erst nach 24 Stunden wieder (so lange fehlt er auch in `data.appleCalendars`).
+- **Zuweisung geändert** → der Eintrag zieht um: im alten Kalender gelöscht, im neuen angelegt (gleiche UID, daher
+  erst löschen). Ort, Notizen und fremde Eigenschaften ziehen mit.
+- **Farben:** Apple kennt eine Farbe je Kalender. Die App zeigt Blöcke und Termine mit Zuweisung in der Farbe des
+  Kalenders aus `data.appleCalendars` (Woche, Tag, Dialoge); ohne Zuweisung bleiben die bisherigen Farben (Ziel-
+  bzw. Terminfarbe). Weil die Liste im Datendokument steht, kennen alle Geräte dieselben Kalender und Farben; eine in
+  Apple geänderte Farbe kommt mit dem nächsten Abgleich an. Nur `#RRGGBB` wird übernommen.
+- Die App zeigt die Auswahl „Apple-Kalender“ nur angemeldet und wenn `data.appleCalendars` vorhanden ist; sonst
+  bleibt ein gespeicherter Wert unverändert erhalten.
+
+### Feste Termine in Apple Kalender
+
+- Jedes Vorkommen im Schreibfenster wird ein eigener Termin (keine RRULE): einmalige am Datum, wöchentliche an den
+  Wochentagen ohne `skipDates`, mit Uhrzeit aus `overrides`. Abwesenheiten spielen keine Rolle.
+- `UID: allplan-ev-<eventId>-<YYYYMMDD>`, Datei `allplan-ev-<eventId>-<YYYYMMDD>.ics`, Kennzeichen
+  `X-ALLPLAN-EVENT:<eventId>`; Titel, Ort, Notiz, Link, Erinnerungen vom Termin; Anfahrt/Rückweg nicht.
+- **Nur Richtung AllPlan → Apple:** Wird ein solches Vorkommen in Apple Kalender verschoben oder geändert, stellt
+  der nächste Abgleich die AllPlan-Fassung wieder her; wird es dort gelöscht, legt er es neu an. Feste Termine also
+  in AllPlan ändern (absagen/verschieben über „Nur diesen Termin …“). Blöcke behalten ihre Rückrichtung (siehe oben).
+
+### Schutz fremder Termine
+
+- Der Server ändert oder löscht **nur Objekte, die er selbst angelegt hat**: Es muss eine gespeicherte Zuordnung
+  geben **und** der Dateiname mit `allplan-` beginnen. Fremde Termine in Kalendern des Nutzers werden nie
+  geschrieben oder gelöscht.
+- Existiert beim Anlegen in einem Kalender des Nutzers schon ein Objekt mit demselben Dateinamen (Zuordnung
+  verloren), wird es nur überschrieben, wenn seine UID die erwartete AllPlan-UID ist.
+- Beim Lesen werden AllPlan-eigene Termine übersprungen (siehe „Ablauf“, Schritt 4).
 
 Erinnerungen über Apple Kalender erscheinen auf dem iPhone als normale Mitteilungen, **auch wenn AllPlan
 geschlossen ist** – eine gute Ergänzung zu den bisherigen In-App-Erinnerungen (`remindMin`).
@@ -281,5 +343,6 @@ geschlossen ist** – eine gute Ergänzung zu den bisherigen In-App-Erinnerungen
 
 Der Client (`src/sync.ts`, `src/Account.tsx`, `src/merge.ts`) setzt diesen Vertrag um: Anmeldung, benannte
 Dokumente mit Drei-Wege-Zusammenführung bei `409`, Offline-Betrieb, Anzeige von `data.external` (🍎) und
-gesperrten Blöcken (📌), Apple-Einstellungen (`enabled`, `mode`, `read`) und „Jetzt mit Apple abgleichen“.
+gesperrten Blöcken (📌), Apple-Einstellungen (`enabled`, `mode`, `read`) und „Jetzt mit Apple abgleichen“,
+Auswahl „Apple-Kalender“ an Zielen, Aufgaben und Terminen samt Kalenderfarben (`src/appleCalendars.tsx`).
 Ende-zu-Ende geprüft mit `npm run e2e` in `server/` (siehe README, „Lokal testen“).
