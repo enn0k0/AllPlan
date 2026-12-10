@@ -234,3 +234,8 @@ textarea { font: inherit; color: inherit; background: var(--surface); border: 1p
   border-left: 3px solid var(--c); }
 .item .ei { font-style: normal; font-weight: 400; display: inline-block; min-width: 1em; margin-right: 2px; opacity: .75; }
 .item .ei-apple { font-size: 9px; vertical-align: 1px; }
+
+/* ===== Apple-Kalender je Ziel/Aufgabe/Termin (appleCalendars.tsx) ===== */
+.field > .apple-cal-row { display: flex; align-items: center; gap: 8px; font-size: inherit; color: inherit; margin: 0; }
+.apple-cal-row select { flex: 1; min-width: 0; }
+.apple-cal-badge { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; }

@@ -4,6 +4,7 @@ import { resolveExtras, sourceOf } from './extras';
 import { BlockExtrasForm, ExtrasView } from './Details';
 import { fmtDay, minToHm } from './time';
 import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent } from './types';
+import { CalendarBadge } from './appleCalendars';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -28,6 +29,7 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
     <>
       <h3>{titleOf(data, block)}</h3>
       <p className="muted">{fmtDay(block.date)} · {minToHm(block.start)}–{minToHm(block.end)} · {STATUS[block.status]}{block.locked ? ' · fixiert' : ''}</p>
+      <CalendarBadge data={data} id={src?.appleCalendar} />
       <ExtrasView x={eff} />
       <div className="row">
         {block.status !== 'done' && <button className="primary" onClick={() => set({ status: 'done' })}>✓ Erledigt</button>}

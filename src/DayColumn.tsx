@@ -4,6 +4,7 @@ import { resolveExtras } from './extras';
 import { minToHm, Now } from './time';
 import { Block, Data, ExternalEvent, FixedEvent, TASK_COLOR } from './types';
 import { EntryIcon, entryIcons, recurringExternal } from './entryIcon';
+import { blockCalendarColor, eventCalendarColor } from './appleCalendars';
 
 export type Selection = { kind: 'block'; id: string } | { kind: 'event'; id: string; date: string } | { kind: 'external'; id: string };
 
@@ -60,7 +61,10 @@ export const externalColor = (_data: Data, x: ExternalEvent) => x.color ?? 'var(
 
 /** Endgültige Farbe eines Eintrags – die einzige Stelle, an der Einträge ihre Farbe bekommen. */
 export const itemColor = (data: Data, it: Item | { kind: 'event'; ev: FixedEvent } | { kind: 'block'; b: Block } | { kind: 'external'; x: ExternalEvent }) =>
-  it.kind === 'block' ? colorOf(data, it.b) : it.kind === 'external' ? externalColor(data, it.x) : 'var(--event)';
+  // Zugewiesener Apple-Kalender (Ziel/Aufgabe bzw. Termin) gibt die Farbe vor – wie in Apple Kalender
+  it.kind === 'block' ? blockCalendarColor(data, it.b) ?? colorOf(data, it.b)
+    : it.kind === 'external' ? externalColor(data, it.x)
+    : eventCalendarColor(data, it.ev) ?? 'var(--event)';
 
 interface Props {
   data: Data;

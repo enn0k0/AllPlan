@@ -5,6 +5,8 @@ import { AlarmPicker, DetailsSection } from './Details';
 import { exceptionsOf, resetOccurrence } from './exceptions';
 import { fmtDay, fmtDuration, hmToMin, minToHm, uid, WEEKDAYS } from './time';
 import { COLORS, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
+import { AppleCalendarField } from './appleCalendars';
+import type { AppleCalendarInfo } from './types';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -31,7 +33,7 @@ function upsert<T extends { id: string }>(list: T[], item: T) {
 
 /* ---------------- Ziele ---------------- */
 
-export function GoalsPanel({ data, update }: { data: Data; update: Update }) {
+export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Update; appleCals?: AppleCalendarInfo[] }) {
   const blank = (): Goal => ({ id: uid(), title: '', kind: 'sessions', target: 3, sessionMinutes: 60, window: 'any', days: [0, 1, 2, 3, 4, 5, 6], color: COLORS[data.goals.length % COLORS.length] });
   const [g, setG] = useState<Goal>(blank);
   const set = (p: Partial<Goal>) => setG({ ...g, ...p });
@@ -106,6 +108,7 @@ export function GoalsPanel({ data, update }: { data: Data; update: Update }) {
         <Field label="Farbe">
           <div className="colors">{COLORS.map(c => <button type="button" key={c} style={{ background: c }} className={c === g.color ? 'on' : ''} onClick={() => set({ color: c })} />)}</div>
         </Field>
+        <AppleCalendarField calendars={appleCals} value={g.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
         <DetailsSection key={g.id} value={g} onChange={set} />
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
@@ -121,7 +124,7 @@ export function GoalsPanel({ data, update }: { data: Data; update: Update }) {
 
 /* ---------------- Termine ---------------- */
 
-export function EventsPanel({ data, update, today }: { data: Data; update: Update; today: string }) {
+export function EventsPanel({ data, update, today, appleCals }: { data: Data; update: Update; today: string; appleCals?: AppleCalendarInfo[] }) {
   const blank = (): FixedEvent => ({ id: uid(), title: '', start: 9 * 60, end: 10 * 60, date: today });
   const [ev, setEv] = useState<FixedEvent>(blank);
   const set = (p: Partial<FixedEvent>) => setEv({ ...ev, ...p });
@@ -170,6 +173,7 @@ export function EventsPanel({ data, update, today }: { data: Data; update: Updat
           <Field label="Rückweg (min)"><input type="number" min={0} step={5} value={ev.travelAfter ?? 0} onChange={e => set({ travelAfter: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
         </div>
         {weekly && <Field label="Tage"><DayPicker value={ev.weekdays ?? []} onChange={weekdays => set({ weekdays })} /></Field>}
+        <AppleCalendarField calendars={appleCals} value={ev.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
         <DetailsSection key={ev.id} value={ev} onChange={set} apple={false} />
         {ev.end <= ev.start && <p className="err">Ende muss nach dem Beginn liegen.</p>}
         {editing && weekly && exc.length > 0 && <>
@@ -198,7 +202,7 @@ export function EventsPanel({ data, update, today }: { data: Data; update: Updat
 
 /* ---------------- Aufgaben ---------------- */
 
-export function TasksPanel({ data, update }: { data: Data; update: Update }) {
+export function TasksPanel({ data, update, appleCals }: { data: Data; update: Update; appleCals?: AppleCalendarInfo[] }) {
   const blank = (): Task => ({ id: uid(), title: '', minutes: 60, priority: 2, done: false });
   const [t, setT] = useState<Task>(blank);
   const set = (p: Partial<Task>) => setT({ ...t, ...p });
@@ -250,6 +254,7 @@ export function TasksPanel({ data, update }: { data: Data; update: Update }) {
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
           <input type="checkbox" checked={t.spread !== false} onChange={e => set({ spread: e.target.checked })} />Verteilen über mehrere Tage
         </label>
+        <AppleCalendarField calendars={appleCals} value={t.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
         <DetailsSection key={t.id} value={t} onChange={set} />
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>

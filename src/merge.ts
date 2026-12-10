@@ -9,7 +9,7 @@
  *   haben beide dasselbe Feld geändert, gewinnt bei `blocks` der Server (remote) für Zeit, Status, `locked`
  *   und die Detailfelder (Änderungen aus Apple Kalender), sonst – und bei allen anderen Arten – lokal.
  *   Gelöscht auf der einen und geändert auf der anderen Seite: Der geänderte Eintrag bleibt erhalten.
- * - `external` kommt immer vom Server.
+ * - `external` und `appleCalendars` kommen immer vom Server.
  * - `history` (Wochen-Zusammenfassungen): Vereinigung beider Seiten je Woche.
  * - `settings`: feldweise, bei Konflikt lokal.
  * - Alle anderen Felder: lokal, außer nur der Server hat geändert.
@@ -21,7 +21,7 @@ type Obj = Record<string, unknown>;
 export const REMOTE_BLOCK_FIELDS = ['date', 'start', 'end', 'weekStart', 'status', 'locked', 'location', 'notes', 'url', 'alarms'];
 
 /** Schlüssel, die immer vom Server kommen. */
-export const SERVER_OWNED_KEYS = ['external'];
+export const SERVER_OWNED_KEYS = ['external', 'appleCalendars'];
 
 const isObj = (x: unknown): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x);
 

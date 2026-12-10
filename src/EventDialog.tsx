@@ -4,6 +4,7 @@ import { hasException, moveOccurrence, resetOccurrence, skipOccurrence } from '.
 import { fmtDay, hmToMin, minToHm, WEEKDAYS } from './time';
 import { Data, FixedEvent } from './types';
 import { ExtrasView } from './Details';
+import { CalendarBadge } from './appleCalendars';
 
 interface Props {
   data: Data;
@@ -36,6 +37,7 @@ export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) 
         {' · '}{minToHm(occ.start)}–{minToHm(occ.end)}
         {changed ? ` · Ausnahme (Serie ${minToHm(ev.start)}–${minToHm(ev.end)})` : ''}
       </p>
+      <CalendarBadge data={data} id={ev.appleCalendar} />
       <ExtrasView x={ev} />
       {weekly && !moving && (
         <div className="row">

@@ -9,7 +9,7 @@ export const PLANNER = 'planner';
 /** Lokal nichts Nennenswertes? (alle Listen leer, außer vom Server verwalteten) */
 function isEmptyDoc(d: unknown): boolean {
   if (typeof d !== 'object' || d === null) return true;
-  return Object.entries(d as Record<string, unknown>).every(([k, v]) => k === 'external' || !Array.isArray(v) || v.length === 0);
+  return Object.entries(d as Record<string, unknown>).every(([k, v]) => k === 'external' || k === 'appleCalendars' || !Array.isArray(v) || v.length === 0);
 }
 
 /**
