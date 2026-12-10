@@ -27,7 +27,7 @@ interface NavProps {
   ws: string;
   setWs: (ws: string) => void;
   today: string;
-  /** „Heute“: springt zur Tagesansicht von heute (Handy quer: Woche) und scrollt zur aktuellen Stunde */
+  /** „Heute“: springt zu heute (breit und Handy quer: Woche, Handy hochkant: Tag) und scrollt zur aktuellen Stunde */
   onToday: () => void;
   /** Handy quer: „Tag“ nicht anbieten (dort wird immer die Woche gezeigt) */
   noDay?: boolean;
