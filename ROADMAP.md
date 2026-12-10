@@ -19,6 +19,9 @@ Legende: ✅ fertig · 🚧 in Arbeit · ⬜ geplant
 - ✅ Tagesansicht fürs Handy (Umschalter Woche/Tag)
 - ✅ Schnelleingabe in normaler Sprache („Zahnarzt Do 14 Uhr 1h“, „Sport 3x pro Woche abends“)
 - ✅ Rückgängig (Knopf + Strg/Cmd+Z)
+- ✅ Kopfzeile mit Symbolen (Neu, Verwalten, Einstellungen), Verwaltung und Einstellungen als Sheets
+- ✅ Eintrags-Popup beim Antippen (Uhrzeit per Drehrad), Anlegen per Ziehen mit Länge, „Heute“ springt zur aktuellen Stunde
+- ✅ Einheitlicher Stil für alle Einträge mit Typ-Symbolen; Einstellung „Apple-Termine hervorheben“
 
 **Schlauerer Assistent**
 - ✅ Regeln pro Ziel: nie zwei Tage hintereinander, frühestens/spätestens, Lieblingstage, max. pro Tag
@@ -36,7 +39,7 @@ Legende: ✅ fertig · 🚧 in Arbeit · ⬜ geplant
 - ✅ Handy: kein Zoomen, Wischen zwischen Tagen
 - ✅ Ansichten Tag/Woche/Monat/Jahr; Wochenleiste über der Tagesansicht; Handy quer zeigt die Woche; ganzer Tag (0–24 Uhr) scrollbar, Start beim Tagesbeginn
 
-## Phase 2 – Server, Sync & Apple Kalender ⬜
+## Phase 2 – Server, Sync & Apple Kalender 🚧
 Geplante Technik: Cloudflare Workers + D1 (für eine Person voraussichtlich kostenlos).
 - ✅ Login und Abgleich zwischen iPhone und Mac (Server läuft auf Cloudflare)
 - 🚧 Apple Kalender in beide Richtungen (fertig, gegen Nachbau getestet – eingerichtet, erster Abgleich mit echter iCloud steht aus) über iCloud-CalDAV (app-spezifisches Passwort, verschlüsselt gespeichert)

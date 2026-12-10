@@ -348,7 +348,7 @@ cd server && npx wrangler d1 migrations apply allplan --local && npx wrangler de
 # 3) App
 npm run build && npx vite preview          # http://localhost:4173 (steht in ALLOWED_ORIGINS)
 
-# 4) Im Browser: ⚙ → Server-Adresse http://127.0.0.1:8787, Passwort lokal-geheim
+# 4) Im Browser: Zahnrad (Einstellungen) → Konto & Sync → Server-Adresse http://127.0.0.1:8787, Passwort lokal-geheim
 ```
 
 `APPLE_CALDAV_URL` ist **nur für die Entwicklung** gedacht (Standard `https://caldav.icloud.com/`) und darf in

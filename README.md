@@ -17,6 +17,8 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 - **Automatische Planung** ohne Überschneidungen, mit Puffer und Tageslimit; Sitzungen werden über die Woche verteilt.
 - **Assistent**: Tagesagenda, Fortschritt der Wochenziele, Warnungen bei Überschneidungen,
   gefährdeten Deadlines und verpassten Blöcken. Verpasstes wird automatisch neu eingeplant.
+- Ansichten **Tag, Woche, Monat, Jahr**; Einträge antippen öffnet ein Popup (Uhrzeit per Drehrad ändern),
+  freie Stelle antippen oder aufziehen legt einen Eintrag an, Blöcke und Termine lassen sich ziehen.
 - Blöcke **abhaken**, **verschieben** (Assistent sucht neuen Platz) oder **fixieren**.
 - **Erinnerungen** im Browser (solange der Tab offen ist) bzw. über Apple Kalender als iPhone-Mitteilung.
 - Daten liegen lokal im Browser; Backup per JSON-Export/-Import.
@@ -226,7 +228,7 @@ Dann **Deploy** klicken.
 
 ### C3. Abgleich in der App einschalten
 Voraussetzung: Du bist in der App angemeldet (Teil D1).
-1. In AllPlan **⚙** → **Konto & Sync**. Im Abschnitt **Apple Kalender** muss jetzt **„Eingerichtet: ja“** stehen.
+1. In AllPlan oben rechts auf das **Zahnrad** (Einstellungen) tippen → Abschnitt **Konto & Sync**. Im Abschnitt **Apple Kalender** muss jetzt **„Eingerichtet: ja“** stehen.
 2. **„Mit Apple Kalender abgleichen“** einschalten.
 3. Für den Anfang **„Nur auf Knopfdruck“** wählen und auf **„Jetzt mit Apple abgleichen“** tippen. Dabei legt AllPlan
    in iCloud den Kalender **„AllPlan“** an, in dem deine geplanten Blöcke erscheinen.
@@ -257,7 +259,7 @@ noch (x von y)“.
 ## Teil D: In der App anmelden und Geräte verbinden
 
 ### D1. Erstes Gerät
-1. AllPlan öffnen → **⚙** → **Konto & Sync**.
+1. AllPlan öffnen → oben rechts auf das **Zahnrad** (Einstellungen) tippen → Abschnitt **Konto & Sync**.
 2. **Server-Adresse:** `https://allplan-api.<dein-name>.workers.dev` (aus B8).
 3. **Passwort:** dein `APP_PASSWORD` (aus B9).
 4. **Anmelden.** Hast du vorher schon ohne Server geplant, werden diese Daten hochgeladen.
@@ -291,7 +293,7 @@ noch (x von y)“.
 | `APP_PASSWORD` | selbst gewähltes Passwort für die Anmeldung in der App (B9) | Cloudflare → allplan-api → Settings → Variables and Secrets (**Secret**) – und beim Anmelden in der App | **ja** |
 | `APPLE_ID` | deine Apple-ID (E-Mail-Adresse) (C2) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | ja (persönlich) |
 | `APPLE_APP_PASSWORD` | app-spezifisches Passwort von account.apple.com (C1) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | **ja** |
-| Server-Adresse | `https://allplan-api.<dein-name>.workers.dev` (B8) | in der App unter ⚙ → Konto & Sync | nein |
+| Server-Adresse | `https://allplan-api.<dein-name>.workers.dev` (B8) | in der App: Zahnrad (Einstellungen) → Konto & Sync | nein |
 
 ---
 
@@ -328,7 +330,7 @@ npm test         # Tests der Planungslogik
 npm run build    # Produktions-Build nach dist/
 ```
 
-Kernlogik: `src/scheduler.ts` (Planung + Analyse), UI: `src/App.tsx`, `src/WeekView.tsx`, `src/Panels.tsx`,
+Kernlogik: `src/scheduler.ts` (Planung + Analyse), UI: `src/App.tsx`, `src/WeekView.tsx`, `src/Popup.tsx`, `src/Panels.tsx`,
 Sync: `src/sync.ts`, `src/Account.tsx`.
 
 Server, Einrichtung per Terminal (`wrangler`), API, lokale Tests und technische Details:
