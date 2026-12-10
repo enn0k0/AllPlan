@@ -1,7 +1,8 @@
+import { useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { DaySummary, WEEKDAY_LETTERS } from './calgrid';
 import { weekDays } from './scheduler';
-import { useSwipe } from './swipe';
+import { useSlideIn, useSwipe } from './swipe';
 import { parseISODate, weekStartOf, WEEKDAYS } from './time';
 
 interface Props {
@@ -15,10 +16,14 @@ interface Props {
 
 /** Wochenleiste über der Tagesansicht: 7 Tage mit Wochentag, Datum und Punkten für Einträge. */
 export function WeekStrip({ day, today, summarize, onPick, onWeek }: Props) {
-  const swipe = useSwipe(onWeek, true);
+  const ref = useRef<HTMLDivElement>(null);
+  const swipe = useSwipe(onWeek, true, ref);
+  // Wochenwechsel (Wischen hier oder in der Tagesansicht, Pfeile, „Heute“): die Leiste schiebt sich herüber
+  const ws = weekStartOf(day);
+  useSlideIn(ref, ws, ws, '', true);
   return (
-    <div className="wstrip" role="tablist" aria-label="Tag der Woche wählen" {...swipe}>
-      {weekDays(weekStartOf(day)).map((d, i) => {
+    <div ref={ref} className="wstrip" role="tablist" aria-label="Tag der Woche wählen" {...swipe}>
+      {weekDays(ws).map((d, i) => {
         const s = summarize(d);
         const cls = 'wstrip-day' + (d === day ? ' sel' : '') + (d === today ? ' today' : '') + (s.absence ? ' absent' : '') + (i >= 5 ? ' we' : '');
         return (

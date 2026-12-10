@@ -6,6 +6,7 @@ import { addDays, minToHm, Now, parseISODate, weekdayOf, WEEKDAYS } from './time
 import { Data } from './types';
 import { moveOccurrence, resetOccurrence } from './exceptions';
 import { dragRange, Range, tapRange } from './gridCreate';
+import { reducedMotion } from './swipe';
 
 export type { Selection } from './DayColumn';
 
@@ -39,7 +40,7 @@ export interface GridScroll { min: number; key: number }
  * `pad`: etwas Luft, damit die Stundenbeschriftung sichtbar bleibt; `extend`: bei späten Stunden unten Platz anhängen,
  * statt am Ende des Rasters stehen zu bleiben. Wiederverwendbar für alle Raster (Tag/Woche).
  */
-export function scrollGridTo(el: Element | null, min: number, pad = 8, extend = true) {
+export function scrollGridTo(el: Element | null, min: number, pad = 8, extend = true, smooth = false) {
   const grid = (el?.closest('.week') ?? el) as HTMLElement | null;
   const box = grid && scrollParent(grid);
   if (!grid || !box) return;
@@ -48,7 +49,8 @@ export function scrollGridTo(el: Element | null, min: number, pad = 8, extend = 
   grid.style.paddingBottom = '';
   const short = want - (box.scrollHeight - box.clientHeight);
   if (extend && short > 0) grid.style.paddingBottom = `${Math.ceil(short)}px`;
-  box.scrollTop = want;
+  if (smooth && !reducedMotion() && typeof box.scrollTo === 'function') box.scrollTo({ top: want, behavior: 'smooth' });
+  else box.scrollTop = want;
 }
 
 /** Kalenderraster mit beliebig vielen Tagesspalten (Woche = 7, Tag = 1). */
@@ -66,7 +68,8 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
     opened.current = true;
     // Beim Öffnen der Ansicht steht der Tagesbeginn oben (nicht bei jedem Tageswechsel);
     // eine Scroll-Anforderung (z. B. „Heute“) gilt beim Öffnen und bei jeder neuen Anforderung.
-    if (scrollTo) scrollGridTo(root.current, scrollTo.min);
+    // „Heute“ in schon offener Ansicht: weich hinscrollen
+    if (scrollTo) scrollGridTo(root.current, scrollTo.min, 8, true, !first);
     else if (first) scrollGridTo(root.current, Math.floor(st.dayStart / 60) * 60, 10, false);
   }, [scrollTo?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 

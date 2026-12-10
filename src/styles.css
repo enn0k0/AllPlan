@@ -451,3 +451,51 @@ textarea { font: inherit; color: inherit; background: var(--surface); border: 1p
   .nav .wk-long { display: none; }
   .nav .wk-short { display: inline; }
 }
+
+/* ===== Handy-Feinschliff: feste Kopfzeile, kein Zoom/Seitwärtsschieben, Wisch- und Sheet-Animationen
+   (App.tsx, swipe.ts, WeekStrip.tsx, Sheet.tsx, main.tsx) ===== */
+/* Die Seite selbst scrollt nie (kein Gummiband von body/html auf iOS, auch nicht im Vollbild vom Home-Bildschirm);
+   nur Kalender und Sheets scrollen in sich. Dadurch bewegt sich die Kopfzeile nicht. */
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+body { position: fixed; inset: 0; width: 100%; }
+#root { height: 100%; }
+.cal.v-month .cal-scroll, .cal.v-year .cal-scroll { overscroll-behavior: contain; }
+.top { -webkit-user-select: none; user-select: none; touch-action: none; }
+/* Kein Zoomen per Finger (auch kein Doppeltipp); in scrollbaren Bereichen gilt der Wert je Bereich neu */
+html, body, .cal-scroll, .msheet-body, .tabs { touch-action: pan-x pan-y; }
+/* Wischbare Bereiche: nur senkrecht scrollt der Browser, waagerecht folgt der Inhalt dem Finger (swipe.ts) */
+.cal-scroll.swipeable, .wstrip { touch-action: pan-y; }
+.wstrip { position: relative; z-index: 1; }
+
+/* Nichts darf breiter als der Bildschirm werden */
+.msheet, .msheet-body { overflow-x: hidden; }
+.msheet-body { overflow-wrap: anywhere; }
+.grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.grid2 > *, .form .field, .row > * { min-width: 0; }
+input, select, textarea { max-width: 100%; min-width: 0; }
+.field > span { overflow-wrap: anywhere; }
+/* iOS: Datums-/Uhrzeitfelder haben eine eigene Mindestbreite und ragen sonst aus schmalen Spalten heraus */
+@supports (-webkit-touch-callout: none) {
+  input[type=date], input[type=time], input[type=datetime-local], input[type=month] {
+    -webkit-appearance: none; appearance: none; display: block; width: 100%; min-height: 2.45em; text-align: left; }
+  input::-webkit-date-and-time-value { text-align: left; margin: 0; }
+}
+/* Eingabefelder auf Handy/Tablet mindestens 16 px, sonst zoomt iOS beim Antippen hinein (und bleibt verschiebbar) */
+@media (max-width: 700px), (pointer: coarse) {
+  input, select, textarea { font-size: 16px !important; }
+}
+
+/* Sheets: auf dem Handy ganz von unten herein und wieder hinaus, am Desktop von rechts */
+.msheet-backdrop.closing { pointer-events: none; animation: msheet-fade-out .18s ease-in forwards; }
+.msheet-backdrop.closing .msheet { animation: msheet-out-side .18s ease-in forwards; }
+@media (max-width: 600px) {
+  .msheet { animation: msheet-in-up .28s cubic-bezier(.22, .61, .36, 1); }
+  .msheet-backdrop.closing .msheet { animation-name: msheet-out-down; }
+}
+@keyframes msheet-in-up { from { transform: translateY(100%); } }
+@keyframes msheet-out-down { to { transform: translateY(100%); } }
+@keyframes msheet-out-side { to { transform: translateX(40px); opacity: 0; } }
+@keyframes msheet-fade-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .msheet-backdrop.closing, .msheet-backdrop.closing .msheet, .msheet { animation: none; }
+}
