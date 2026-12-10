@@ -22,6 +22,7 @@ import { AbsencesPanel } from './Absences';
 import { useUndo } from './undo';
 import { AccountPanel, SyncBadge, usePlannerSync, useSyncState } from './Account';
 import { assignableCalendars } from './appleCalendars';
+import { Popup } from './Popup';
 
 type Tab = 'assistant' | 'goals' | 'events' | 'tasks' | 'settings';
 const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['events', 'Termine'], ['tasks', 'Aufgaben'], ['settings', '⚙']];
@@ -34,6 +35,9 @@ export default function App() {
   const [ws, setWs] = useState(() => weekStartOf(nowInfo().date));
   const [tab, setTab] = useState<Tab>('assistant');
   const [sel, setSel] = useState<Selection | null>(null);
+  // Rechteck des angetippten Eintrags (Popup daneben auf breiten Bildschirmen)
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const select = useCallback((s: Selection, a?: DOMRect) => { setSel(s); setAnchor(a ?? null); }, []);
   const [toast, setToast] = useState<string | null>(null);
   const [notify, setNotify] = useState<string>(notifySupport);
   // Kalender-Bedienung: Ansicht, angezeigter Tag (Tagesansicht), Anlegen-Dialog
@@ -117,8 +121,8 @@ export default function App() {
             <WeekStrip day={day} today={now.date} summarize={summarize} onPick={goDay} onWeek={dir => goDay(addDays(day, 7 * dir))} />
           )}
           <div className="cal-scroll" {...swipe}>
-            {shown === 'week' && <WeekView data={data} ws={ws} now={now} onSelect={setSel} update={update} onCreate={setCreate} />}
-            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={setSel} update={update} onCreate={setCreate} />}
+            {shown === 'week' && <WeekView data={data} ws={ws} now={now} onSelect={select} update={update} onCreate={setCreate} />}
+            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={select} update={update} onCreate={setCreate} />}
             {shown === 'month' && <MonthView month={monthStartOf(day)} today={now.date} summarize={summarize} onPickDay={openDay} />}
             {shown === 'year' && (
               <YearView year={Number(day.slice(0, 4))} today={now.date} summarize={summarize} onPickMonth={openMonth} onPickDay={openDay} />
@@ -151,16 +155,14 @@ export default function App() {
       </main>
 
       {(block || ev || ext) && (
-        <div className="overlay" onClick={() => setSel(null)}>
-          <div className="dialog" onClick={e => e.stopPropagation()}>
+        <Popup onClose={() => setSel(null)} anchor={anchor} label={block ? 'Block' : ext ? 'Apple-Termin' : 'Termin'}>
             {block && <BlockDialog key={block.id} data={data} block={block} update={update} onClose={() => setSel(null)} />}
             {ext && <ExternalDialog ev={ext} onClose={() => setSel(null)} />}
             {ev && sel?.kind === 'event' && (
               <EventDialog key={`${ev.id}|${sel.date}`} data={data} ev={ev} date={sel.date} update={update}
                 onClose={() => setSel(null)} onEdit={() => { setTab('events'); setSel(null); }} />
             )}
-          </div>
-        </div>
+        </Popup>
       )}
 
       {create && <CreateDialog at={create} data={data} update={update} appleCals={appleCals} onClose={() => setCreate(null)} />}

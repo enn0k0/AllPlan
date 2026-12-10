@@ -76,12 +76,17 @@ interface Props {
   drag: Drag | null;
   colRef: (el: HTMLDivElement | null) => void;
   onItemDown: (e: ReactPointerEvent, it: Item, date: string, mode: DragMode) => void;
-  onItemClick: (s: Selection) => void;
+  /** Antippen eines Eintrags; anchor = Rechteck des Eintrags (für das Popup daneben) */
+  onItemClick: (s: Selection, anchor: DOMRect) => void;
   onEmptyClick: (date: string, clientY: number) => void;
+  /** Drücken auf freier Fläche (Ziehen = Eintrag mit Länge anlegen) */
+  onEmptyDown?: (e: ReactPointerEvent, date: string) => void;
+  /** Vorschau beim Anlegen per Ziehen */
+  creating?: { date: string; start: number; end: number } | null;
 }
 
 /** Eine Tagesspalte des Kalenders – gemeinsam genutzt von Wochen- und Tagesansicht. */
-export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItemDown, onItemClick, onEmptyClick }: Props) {
+export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItemDown, onItemClick, onEmptyClick, onEmptyDown, creating }: Props) {
   const y = (m: number) => ((m - lo) / 60) * H;
   const highlightApple = !!data.settings.highlightApple;
   const recurring = useMemo(() => recurringExternal(data.external), [data.external]);
@@ -95,6 +100,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
 
   return (
     <div ref={colRef} className={'day' + (d < now.date ? ' past' : '') + (absenceOn(data, d) ? ' absent' : '')} data-date={d}
+      onPointerDown={e => { if (e.target === e.currentTarget) onEmptyDown?.(e, d); }}
       onClick={e => { if (e.target === e.currentTarget) onEmptyClick(d, e.clientY); }}>
       {layout(items).map(it => {
         const style: CSSProperties = {
@@ -114,7 +120,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           return (
             <button key={it.key} className={'item ext' + (highlightApple ? ' apple-hl' : '')} style={{ ...style, ['--c' as string]: itemColor(data, it) }}
               title={`${x.title} ${minToHm(x.start)}–${minToHm(x.end)} · aus Apple Kalender: ${x.calendar}${x.location ? ` · ${x.location}` : ''}`}
-              onClick={() => onItemClick({ kind: 'external', id: x.id })}>
+              onClick={e => onItemClick({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>
               <b>{iconsOf(it)}{x.title}</b>{!short && <span>{minToHm(x.start)}–{minToHm(x.end)}</span>}{loc(x.location)}
             </button>
           );
@@ -123,7 +129,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           return (
             <button key={it.key} className={'item event draggable' + dragging} style={{ ...style, ['--c' as string]: itemColor(data, it) }} title={`${it.ev.title} ${time}`}
               onPointerDown={e => onItemDown(e, it, d, 'move')}
-              onClick={() => onItemClick({ kind: 'event', id: it.ev.id, date: d })}>
+              onClick={e => onItemClick({ kind: 'event', id: it.ev.id, date: d }, e.currentTarget.getBoundingClientRect())}>
               <b>{iconsOf(it)}{it.ev.title}</b>{!short && <span>{time}</span>}{loc(it.ev.location)}
               {handle}
             </button>
@@ -134,7 +140,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           <button key={it.key} className={`item block ${b.status}` + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)} ${time}`}
             style={{ ...style, ['--c' as string]: itemColor(data, it) }}
             onPointerDown={movable ? e => onItemDown(e, it, d, 'move') : undefined}
-            onClick={() => onItemClick({ kind: 'block', id: b.id })}>
+            onClick={e => onItemClick({ kind: 'block', id: b.id }, e.currentTarget.getBoundingClientRect())}>
             <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc(resolveExtras(data, b).location)}
             {movable && handle}
           </button>
@@ -145,6 +151,13 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           style={{ top: y(drag.start), height: Math.max(16, y(drag.end) - y(drag.start) - 2), ['--c' as string]: drag.color }}>
           <b>{drag.title}</b>
           <span className="ghost-time">{minToHm(drag.start)}–{minToHm(drag.end)}{drag.series ? ' · wöchentlich' : ''}</span>
+        </div>
+      )}
+      {creating && creating.date === d && (
+        <div className="item ghost create" aria-hidden
+          style={{ top: y(creating.start), height: Math.max(16, y(creating.end) - y(creating.start) - 2) }}>
+          <b>Neuer Eintrag</b>
+          <span className="ghost-time">{minToHm(creating.start)}–{minToHm(creating.end)}</span>
         </div>
       )}
       {d === now.date && now.min >= lo && now.min <= hi && <div className="nowline" style={{ top: y(now.min) }} />}

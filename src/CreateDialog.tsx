@@ -1,8 +1,10 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useState } from 'react';
 import { fmtDay, fmtDuration, hmToMin, minToHm, uid, weekStartOf } from './time';
 import { AppleCalendarInfo, Block, Data } from './types';
 import { AppleCalendarField } from './appleCalendars';
 import type { CreateAt } from './WeekView';
+import { DEFAULT_MIN } from './gridCreate';
+import { Popup } from './Popup';
 
 type Kind = 'event' | 'task' | 'goal';
 const KINDS: [Kind, string][] = [['event', 'Fester Termin'], ['task', 'Aufgabe hier erledigen'], ['goal', 'Einheit eines Ziels']];
@@ -17,22 +19,17 @@ interface Props {
   onClose: () => void;
 }
 
-/** Kleiner Dialog nach Klick in eine freie Stelle des Kalenders. */
+/** Kleiner Dialog nach Klick in eine freie Stelle des Kalenders (oder nach dem Aufziehen eines Bereichs). */
 export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
   const [kind, setKind] = useState<Kind>('event');
   const [title, setTitle] = useState('');
   const [goalId, setGoalId] = useState(data.goals[0]?.id ?? '');
   const [start, setStart] = useState(at.start);
-  const [dur, setDur] = useState(60);
+  // Aufgezogener Bereich gibt die Dauer vor, sonst 1 Stunde
+  const [dur, setDur] = useState(at.end && at.end > at.start ? at.end - at.start : DEFAULT_MIN);
   const [appleCalendar, setAppleCalendar] = useState<string | undefined>();
   const end = Math.min(24 * 60, start + dur);
   const ok = kind === 'goal' ? data.goals.some(g => g.id === goalId) : title.trim() !== '';
-
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [onClose]);
 
   const lockedBlock = (source: Block['source']): Block => ({
     id: uid(), weekStart: weekStartOf(at.date), date: at.date, start, end, source, status: 'planned', locked: true,
@@ -61,8 +58,8 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
   const durations = [...new Set([...DURATIONS, dur])].sort((a, b) => a - b);
 
   return (
-    <div className="overlay" onClick={onClose}>
-      <form className="dialog create form" onClick={e => e.stopPropagation()} onSubmit={submit} aria-label="Neuer Eintrag">
+    <Popup onClose={onClose} label="Neuer Eintrag" className="create" center>
+      <form className="create form" onSubmit={submit}>
         <h3>Neu am {fmtDay(at.date)}</h3>
         <div className="seg wide" role="radiogroup" aria-label="Art">
           {KINDS.map(([k, l]) => (
@@ -113,6 +110,6 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
           <button type="button" onClick={onClose}>Abbrechen</button>
         </div>
       </form>
-    </div>
+    </Popup>
   );
 }

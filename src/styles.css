@@ -348,3 +348,20 @@ textarea { font: inherit; color: inherit; background: var(--surface); border: 1p
 .field > .apple-cal-row { display: flex; align-items: center; gap: 8px; font-size: inherit; color: inherit; margin: 0; }
 .apple-cal-row select { flex: 1; min-width: 0; }
 .apple-cal-badge { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; }
+
+/* ===== Eintrags-Popups und Anlegen per Ziehen (Popup.tsx, gridCreate.ts) ===== */
+.popup-backdrop { overscroll-behavior: contain; }
+.popup-backdrop.anchored { background: rgb(0 0 0 / .08); display: block; padding: 0; }
+.dialog.popup { position: relative; max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; }
+.popup-backdrop.anchored .dialog.popup { width: min(380px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); }
+.dialog.popup > h3, .dialog.popup > div > h3, .dialog.popup > form > h3 { padding-right: 30px; }
+.popup-x { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: none;
+  background: var(--bg); color: var(--muted); font-size: 18px; line-height: 28px; text-align: center; z-index: 1; }
+.popup-x:hover { color: var(--text); }
+@media (max-width: 699px) {
+  .popup-backdrop.sheet { place-items: end stretch; padding: 0; }
+  .popup-backdrop.sheet .dialog.popup { width: 100%; max-height: 85dvh; border-radius: var(--radius) var(--radius) 0 0;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+}
+.item.ghost.create { --c: var(--accent); }
+.week-body .day { -webkit-touch-callout: none; }
