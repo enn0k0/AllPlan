@@ -604,6 +604,54 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     return `lastSync ${st.lastSync}`;
   });
 
+  await step('Trackpad: zwei Wische mit Schwung-Nachlauf, ohne Mausbewegung → zwei Tageswechsel (Chrome und Safari-artig)', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+    const P = await ctx.newPage();
+    try {
+      await P.goto(APP_URL);
+      await P.getByRole('button', { name: 'Tag', exact: true }).click();
+      const label = () => P.locator('.nav .wk-long').textContent();
+      const area = await P.locator('.cal-scroll').boundingBox();
+      // Fingerphase plus ~1,2 s Nachlauf (exponentiell abklingend), alle 16 ms; der zweite Wisch beginnt 300 ms nach dem Abheben
+      const finger = [4, 12, 24, 36, 40, 40, 34, 20];
+      const tail = n => Array.from({ length: n }, (_, i) => Math.max(1, Math.round(36 * 0.955 ** i)));
+      const seq = [...finger, ...tail(19), ...finger, ...tail(75)];
+      const changes = async (play, what) => {
+        const seen = [await label()];
+        const watch = setInterval(async () => { const l = await label().catch(() => null); if (l && l !== seen.at(-1)) seen.push(l); }, 40);
+        await play();
+        await sleep(600);
+        clearInterval(watch);
+        const l = await label();
+        if (l !== seen.at(-1)) seen.push(l);
+        assert(seen.length === 3, `${what}: ${seen.length - 1} Wechsel statt 2 (${seen.join(' → ')})`);
+        return seen;
+      };
+      // Chrome: echte Wheel-Ereignisse über das Eingabesystem; Zeiger einmal vorab hinstellen, danach keine Mausbewegung
+      await P.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+      const chrome = await changes(async () => {
+        const t0 = Date.now();
+        for (let i = 0; i < seq.length; i++) {
+          await P.mouse.wheel(seq[i], 0);
+          const wait = t0 + (i + 1) * 16 - Date.now();
+          if (wait > 0) await sleep(wait);
+        }
+      }, 'Chrome');
+      // Safari-artig: WheelEvent mit deltaMode 0 direkt im Seitenkontext, exakt alle 16 ms, Leerereignis am Phasenwechsel
+      const safari = await changes(() => P.evaluate(({ seq, x, y }) => new Promise(done => {
+        const el = document.elementFromPoint(x, y);
+        let i = 0;
+        const id = setInterval(() => {
+          if (i >= seq.length) { clearInterval(id); done(); return; }
+          const dx = i === 8 ? 0 : seq[i];
+          el.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: 0, deltaMode: 0, bubbles: true, cancelable: true, clientX: x, clientY: y }));
+          i++;
+        }, 16);
+      }), { seq, x: area.x + area.width / 2, y: area.y + area.height / 2 }), 'Safari-artig');
+      return `Chrome: ${chrome.join(' → ')}; Safari-artig: ${safari.join(' → ')}`;
+    } finally { await ctx.close(); }
+  });
+
   await step('CSP: Content-Security-Policy aktiv, keine Verstöße', async () => {
     const meta = await A.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
     assert(meta && meta.includes("script-src 'self'"), 'CSP-meta-Tag fehlt');

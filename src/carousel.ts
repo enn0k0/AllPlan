@@ -69,11 +69,18 @@ export type WheelAction =
 
 /**
  * Trackpad-Wischen (MacBook: zwei Finger waagerecht) aus Wheel-Ereignissen:
- * - Eine Geste ist eine Folge von Ereignissen ohne Pause > `idleMs`; der Schwung-Nachlauf (momentum) gehört dazu.
+ * - Eine Geste beginnt nach einer Pause > `idleMs` (oder einer erkannten neuen Fingerbewegung, s. u.).
  * - Die Richtung wird zu Beginn aus den ersten Pixeln bestimmt: überwiegend senkrecht → die ganze Geste bleibt
  *   normales Scrollen. Kann ein Bereich unter dem Zeiger waagerecht scrollen (`blocked`), ebenso.
- * - Waagerecht: deltaX wird aufsummiert (die Seite folgt), ab der Schwelle wird genau einmal gewechselt;
- *   der Rest der Geste samt Nachlauf wird geschluckt. Endet die Geste vor der Schwelle, federt die Seite zurück.
+ * - Waagerecht: deltaX wird aufsummiert (die Seite folgt), ab der Schwelle wird genau einmal gewechselt.
+ *   Endet die Geste vor der Schwelle, federt die Seite zurück.
+ * - Nach dem Wechsel ist die Geste gesperrt: der Rest samt Schwung-Nachlauf (macOS: bis 1–2 s lang alle ~16 ms
+ *   Ereignisse mit abklingendem deltaX, also nie eine Pause) wird geschluckt. Eine neue Fingerbewegung mitten im
+ *   Nachlauf wird trotzdem erkannt – ohne Pause und ohne Mausbewegung:
+ *   - Umkehr der Richtung (der Nachlauf kehrt nie um),
+ *   - steigende Flanke nach dem Abklingen: |deltaX| steigt zweimal in Folge und deutlich über das bisherige
+ *     Minimum (der Nachlauf fällt nur; ein einzelner Sprung beim Übergang Finger → Nachlauf zählt nicht),
+ *   - nach `lockMs` genügt ein schwächerer Anstieg.
  */
 export class WheelSwipe {
   phase: 'idle' | 'track' | 'ignore' | 'locked' = 'idle';
@@ -81,7 +88,14 @@ export class WheelSwipe {
   private ax = 0;
   private ay = 0;
   private last = -Infinity;
-  constructor(readonly idleMs = 160, readonly ratio = 1.2) {}
+  /** Sperre (nach dem Wechsel): Zeitpunkt, Vorzeichen von deltaX der Geste, Spitze/Minimum von |deltaX|, Anstieg */
+  private lockT = 0;
+  private sign = 0;
+  private peak = 0;
+  private floor = 0;
+  private prev = 0;
+  private run = 0;
+  constructor(readonly idleMs = 120, readonly ratio = 1.2, readonly lockMs = 700) {}
 
   /** Schwelle (px) für den Seitenwechsel */
   static threshold(width: number) { return Math.max(40, Math.min(110, width * 0.2)); }
@@ -89,6 +103,10 @@ export class WheelSwipe {
   push(dx: number, dy: number, t: number, width: number, blocked?: () => boolean): WheelAction {
     if (t - this.last > this.idleMs) this.reset();
     this.last = t;
+    if (this.phase === 'locked') {
+      if (!this.newGesture(dx, dy, t)) return { type: 'swallow' };
+      this.reset();
+    }
     if (this.phase === 'idle') {
       this.ax += dx; this.ay += dy;
       // erst entscheiden, wenn sich genug bewegt hat (einzelne Pixel sind Rauschen)
@@ -98,14 +116,31 @@ export class WheelSwipe {
       dx = this.ax;
     }
     if (this.phase === 'ignore') return { type: 'pass' };
-    if (this.phase === 'locked') return { type: 'swallow' };
     const w = Math.max(1, width);
     this.acc = Math.max(-w, Math.min(w, this.acc - dx));
     if (Math.abs(this.acc) >= WheelSwipe.threshold(w)) {
       this.phase = 'locked';
+      this.lockT = t; this.sign = -Math.sign(this.acc);
+      this.peak = this.floor = this.prev = Math.abs(dx); this.run = 0;
       return { type: 'commit', dir: this.acc < 0 ? 1 : -1, offset: this.acc };
     }
     return { type: 'move', offset: this.acc };
+  }
+
+  /** Während der Sperre: beginnt mit diesem Ereignis eine neue Fingerbewegung (statt Nachlauf der alten)? */
+  private newGesture(dx: number, dy: number, t: number) {
+    const mag = Math.abs(dx);
+    if (mag < 0.5) return false; // Leerereignisse (Safari am Phasenwechsel) ändern nichts
+    if (Math.sign(dx) !== this.sign) return mag >= 4 && mag > Math.abs(dy);
+    this.run = mag >= this.prev ? this.run + 1 : 0;
+    this.prev = mag;
+    if (mag > this.peak) { this.peak = this.floor = mag; return false; }
+    const decayed = this.floor <= this.peak * 0.5;
+    const late = t - this.lockT >= this.lockMs;
+    const rising = this.run >= 2 && (late ? mag >= 6 && mag >= this.floor * 1.5 + 3 : mag >= 8 && mag >= this.floor * 2 + 4);
+    if (decayed && rising) return true;
+    this.floor = Math.min(this.floor, mag);
+    return false;
   }
 
   /** Keine Ereignisse mehr (Pause): Geste zu Ende. Liefert die Verschiebung zum Zurückfedern, sonst null. */

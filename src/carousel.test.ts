@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commitDistance, neighbourDir, panes, settle, snapMs, targetOffset, WheelSwipe, wheelPx } from './carousel';
+import { commitDistance, neighbourDir, panes, settle, snapMs, targetOffset, WheelAction, WheelSwipe, wheelPx } from './carousel';
 
 describe('Karussell: Seiten und Einrasten', () => {
   it('drei Seiten, aktuelle zuerst, Nachbarn links/rechts', () => {
@@ -112,5 +112,62 @@ describe('Trackpad-Wischen (Wheel)', () => {
     expect(wheelPx(3, 0, 800)).toBe(3);
     expect(wheelPx(3, 1, 800)).toBe(48);
     expect(wheelPx(1, 2, 800)).toBe(800);
+  });
+});
+
+describe('Trackpad-Wischen: Folgen wie von macOS (Schwung-Nachlauf, keine Mausereignisse)', () => {
+  const W = 1000;
+  type Ev = [number, number]; // [deltaX, deltaY]
+  /** Fingerphase (Anlauf, Spitze, Abbremsen) plus Schwung-Nachlauf: exponentiell abklingend, ~1,2 s, alle 16 ms */
+  const swipe = (s = 1, peak = 40, tailMs = 1200): Ev[] => {
+    const finger = [0.1, 0.3, 0.6, 0.9, 1, 1, 0.85, 0.5].map(f => Math.round(peak * f));
+    const n = Math.round(tailMs / 16);
+    const tail = Array.from({ length: n }, (_, i) => Math.max(1, Math.round(peak * 0.9 * 0.955 ** i)));
+    return [...finger, ...tail].map(d => [s * d, 0] as Ev);
+  };
+  /** spielt Ereignisse ab (alle 16 ms, `gaps` = zusätzliche Pause vor Ereignis i) und zählt Wechsel */
+  const run = (events: Ev[], gaps: Record<number, number> = {}) => {
+    const g = new WheelSwipe();
+    let t = 0;
+    const acts = events.map(([dx, dy], i) => { t += 16 + (gaps[i] ?? 0); return g.push(dx, dy, t, W); });
+    return acts.filter(a => a.type === 'commit') as Extract<WheelAction, { type: 'commit' }>[];
+  };
+
+  it('(1) zwei Wische 300 ms nacheinander, jeder mit langem Nachlauf → genau 2 Wechsel', () => {
+    // der zweite Wisch beginnt mitten im Nachlauf des ersten (macOS bricht den Nachlauf ab, keine Pause)
+    const first = swipe(1).slice(0, 8 + Math.round(300 / 16));
+    expect(run([...first, ...swipe(1)]).map(c => c.dir)).toEqual([1, 1]);
+    // auch wenn der Nachlauf des ersten ganz ausläuft und der zweite 300 ms später kommt
+    const all = swipe(1);
+    expect(run([...all, ...swipe(1)], { [all.length]: 300 })).toHaveLength(2);
+    // nach links (vorige Seite) ebenso
+    expect(run([...swipe(-1).slice(0, 26), ...swipe(-1)]).map(c => c.dir)).toEqual([-1, -1]);
+  });
+  it('(2) ein Wisch mit Nachlauf → genau 1 Wechsel (auch mit Sprung beim Übergang Finger → Nachlauf)', () => {
+    expect(run(swipe(1))).toHaveLength(1);
+    expect(run(swipe(-1, 80, 2000))).toHaveLength(1);
+    // Finger bremst stark ab, Nachlauf startet höher; Leerereignis dazwischen (Safari)
+    const odd: Ev[] = [[5, 0], [20, 0], [40, 0], [40, 0], [35, 0], [12, 0], [0, 0], ...swipe(1).slice(8)];
+    expect(run(odd)).toHaveLength(1);
+    // zusammengefasste Ereignisse im Nachlauf (Delta springt kurz auf das Doppelte)
+    const merged = swipe(1).map((e, i) => (i === 40 || i === 60 ? [e[0] * 2, 0] as Ev : e));
+    expect(run(merged)).toHaveLength(1);
+  });
+  it('(3) drei schnelle Wische → 3 Wechsel', () => {
+    const cut = (s: number) => swipe(s).slice(0, 8 + 6); // jeweils ~100 ms Nachlauf, dann neuer Wisch
+    expect(run([...cut(1), ...cut(1), ...swipe(1)])).toHaveLength(3);
+  });
+  it('(4) winzige Deltas → kein Wechsel', () => {
+    expect(run(swipe(1, 3))).toHaveLength(0);
+    expect(run(Array(100).fill([1, 0]))).toHaveLength(0);
+  });
+  it('(5) ohne jede Mausbewegung: Richtungsumkehr im Nachlauf startet eine neue Geste', () => {
+    const first = swipe(1).slice(0, 20);
+    expect(run([...first, ...swipe(-1)]).map(c => c.dir)).toEqual([1, -1]);
+  });
+  it('senkrechtes Scrollen mit Nachlauf bleibt Scrollen', () => {
+    const g = new WheelSwipe();
+    const acts = swipe(1).map(([d], i) => g.push(0, d, i * 16, W));
+    expect(acts.every(a => a.type === 'pass')).toBe(true);
   });
 });
