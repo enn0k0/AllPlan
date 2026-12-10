@@ -112,11 +112,13 @@ export interface Settings {
   dayEnd: number;
   buffer: number;
   maxPerDay: number;
-  remindMin: number;
   /** Wochentage (0 = Mo), an denen keine Ziele und Aufgaben geplant werden. */
   freeDays?: number[];
-  /** Erinnerungen (min vorher), wenn weder Block noch Quelle `alarms` haben. */
-  defaultAlarms?: number[];
+  /**
+   * „Standard-Erinnerung“ (min vorher) für alles ohne eigene Erinnerung: In-App-Mitteilungen und VALARM in Apple
+   * Kalender. [] = keine. Ersetzt das frühere `remindMin` (nur In-App), siehe normalize() in store.ts.
+   */
+  defaultAlarms: number[];
   /** Apple-Termine hervorheben (gestrichelter Rahmen + 🍎). Standard false: sie sehen aus wie alle Einträge. */
   highlightApple?: boolean;
 }

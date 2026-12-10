@@ -99,7 +99,18 @@ const cleanAlarms = (a: unknown): number[] | undefined =>
       .slice(0, MAX_ALARMS)
     : undefined;
 
-/** Wirksame Zusatzangaben: Block-Feld vor Quelle; Erinnerungen notfalls aus settings.defaultAlarms. */
+/**
+ * „Standard-Erinnerung“ der App (eine Einstellung für In-App-Mitteilungen und Apple): settings.defaultAlarms. Daten
+ * älterer App-Versionen haben ggf. nur `remindMin` (damals nur In-App) – dann gilt sie wie in der App (normalize).
+ */
+export function standardAlarms(settings: Data['settings'] | undefined): number[] | undefined {
+  const own = cleanAlarms(settings?.defaultAlarms);
+  if (own !== undefined) return own;
+  const old = settings?.remindMin;
+  return typeof old === 'number' && Number.isFinite(old) && old >= 0 && old <= MAX_ALARM_MIN ? [Math.round(old)] : undefined;
+}
+
+/** Wirksame Zusatzangaben: Block-Feld vor Quelle; Erinnerungen notfalls die Standard-Erinnerung (standardAlarms). */
 export function effectiveExtras(data: Data, b: Block): CalendarExtras {
   const src = sourceOf(data, b);
   // Ein Block-Feld gewinnt auch als leere Zeichenkette (= ausdrücklich „kein Ort“ usw.).
@@ -111,7 +122,7 @@ export function effectiveExtras(data: Data, b: Block): CalendarExtras {
   const location = pick(b.location, src?.location);
   const notes = pick(b.notes, src?.notes);
   const url = pick(b.url, src?.url);
-  const alarms = cleanAlarms(b.alarms) ?? cleanAlarms(src?.alarms) ?? cleanAlarms(data.settings?.defaultAlarms);
+  const alarms = cleanAlarms(b.alarms) ?? cleanAlarms(src?.alarms) ?? standardAlarms(data.settings);
   if (location !== undefined) out.location = location;
   if (notes !== undefined) out.notes = notes;
   if (url !== undefined) out.url = url;
@@ -144,14 +155,14 @@ export function blockToIcs(data: Data, b: Block, tz: string, opts: { now?: numbe
 export const eventUid = (eventId: string, date: string) =>
   `allplan-ev-${String(eventId).replace(/[\x00-\x1f\x7f]/g, '')}-${date.replace(/-/g, '')}`;
 
-/** Wirksame Zusatzangaben eines festen Termins; Erinnerungen notfalls aus settings.defaultAlarms (wie in der App). */
+/** Wirksame Zusatzangaben eines festen Termins; Erinnerungen notfalls die Standard-Erinnerung (wie in der App). */
 export function eventExtras(data: Data, ev: Source): CalendarExtras {
   const out: CalendarExtras = {};
   for (const k of ['location', 'notes', 'url'] as const) {
     const v = typeof ev[k] === 'string' ? (ev[k] as string).trim() : '';
     if (v) out[k] = v;
   }
-  const alarms = cleanAlarms(ev.alarms) ?? cleanAlarms(data.settings?.defaultAlarms);
+  const alarms = cleanAlarms(ev.alarms) ?? standardAlarms(data.settings);
   if (alarms !== undefined) out.alarms = alarms;
   return out;
 }

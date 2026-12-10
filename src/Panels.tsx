@@ -295,14 +295,13 @@ export function SettingsPanel({ data, update }: { data: Data; update: Update }) 
         <Field label="Tag endet"><input type="time" value={minToHm(s.dayEnd)} onChange={e => e.target.value && set({ dayEnd: hmToMin(e.target.value) })} /></Field>
         <Field label="Puffer zwischen Blöcken (min)"><input type="number" min={0} step={5} value={s.buffer} onChange={e => set({ buffer: Number(e.target.value) })} /></Field>
         <Field label="Max. geplant pro Tag (h)"><input type="number" min={0.5} step={0.5} value={s.maxPerDay / 60} onChange={e => set({ maxPerDay: Number(e.target.value) * 60 })} /></Field>
-        <Field label="Erinnerung vorher (min)"><input type="number" min={0} step={5} value={s.remindMin} onChange={e => set({ remindMin: Number(e.target.value) })} /></Field>
       </div>
       <p className="muted">„Max. geplant pro Tag“ zählt nur Ziele und Aufgaben, nicht feste Termine.</p>
-      <Field label="Standard-Erinnerung">
-        <AlarmPicker value={s.defaultAlarms} onChange={defaultAlarms => set({ defaultAlarms })} unsetLabel={`wie oben (${s.remindMin} min)`} />
+      <Field label="Standard-Erinnerung (vorher)">
+        <AlarmPicker value={s.defaultAlarms} onChange={defaultAlarms => set({ defaultAlarms: defaultAlarms ?? [] })} />
       </Field>
-      <p className="muted small">Gilt für Ziele, Aufgaben und Termine ohne eigene Erinnerung – in der App und in Apple Kalender.
-        „wie oben“: nur die In-App-Erinnerung, in Apple Kalender keine.</p>
+      <p className="muted small">Gilt für alles ohne eigene Erinnerung (Ziele, Aufgaben, Termine, Apple-Termine) – als Mitteilung
+        in der App und als Erinnerung in Apple Kalender. Mehrere Zeiten möglich; „keine“ schaltet sie ab.</p>
       <Field label="Freie Tage (keine Ziele und Aufgaben)"><DayPicker value={s.freeDays ?? []} onChange={freeDays => set({ freeDays })} /></Field>
       <h3>Darstellung</h3>
       <label className="abs-check">

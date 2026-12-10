@@ -172,7 +172,7 @@ describe('freie Tage', () => {
 
   it('normalize ergänzt freeDays für alte Daten', () => {
     const old = { ...emptyData(), settings: { dayStart: 420, dayEnd: 1320, buffer: 15, maxPerDay: 300, remindMin: 10 } };
-    expect(normalize(old).settings.freeDays).toEqual([]);
+    expect(normalize(old as unknown as Partial<Data>).settings.freeDays).toEqual([]);
   });
 });
 
