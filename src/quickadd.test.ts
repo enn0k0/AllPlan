@@ -180,7 +180,7 @@ describe('Vorschau und Übernehmen', () => {
   });
 });
 
-describe('Abwesenheit', () => {
+describe('Urlaub', () => {
   const abs = (s: string) => {
     const r = p(s);
     expect(r?.kind, s).toBe('absence');
@@ -194,6 +194,7 @@ describe('Abwesenheit', () => {
     expect(abs('Urlaub vom 20.12. bis 3.1.')).toEqual({ title: 'Urlaub', from: '2026-12-20', to: '2027-01-03' });
     expect(abs('Skiurlaub vom 2.2.2027 bis zum 9.2.2027')).toEqual({ title: 'Skiurlaub', from: '2027-02-02', to: '2027-02-09' });
     expect(abs('Messe vom 14.12. bis 16.12.')).toEqual({ title: 'Messe', from: '2026-12-14', to: '2026-12-16' });
+    expect(abs('vom 14.12. bis 16.12.')).toEqual({ title: 'Urlaub', from: '2026-12-14', to: '2026-12-16' });
   });
   it('einzelne Tage', () => {
     expect(abs('Krank heute')).toEqual({ title: 'Krank', from: '2026-12-08', to: '2026-12-08' });
@@ -212,8 +213,8 @@ describe('Abwesenheit', () => {
     expect(p('Arzt wegen krank morgen 9 Uhr')?.kind).toBe('event'); // mit Uhrzeit → Termin
   });
   it('Vorschau und Übernehmen', () => {
-    expect(describeQuick(p('Urlaub 20.12.-3.1.')!)).toBe('Abwesenheit: Urlaub · So 20.12. – So 3.1. · wöchentliche Termine entfallen');
-    expect(describeQuick(p('Krank heute')!)).toBe('Abwesenheit: Krank · Di 8.12. · wöchentliche Termine entfallen');
+    expect(describeQuick(p('Urlaub 20.12.-3.1.')!)).toBe('Urlaub · So 20.12. – So 3.1. · wöchentliche Termine entfallen');
+    expect(describeQuick(p('Krank heute')!)).toBe('Urlaub: Krank · Di 8.12. · wöchentliche Termine entfallen');
     const d = applyQuick(emptyData(), p('Urlaub 20.12.-3.1.')!, 'a1');
     expect(d.absences).toEqual([{ id: 'a1', title: 'Urlaub', from: '2026-12-20', to: '2027-01-03' }]);
   });

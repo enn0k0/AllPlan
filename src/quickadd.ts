@@ -1,5 +1,6 @@
 import { Absence, COLORS, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, toISODate, uid, weekdayOf, WEEKDAYS } from './time';
+import { urlaubLabel } from './scheduler';
 
 /** Ergebnis der Schnelleingabe (noch ohne ID; Ziele bekommen ihre Farbe erst beim Übernehmen). */
 export type QuickResult =
@@ -108,7 +109,7 @@ function parseAbsence(text: string, today: string): QuickResult | null | undefin
   if (!from || !to || to < from) return null;
   s = s.slice(0, m.index) + ` ${MARK} ` + s.slice(m.index + m[0].length);
   let title = cleanTitle(s);
-  title = title ? title[0].toUpperCase() + title.slice(1) : 'Abwesend';
+  title = title ? title[0].toUpperCase() + title.slice(1) : 'Urlaub';
   return { kind: 'absence', item: { title, from, to } };
 }
 
@@ -305,7 +306,7 @@ export function describeQuick(r: QuickResult): string {
   if (r.kind === 'absence') {
     const a = r.item;
     const span = a.from === a.to ? fmtDay(a.from) : `${fmtDay(a.from)} – ${fmtDay(a.to)}`;
-    return `Abwesenheit: ${a.title} · ${span}${a.skipRecurring === false ? '' : ' · wöchentliche Termine entfallen'}`;
+    return `${urlaubLabel(a)} · ${span}${a.skipRecurring === false ? '' : ' · wöchentliche Termine entfallen'}`;
   }
   if (r.kind === 'event') {
     const e = r.item;

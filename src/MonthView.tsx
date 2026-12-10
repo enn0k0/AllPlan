@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { DayEntry, DaySummary, monthGrid, monthStartOf } from './calgrid';
 import { minToHm, parseISODate, WEEKDAYS } from './time';
 import { EntryIcon } from './entryIcon';
+import { urlaubLabel } from './scheduler';
 
 interface Props {
   /** irgendein Tag des Monats */
@@ -35,9 +36,9 @@ export function MonthView({ month, today, summarize, onPickDay }: Props) {
               + (s.absence ? ' absent' : '');
             return (
               <button key={d} type="button" role="gridcell" className={cls} onClick={() => onPickDay(d)}
-                aria-label={`${parseISODate(d).getDate()}.${parseISODate(d).getMonth() + 1}.: ${s.entries.length} Einträge${s.absence ? `, ${s.absence.title}` : ''}`}>
+                aria-label={`${parseISODate(d).getDate()}.${parseISODate(d).getMonth() + 1}.: ${s.entries.length} Einträge${s.absence ? `, ${urlaubLabel(s.absence)}` : ''}`}>
                 <span className="mnum">{parseISODate(d).getDate()}</span>
-                {s.absence && <span className="mabs" title={s.absence.title}>🏖 {s.absence.title}</span>}
+                {s.absence && <span className="mabs" title={urlaubLabel(s.absence)}>🏖 {s.absence.title}</span>}
                 <span className="mlist">
                   {shown.map(e => (
                     <span key={e.key} className={`mev k-${e.kind}` + (e.allDay ? ' allday' : '') + (e.status ? ` ${e.status}` : '')}

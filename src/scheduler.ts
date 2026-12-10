@@ -28,6 +28,9 @@ export function absenceOn(data: Pick<Data, 'absences'>, date: string): Absence |
   return (data.absences ?? []).find(a => a.from <= date && date <= a.to);
 }
 
+/** Bezeichnung in der Oberfläche: immer „Urlaub“, mit eigenem Titel dahinter (z. B. „Urlaub: Krank“). */
+export const urlaubLabel = (a: Pick<Absence, 'title'>) => (/^\s*urlaub\s*$/i.test(a.title) || !a.title.trim() ? 'Urlaub' : `Urlaub: ${a.title.trim()}`);
+
 /** Termin für Planung und Anzeige: ein fester Termin oder ein zeitgebundener Apple-Termin (dann mit `ext`). */
 export type CalEvent = FixedEvent & { ext?: ExternalEvent };
 
@@ -446,7 +449,7 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
         if (e.date && !e.ext)
           issues.push({
             level: 'info',
-            text: `Termin „${e.title}“ (${fmtDay(d)}) liegt in ${/urlaub/i.test(away.title) ? 'deinem Urlaub' : `deiner Abwesenheit „${away.title}“`}.`,
+            text: `Termin „${e.title}“ (${fmtDay(d)}) liegt in deinem ${urlaubLabel(away).replace(/^Urlaub: (.*)$/, 'Urlaub „$1“')}.`,
           });
     const spans = evs.map(eventSpan);
     for (let i = 0; i < evs.length; i++)

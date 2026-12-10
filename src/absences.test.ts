@@ -133,7 +133,7 @@ describe('analyze', () => {
     const infos = analyze(d, WS, NOW).filter(i => i.level === 'info');
     expect(infos.map(i => i.text)).toEqual(['Termin „Zahnarzt“ (Di 1.12.) liegt in deinem Urlaub.']);
     d.absences = [{ ...MO_MI, title: 'Krank' }];
-    expect(analyze(d, WS, NOW).some(i => i.text.includes('deiner Abwesenheit „Krank“'))).toBe(true);
+    expect(analyze(d, WS, NOW).some(i => i.text.includes('liegt in deinem Urlaub „Krank“'))).toBe(true);
   });
 
   it('keine Überschneidungs-Fehler mit entfallenden wöchentlichen Terminen', () => {
