@@ -1,6 +1,7 @@
 import { absenceOn, activeEvents, Issue, titleOf } from './scheduler';
 import { addDays, fmtDay, minToHm, Now } from './time';
 import { Absence, Data, Task } from './types';
+import { goalColor } from './theme';
 
 export interface AgendaItem { key: string; kind: 'event' | 'block'; title: string; start: number; end: number; color: string }
 
@@ -32,7 +33,7 @@ export function buildBriefing(data: Data, now: Now, issues: Issue[]): Briefing {
     ...events.map(e => ({ key: e.id, kind: 'event' as const, title: e.title, start: e.start, end: e.end, color: e.ext?.color ?? 'var(--event)' })),
     ...blocks.map(b => ({
       key: b.id, kind: 'block' as const, title: titleOf(data, b), start: b.start, end: b.end,
-      color: b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color ?? 'var(--task)' : 'var(--task)',
+      color: b.source.type === 'goal' ? goalColor(data, b.source.id) ?? 'var(--task)' : 'var(--task)',
     })),
   ].filter(x => x.end > now.min).sort((a, b) => a.start - b.start);
   const limit = addDays(now.date, 3);

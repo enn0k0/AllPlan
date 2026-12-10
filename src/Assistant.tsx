@@ -6,6 +6,7 @@ import { effectiveTarget, goalProgress, Issue } from './scheduler';
 import { sampleData } from './store';
 import { fmtDuration, minToHm, Now, weekStartOf } from './time';
 import { Data } from './types';
+import { displayColor } from './theme';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -98,7 +99,7 @@ function Review({ data, now, update }: { data: Data; now: Now; update: Update })
       <ul className="review">
         {rows.filter(r => r.hasData).map(r => (
           <li key={r.goal.id}>
-            <i style={{ background: r.goal.color }} />
+            <i style={{ background: displayColor(data.settings, r.goal.color) }} />
             <span className="rt">{r.goal.title}</span>
             <span className={r.met ? 'ok' : 'muted'}>{formatAmount(r.goal, Math.round(r.done * 100) / 100)} / {formatAmount(r.goal, r.target)} {r.met ? '✓' : ''}</span>
             {r.streak >= 2 && <span className="streak" title="Wochen in Folge erreicht">🔥 {r.streak}</span>}
@@ -145,8 +146,8 @@ export function Assistant({ data, ws, now, issues, update, notify, onNotify }: {
           <div key={g.id} className="goal">
             <div className="goal-row"><span>{g.title}</span><span className="muted">{unit(p.done)} / {unit(p.target)}</span></div>
             <div className="bar">
-              <div style={{ width: `${Math.min(100, (p.done / p.target) * 100)}%`, background: g.color }} />
-              <div style={{ width: `${Math.min(100, (p.planned / p.target) * 100)}%`, background: g.color, opacity: 0.35 }} />
+              <div style={{ width: `${Math.min(100, (p.done / p.target) * 100)}%`, background: displayColor(data.settings, g.color) }} />
+              <div style={{ width: `${Math.min(100, (p.planned / p.target) * 100)}%`, background: displayColor(data.settings, g.color), opacity: 0.35 }} />
             </div>
           </div>
         );

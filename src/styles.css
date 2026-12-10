@@ -628,3 +628,69 @@ input, select, textarea { max-width: 100%; min-width: 0; }
 @media (min-width: 700px) and (max-width: 979px) and (min-height: 501px) {
   .year { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 760px; }
 }
+
+/* ===== Erscheinungsbild (Automatisch/Hell/Dunkel) und Farbprofile (theme.ts, Appearance.tsx) =====
+   data-theme="light|dark" an <html> überschreibt prefers-color-scheme (fehlt bei „Automatisch“). theme.ts setzt
+   --accent, --on-accent (Text auf Akzent, AA), --accent-text (Akzent als Text, AA je Modus) und bei getönten Profilen
+   --bg/--surface/--line als Inline-Variablen an <html>; die Werte hier gelten bis dahin. */
+:root { --on-accent: #fff; --accent-text: var(--accent); --info: var(--accent); accent-color: var(--accent); }
+:root[data-theme="dark"] {
+  --bg: #12151b; --surface: #1b1f27; --text: #e6e9ef; --muted: #9098a8; --line: #2b313c;
+  --event: #5d6677; --task: #7b8394; --ok: #4cc493; color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="light"] {
+    --bg: #f6f7f9; --surface: #ffffff; --text: #1d2330; --muted: #6b7385; --line: #e3e6ec;
+    --event: #8a94a6; --task: #6b7280; --ok: #23845d; color-scheme: light;
+  }
+}
+/* Text auf Akzentflächen */
+button.primary, .days button.on, .seg button.on, .dh.today b, .wstrip-day.sel.today b, .mday.today .mnum, .yday.today .yn,
+.pwa-update button:not(.ghost) { color: var(--on-accent); }
+/* Akzent als Schrift */
+a, .wstrip-day.today b, .ymonth.current .ytitle, .pop-meta a, .pm-timebtn .pm-ic, .sync-badge.busy { color: var(--accent-text); }
+.wstrip-day.sel.today b { color: var(--on-accent); }
+/* Auswahl, Fokus, aktiver Reiter */
+::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+:where(button, a, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:where(input, select, textarea):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); outline-offset: 0; border-color: var(--accent); }
+.tabs button.on { box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* Einstellungen → Darstellung */
+.theme-seg { margin: 0; }
+.theme-seg button { min-height: 38px; }
+.theme-seg .muted-on { opacity: .75; }
+.profiles { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.prof { width: 100%; display: grid; grid-template-columns: 18px minmax(0, 1fr); grid-template-areas: "r n" "r c"; align-items: center;
+  column-gap: 12px; row-gap: 5px; padding: 9px 12px; border-radius: 12px; text-align: left; background: var(--surface); border: 1px solid var(--line); }
+.prof.on { border-color: var(--pa); background: color-mix(in srgb, var(--pa) 8%, var(--surface)); }
+.prof-radio { grid-area: r; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--muted); }
+.prof.on .prof-radio { border-color: var(--pa); background: var(--pa); box-shadow: inset 0 0 0 3px var(--surface); }
+.prof-name { grid-area: n; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prof-name .small { font-weight: 400; }
+.prof-chips { grid-area: c; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.prof-chips i { width: 12px; height: 12px; border-radius: 50%; }
+.prof-chips .prof-accent { width: 24px; border-radius: 6px; margin-right: 4px; }
+.prof-actions, .prof-reset { margin-top: 8px; }
+.prof-edit { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
+.prof-edit h4 { margin: 0 0 10px; font-size: 15px; }
+.prof-edit .field { margin-bottom: 12px; }
+.prof-pal-btns { margin-top: 8px; }
+.prof-tint { margin: -2px 0 10px; }
+.prof-tint .small { flex: 1 1 160px; }
+.swatch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.swatch { flex: none; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.swatch:hover:not(:disabled) { border-color: var(--surface); box-shadow: 0 0 0 1px var(--muted); }
+.swatch.on, .swatch.on:hover:not(:disabled) { box-shadow: 0 0 0 2px var(--text); }
+input.color-in { flex: none; width: 46px; height: 34px; padding: 3px; border-radius: 9px; cursor: pointer; background: var(--surface); }
+.color-in::-webkit-color-swatch-wrapper { padding: 0; }
+.color-in::-webkit-color-swatch { border: none; border-radius: 6px; }
+.color-in::-moz-color-swatch { border: none; border-radius: 6px; }
+input.color-in.dot { width: 34px; height: 34px; padding: 2px; border-radius: 50%; }
+.color-in.dot::-webkit-color-swatch, .color-in.dot::-moz-color-swatch { border-radius: 50%; }
+.prof-contrast { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; color: var(--muted); }
+.prof-contrast.low { color: var(--warn); }
+.prof-btn-sample { flex: none; padding: 2px 9px; border-radius: 6px; font-weight: 600; }
+/* Farbauswahl bei Zielen: Palette des aktiven Profils, gut antippbar */
+.colors { flex-wrap: wrap; gap: 8px; }
+.colors button { width: 30px; height: 30px; }

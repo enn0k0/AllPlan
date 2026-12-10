@@ -56,7 +56,8 @@ export default defineConfig({
         display: 'standalone',
         orientation: 'any',
         background_color: '#f6f7f9',
-        theme_color: '#2f7de1',
+        // wie die Kopfzeile im hellen Modus; in der App setzt src/theme.ts <meta name="theme-color"> passend zu Modus und Profil
+        theme_color: '#ffffff',
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },

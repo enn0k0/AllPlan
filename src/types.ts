@@ -121,6 +121,27 @@ export interface Settings {
   defaultAlarms: number[];
   /** Apple-Termine hervorheben (gestrichelter Rahmen + 🍎). Standard false: sie sehen aus wie alle Einträge. */
   highlightApple?: boolean;
+  /** Erscheinungsbild: 'auto' folgt dem System (Standard). Siehe theme.ts. */
+  theme?: ThemeMode;
+  /** ID des aktiven Farbprofils (eingebaut, z. B. 'ozean', oder aus customProfiles). */
+  colorProfile?: string;
+  /** Eigene Akzentfarbe „#RRGGBB“ (überschreibt die des Profils; fehlt = Farbe des Profils). */
+  accent?: string;
+  /** Eigene Farbprofile. */
+  customProfiles?: ColorProfile[];
+  /** Gespeicherte Ziel-Farben aus einer Profil-Palette in der Palette des aktiven Profils anzeigen. */
+  remapColors?: boolean;
+}
+
+export type ThemeMode = 'auto' | 'light' | 'dark';
+
+/** Farbprofil: Akzentfarbe, Palette für Eintragsfarben, optional Tönung des Hintergrunds. Alle Farben „#RRGGBB“. */
+export interface ColorProfile {
+  id: string;
+  name: string;
+  accent: string;
+  palette: string[];
+  tint?: string;
 }
 
 /** Urlaub/Abwesenheit: an diesen Tagen wird nichts automatisch geplant. */
@@ -205,5 +226,6 @@ export const WINDOW_LABEL: Record<TimeWindow, string> = {
   evening: 'abends',
 };
 
+/** Farben des Profils „Ozean“ (ältere Standardpalette); neue Einträge nehmen paletteOf(settings) aus theme.ts. */
 export const COLORS = ['#2f7de1', '#e0663a', '#2a9d6f', '#9b5de5', '#d4a017', '#d6457a', '#1a9bb0'];
 export const TASK_COLOR = '#6b7280';
