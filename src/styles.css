@@ -224,3 +224,13 @@ textarea { font: inherit; color: inherit; background: var(--surface); border: 1p
 .extras-view dt { color: var(--muted); }
 .extras-view dd { margin: 0; overflow-wrap: anywhere; }
 .extras-view .notes { white-space: pre-wrap; }
+
+/* ===== Einheitliche Kalendereinträge + Typ-Symbole (entryIcon.tsx) =====
+   Alle Einträge (Termine, Ziel- und Aufgabenblöcke, Apple-Termine) haben denselben Stil, nur die Farbe (--c) unterscheidet
+   sich. Status-Regeln oben (.done/.skipped/.missed) sind spezifischer und gelten weiter. */
+.item.event, .item.block, .item.ext { background: color-mix(in srgb, var(--c) 20%, var(--surface)); border: none; border-left: 3px solid var(--c); padding-right: 5px; }
+/* Einstellung „Apple-Termine hervorheben“ */
+.item.ext.apple-hl { background: color-mix(in srgb, var(--c) 14%, var(--surface)); border: 1px dashed color-mix(in srgb, var(--c) 70%, transparent);
+  border-left: 3px solid var(--c); }
+.item .ei { font-style: normal; font-weight: 400; display: inline-block; min-width: 1em; margin-right: 2px; opacity: .75; }
+.item .ei-apple { font-size: 9px; vertical-align: 1px; }

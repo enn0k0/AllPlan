@@ -26,7 +26,7 @@ const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
   1: d => ({ ...d, version: 2, history: Array.isArray(d.history) ? d.history : [], external: Array.isArray(d.external) ? d.external : [] }),
 };
 
-export const defaultSettings: Settings = { dayStart: 7 * 60, dayEnd: 22 * 60, buffer: 15, maxPerDay: 300, remindMin: 10, freeDays: [] };
+export const defaultSettings: Settings = { dayStart: 7 * 60, dayEnd: 22 * 60, buffer: 15, maxPerDay: 300, remindMin: 10, freeDays: [], highlightApple: false };
 
 export const emptyData = (): Data => ({
   version: CURRENT_VERSION, events: [], goals: [], tasks: [], blocks: [], absences: [], history: [], external: [],
@@ -65,6 +65,7 @@ export function normalize(d: Partial<Data>): Data {
   const settings = { ...defaultSettings, ...d.settings };
   if (!Array.isArray(settings.freeDays)) settings.freeDays = [];
   if (settings.defaultAlarms !== undefined && !Array.isArray(settings.defaultAlarms)) delete settings.defaultAlarms;
+  settings.highlightApple = settings.highlightApple === true;
   return {
     ...e, ...d, version: CURRENT_VERSION, settings,
     events: arr(d.events), goals: arr(d.goals), tasks: arr(d.tasks), blocks: arr(d.blocks),

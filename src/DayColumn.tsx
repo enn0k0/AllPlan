@@ -1,8 +1,9 @@
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
+import { useMemo, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { absenceOn, activeEvents, externalOn, titleOf } from './scheduler';
 import { resolveExtras } from './extras';
 import { minToHm, Now } from './time';
 import { Block, Data, ExternalEvent, FixedEvent, TASK_COLOR } from './types';
+import { EntryIcon, entryIcons, recurringExternal } from './entryIcon';
 
 export type Selection = { kind: 'block'; id: string } | { kind: 'event'; id: string; date: string } | { kind: 'external'; id: string };
 
@@ -54,6 +55,13 @@ function layout(items: Item[]) {
 export const colorOf = (data: Data, b: Block) =>
   (b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color : TASK_COLOR) ?? TASK_COLOR;
 
+/** Farbe eines Apple-Termins (Kalenderfarbe). */
+export const externalColor = (_data: Data, x: ExternalEvent) => x.color ?? 'var(--event)';
+
+/** Endgültige Farbe eines Eintrags – die einzige Stelle, an der Einträge ihre Farbe bekommen. */
+export const itemColor = (data: Data, it: Item | { kind: 'event'; ev: FixedEvent } | { kind: 'block'; b: Block } | { kind: 'external'; x: ExternalEvent }) =>
+  it.kind === 'block' ? colorOf(data, it.b) : it.kind === 'external' ? externalColor(data, it.x) : 'var(--event)';
+
 interface Props {
   data: Data;
   date: string;
@@ -71,6 +79,9 @@ interface Props {
 /** Eine Tagesspalte des Kalenders – gemeinsam genutzt von Wochen- und Tagesansicht. */
 export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItemDown, onItemClick, onEmptyClick }: Props) {
   const y = (m: number) => ((m - lo) / 60) * H;
+  const highlightApple = !!data.settings.highlightApple;
+  const recurring = useMemo(() => recurringExternal(data.external), [data.external]);
+  const iconsOf = (it: Item) => <EntryIcon icons={entryIcons(it, { highlightApple, recurringExternal: recurring })} />;
   const items: Item[] = [
     ...activeEvents(data, d, { external: false }).map(ev => ({ key: ev.id, kind: 'event' as const, ev, start: ev.start, end: ev.end, lane: 0, lanes: 1 })),
     // Apple-Termine: immer sichtbar (auch an Abwesenheitstagen), ganztägige stehen im Tageskopf
@@ -97,20 +108,19 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         if (it.kind === 'external') {
           const x = it.x;
           return (
-            <button key={it.key} className="item ext" style={{ ...style, ['--c' as string]: x.color ?? 'var(--event)' }}
+            <button key={it.key} className={'item ext' + (highlightApple ? ' apple-hl' : '')} style={{ ...style, ['--c' as string]: itemColor(data, it) }}
               title={`${x.title} ${minToHm(x.start)}–${minToHm(x.end)} · aus Apple Kalender: ${x.calendar}${x.location ? ` · ${x.location}` : ''}`}
               onClick={() => onItemClick({ kind: 'external', id: x.id })}>
-              <b>{x.title}</b>{!short && <span>{minToHm(x.start)}–{minToHm(x.end)}</span>}{loc(x.location)}
-              <i className="apple" aria-label="Apple Kalender">🍎</i>
+              <b>{iconsOf(it)}{x.title}</b>{!short && <span>{minToHm(x.start)}–{minToHm(x.end)}</span>}{loc(x.location)}
             </button>
           );
         }
         if (it.kind === 'event')
           return (
-            <button key={it.key} className={'item event draggable' + dragging} style={style} title={`${it.ev.title} ${time}`}
+            <button key={it.key} className={'item event draggable' + dragging} style={{ ...style, ['--c' as string]: itemColor(data, it) }} title={`${it.ev.title} ${time}`}
               onPointerDown={e => onItemDown(e, it, d, 'move')}
               onClick={() => onItemClick({ kind: 'event', id: it.ev.id, date: d })}>
-              <b>{it.ev.weekdays?.length ? '↻ ' : ''}{it.ev.title}</b>{!short && <span>{time}</span>}{loc(it.ev.location)}
+              <b>{iconsOf(it)}{it.ev.title}</b>{!short && <span>{time}</span>}{loc(it.ev.location)}
               {handle}
             </button>
           );
@@ -118,10 +128,10 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         const movable = b.status === 'planned';
         return (
           <button key={it.key} className={`item block ${b.status}` + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)} ${time}`}
-            style={{ ...style, ['--c' as string]: colorOf(data, b) }}
+            style={{ ...style, ['--c' as string]: itemColor(data, it) }}
             onPointerDown={movable ? e => onItemDown(e, it, d, 'move') : undefined}
             onClick={() => onItemClick({ kind: 'block', id: b.id })}>
-            <b>{b.status === 'done' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc(resolveExtras(data, b).location)}
+            <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc(resolveExtras(data, b).location)}
             {movable && handle}
           </button>
         );
