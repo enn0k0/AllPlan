@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { CSSProperties } from 'react';
 import { DayEntry, DaySummary, monthGrid, monthStartOf } from './calgrid';
 import { minToHm, parseISODate, WEEKDAYS } from './time';
@@ -19,7 +20,7 @@ const entryTitle = (e: DayEntry) =>
   `${e.title}${e.allDay ? ' · ganztägig' : ` ${minToHm(e.start)}–${minToHm(e.end)}`}${e.kind === 'external' ? ' · Apple Kalender' : ''}`;
 
 /** Monatsansicht: Wochenraster (Montag zuerst), jeder Tag mit kurzen farbigen Einträgen. Tippen öffnet den Tag. */
-export function MonthView({ month, today, summarize, onPickDay }: Props) {
+export const MonthView = memo(function MonthView({ month, today, summarize, onPickDay }: Props) {
   const m = monthStartOf(month).slice(0, 7);
   return (
     <div className="month" role="grid" aria-label="Monat">
@@ -55,4 +56,4 @@ export function MonthView({ month, today, summarize, onPickDay }: Props) {
       ))}
     </div>
   );
-}
+});

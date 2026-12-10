@@ -1,56 +1,198 @@
-import { RefObject, useLayoutEffect, useRef } from 'react';
+import { createElement, ReactNode, RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
+import { Dir, neighbourDir, panes, settle, snapMs, targetOffset, WheelSwipe, wheelPx } from './carousel';
 
-/** Dauer der Schiebe-Animationen (ms): Hinausschieben nach dem Loslassen bzw. Hereinschieben des neuen Inhalts */
-export const SLIDE_OUT_MS = 150;
+/** Dauer des Hereinschiebens nach Knopf/Tippen (ms) */
 export const SLIDE_IN_MS = 250;
 const EASE_OUT = 'cubic-bezier(.22,.61,.36,1)';
 
 /** Bewegung reduzieren (Systemeinstellung): dann keine Animationen, der Inhalt wechselt sofort. */
 export const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-const canAnimate = (el: HTMLElement | null): el is HTMLElement => !!el && typeof el.animate === 'function' && !reducedMotion();
-
-/** Laufende Animationen und eine gesetzte Verschiebung entfernen. */
-function reset(el: HTMLElement) {
-  el.getAnimations?.().forEach(a => a.cancel());
-  el.style.transform = '';
-  el.style.transition = '';
-}
-
-/** Elemente, die gerade per Wischen hinausgeschoben wurden: der neue Inhalt kommt dann von ganz außen herein. */
-const swipedOut = new WeakSet<HTMLElement>();
 
 /**
- * Horizontales Wischen erkennen, ohne mit dem Ziehen von Blöcken zu kollidieren:
- * Ein Wisch muss sich sofort bewegen (innerhalb von 250 ms). Das Ziehen startet dagegen
- * erst nach 300 ms ruhigem Halten und wird so nie als Wisch gewertet.
- *
- * Mit `pane` folgt dieses Element dem Finger (transform, GPU) und wird nach dem Loslassen hinausgeschoben
- * (dann erst `onSwipe`) oder federt zurück, wenn der Wisch zu kurz war. Das Hereinschieben des neuen Inhalts
- * übernimmt `useSlideIn`. Das Element sollte `touch-action: pan-y` haben, damit nur senkrecht nativ gescrollt wird.
+ * Seiten eines Karussells: aktuelle Seite plus vorige/nächste direkt links/rechts daneben (CSS: .car-*).
+ * Alle drei liegen in derselben Gitterzelle (gleiche Höhe), die Nachbarn sind per transform um eine Breite
+ * versetzt und `inert`. `render` sollte memoisierte Komponenten liefern: nach dem Einrasten bleiben die
+ * DOM-Knoten (gleicher key) erhalten, nur der Versatz wechselt.
  */
-export function useSwipe(onSwipe: (dir: -1 | 1) => void, enabled: boolean, pane?: RefObject<HTMLElement>) {
-  const s = useRef<{ x: number; y: number; t: number; axis: 'x' | 'none' | null; dx: number; lastX: number; lastT: number; v: number } | null>(null);
-  if (!enabled) return {};
-  const el = () => (canAnimate(pane?.current ?? null) ? pane!.current : null);
-  const snapBack = () => {
-    const p = pane?.current;
-    if (!p || !p.style.transform) return;
-    if (!canAnimate(p)) { reset(p); return; }
-    const from = p.style.transform;
-    p.style.transform = '';
-    p.animate([{ transform: from }, { transform: 'translateX(0)' }], { duration: 200, easing: EASE_OUT });
+export function CarouselPages({ cur, prev, next, render, fill }: {
+  cur: string; prev: string; next: string; render: (key: string) => ReactNode; fill?: boolean;
+}) {
+  return createElement('div', { className: 'car-clip' + (fill ? ' fill' : '') },
+    createElement('div', { className: 'car-track' }, panes(cur, prev, next).map(p =>
+      createElement('div', { key: p.key, ...paneProps(p.off) }, render(p.key)))));
+}
+
+/** Attribute einer Karussellseite (auch für eigene Seitenaufbauten wie im Zeitraster). */
+export const paneProps = (off: -1 | 0 | 1, className = '') => ({
+  className: 'car-pane' + (className ? ` ${className}` : ''),
+  'data-off': off,
+  ...(off ? { 'aria-hidden': true, inert: '' } : {}),
+});
+
+interface CarouselOpts {
+  /** Gestenbereich; enthält die Schienen (.car-track), die gemeinsam verschoben werden */
+  root: RefObject<HTMLElement>;
+  /** Seite wechseln (wird nach dem Einrasten synchron gerendert) */
+  onStep: (dir: Dir) => void;
+  /** Wischen mit dem Finger */
+  touch: boolean;
+  /** Trackpad (waagerechtes Wheel) */
+  wheel: boolean;
+  /** aktuelle Seite und ihre Nachbarn – erkennt Wechsel per Knopf (Nachbar = ganz hereinschieben) */
+  navKey: string;
+  prevKey: string;
+  nextKey: string;
+  /** anderer Wert (z. B. Ansicht gewechselt) = einblenden statt schieben */
+  group?: string;
+}
+
+interface Touch { x: number; y: number; t: number; axis: 'x' | 'none' | null; dx: number; base: number; lastX: number; lastT: number; v: number }
+
+/**
+ * Wisch-Karussell: Finger (touch) und Trackpad (wheel) verschieben die Schienen per transform (nur GPU, kein
+ * Rendern während der Geste). Nach dem Loslassen rastet die Nachbarseite ein; erst dann wird `onStep` synchron
+ * gerendert und die Schiene im selben Frame wieder auf 0 gesetzt – die Nachbarseite ist jetzt die aktuelle,
+ * also ohne Sprung und ohne leeres Bild.
+ *
+ * Fingerwisch vs. Ziehen von Blöcken: ein Wisch muss sich sofort bewegen (innerhalb von 250 ms); das Ziehen
+ * startet erst nach 300 ms ruhigem Halten (dnd.ts) und wird so nie als Wisch gewertet. Der Gestenbereich
+ * sollte `touch-action: pan-y` haben, damit nur senkrecht nativ gescrollt wird.
+ */
+export function useCarousel(o: CarouselOpts) {
+  const opts = useRef(o);
+  opts.current = o;
+  const st = useRef({
+    touch: null as Touch | null,
+    wheel: new WheelSwipe(),
+    idle: 0 as ReturnType<typeof setTimeout> | 0,
+    anims: [] as Animation[],
+    /** laufender Seitenwechsel: sofort abschließen (neue Geste während der Animation) */
+    complete: null as (() => void) | null,
+    /** Seitenwechsel kommt vom eigenen Wisch: Wechsel-Animation in useLayoutEffect auslassen */
+    own: false,
+  });
+
+  const tracks = () => Array.from(opts.current.root.current?.querySelectorAll<HTMLElement>('.car-track') ?? []);
+  const width = (ts = tracks()) => ts[0]?.offsetWidth || opts.current.root.current?.clientWidth || window.innerWidth;
+  const setOffset = (px: number, ts = tracks()) => {
+    const v = px ? `translate3d(${px}px,0,0)` : '';
+    for (const t of ts) t.style.transform = v;
   };
+  const stopAnims = () => {
+    const s = st.current;
+    s.anims.forEach(a => a.cancel());
+    s.anims = [];
+  };
+  /** aktuelle Verschiebung (auch mitten in einer Animation) */
+  const currentOffset = (ts = tracks()) => {
+    const t = ts[0];
+    if (!t || typeof DOMMatrixReadOnly === 'undefined') return 0;
+    const m = getComputedStyle(t).transform;
+    return m && m !== 'none' ? new DOMMatrixReadOnly(m).m41 : 0;
+  };
+  /** Schienen von `from` nach `to` bewegen; danach `done` (bei reduzierter Bewegung sofort). */
+  const animate = (from: number, to: number, ms: number, done?: () => void) => {
+    stopAnims();
+    const ts = tracks();
+    setOffset(to, ts);
+    if (!ms || reducedMotion() || !ts.length || typeof ts[0].animate !== 'function') { done?.(); return; }
+    const s = st.current;
+    s.anims = ts.map(t => t.animate([{ transform: `translate3d(${from}px,0,0)` }, { transform: `translate3d(${to}px,0,0)` }],
+      { duration: ms, easing: EASE_OUT }));
+    if (done) s.anims[0].onfinish = done;
+  };
+  const snapBack = (from: number) => animate(from, 0, snapMs(from, 0, width()));
+  /** Seitenwechsel: Nachbarseite einrasten lassen, dann umschalten und Schiene zurücksetzen (alles im selben Frame). */
+  const commit = (dir: Dir, from: number, v = 0) => {
+    const s = st.current;
+    s.complete?.();
+    const w = width();
+    const to = targetOffset(dir, w);
+    const complete = () => {
+      if (s.complete !== complete) return;
+      s.complete = null;
+      s.own = true;
+      try { flushSync(() => opts.current.onStep(dir)); } finally { s.own = false; }
+      stopAnims();
+      setOffset(0);
+    };
+    s.complete = complete;
+    animate(from, to, snapMs(from, to, w, v), complete);
+  };
+
+  // Wechsel per Knopf, Tippen, „Heute“ oder einer anderen Ansicht: Nachbarseite ganz hereinschieben, sonst einblenden
+  const last = useRef({ navKey: o.navKey, prev: o.prevKey, next: o.nextKey, group: o.group });
+  useLayoutEffect(() => {
+    const p = last.current;
+    last.current = { navKey: o.navKey, prev: o.prevKey, next: o.nextKey, group: o.group };
+    if (p.navKey === o.navKey && p.group === o.group) return;
+    const s = st.current;
+    if (s.own) return;
+    s.complete = null;
+    stopAnims();
+    const ts = tracks();
+    setOffset(0, ts);
+    const root = o.root.current;
+    if (!root || reducedMotion() || typeof root.animate !== 'function') return;
+    if (p.group !== o.group) {
+      root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+      return;
+    }
+    const dir = neighbourDir(o.navKey, p);
+    const w = width(ts);
+    if (dir) { animate(dir * w, 0, SLIDE_IN_MS); return; }
+    // weiter Sprung: nur ein Stück in Richtung der Zeit schieben und einblenden
+    const d = o.navKey > p.navKey ? 1 : -1;
+    s.anims = ts.map(t => t.animate([{ transform: `translate3d(${d * Math.min(120, w * 0.3)}px,0,0)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+      { duration: SLIDE_IN_MS, easing: EASE_OUT }));
+  }, [o.navKey, o.group]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Trackpad: waagerechtes Wischen (nicht-passiver Listener, damit der Browser nicht zusätzlich scrollt/zurückblättert)
+  useEffect(() => {
+    const root = o.root.current;
+    if (!o.wheel || !root) return;
+    const s = st.current;
+    const blocked = (target: EventTarget | null) => () => {
+      // Ein waagerecht scrollbarer Bereich (z. B. zu breite Woche) bekommt das Wischen selbst
+      for (let el = target instanceof Element ? target : null; el; el = el === root ? null : el.parentElement) {
+        const ox = getComputedStyle(el).overflowX;
+        if ((ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 1) return true;
+      }
+      return false;
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return; // Zoomen (Pinch)
+      const w = width();
+      const a = s.wheel.push(wheelPx(e.deltaX, e.deltaMode, w), wheelPx(e.deltaY, e.deltaMode, w), e.timeStamp, w, blocked(e.target));
+      clearTimeout(s.idle);
+      s.idle = setTimeout(() => { const back = s.wheel.end(); if (back !== null) snapBack(currentOffset()); }, s.wheel.idleMs + 20);
+      if (a.type === 'pass') return;
+      e.preventDefault();
+      if (a.type === 'move') {
+        if (s.complete) return;
+        stopAnims();
+        setOffset(a.offset);
+      } else if (a.type === 'commit') commit(a.dir, a.offset);
+    };
+    root.addEventListener('wheel', onWheel, { passive: false });
+    return () => { root.removeEventListener('wheel', onWheel); clearTimeout(s.idle); s.wheel.reset(); };
+  }, [o.wheel, o.root]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!o.touch) return {};
+  const s = st.current;
   return {
     onTouchStart: (e: React.TouchEvent) => {
-      if (e.touches.length !== 1) { s.current = null; snapBack(); return; }
+      if (e.touches.length !== 1) { if (s.touch?.axis === 'x') snapBack(currentOffset()); s.touch = null; return; }
+      // neue Berührung während des Einrastens: Wechsel sofort abschließen
+      s.complete?.();
       const t = e.touches[0];
       const now = performance.now();
-      s.current = { x: t.clientX, y: t.clientY, t: now, axis: null, dx: 0, lastX: t.clientX, lastT: now, v: 0 };
+      s.touch = { x: t.clientX, y: t.clientY, t: now, axis: null, dx: 0, base: 0, lastX: t.clientX, lastT: now, v: 0 };
     },
     onTouchMove: (e: React.TouchEvent) => {
-      const c = s.current; if (!c || c.axis === 'none') return;
-      if (e.touches.length !== 1) { s.current = null; snapBack(); return; }
+      const c = s.touch; if (!c || c.axis === 'none') return;
+      if (e.touches.length !== 1) { s.touch = null; snapBack(currentOffset()); return; }
       const t = e.touches[0];
       const dx = t.clientX - c.x, dy = t.clientY - c.y;
       if (!c.axis) {
@@ -58,66 +200,26 @@ export function useSwipe(onSwipe: (dir: -1 | 1) => void, enabled: boolean, pane?
         // Nur schnelle, überwiegend waagerechte Bewegungen sind ein Wisch (sonst Scrollen oder Ziehen)
         c.axis = performance.now() - c.t < 250 && Math.abs(dx) > 1.2 * Math.abs(dy) ? 'x' : 'none';
         if (c.axis === 'none') return;
-        const p = el();
-        if (p) { p.getAnimations().forEach(a => a.cancel()); }
+        // ein zurückfedernder Inhalt wird dort aufgefangen, wo er gerade ist
+        c.base = currentOffset();
+        stopAnims();
       }
       const now = performance.now();
       if (now > c.lastT) c.v = (t.clientX - c.lastX) / (now - c.lastT);
       c.lastX = t.clientX; c.lastT = now; c.dx = dx;
-      const p = el();
-      if (p) p.style.transform = `translateX(${dx}px)`;
+      const w = width();
+      setOffset(Math.max(-w, Math.min(w, c.base + dx)));
     },
     onTouchEnd: () => {
-      const c = s.current; s.current = null;
+      const c = s.touch; s.touch = null;
       if (!c || c.axis !== 'x') return;
-      const p = el();
-      const w = p?.getBoundingClientRect().width || window.innerWidth;
-      // weit genug gezogen oder kurz und schnell geschnippt (in Zugrichtung)
-      const flick = Math.abs(c.v) > 0.45 && Math.sign(c.v) === Math.sign(c.dx) && Math.abs(c.dx) > 30;
-      if (!(Math.abs(c.dx) > Math.min(90, w * 0.22) || flick)) { snapBack(); return; }
-      const dir: -1 | 1 = c.dx < 0 ? 1 : -1;
-      if (!p) { if (pane?.current) reset(pane.current); onSwipe(dir); return; }
-      const from = p.style.transform;
-      p.style.transform = '';
-      const a = p.animate([{ transform: from }, { transform: `translateX(${-dir * w}px)` }], { duration: SLIDE_OUT_MS, easing: EASE_OUT, fill: 'forwards' });
-      a.onfinish = () => {
-        swipedOut.add(p);
-        // sofort rendern, damit useSlideIn den neuen Inhalt noch in diesem Frame hereinschiebt
-        flushSync(() => onSwipe(dir));
-        // Kein neuer Inhalt (useSlideIn lief nicht)? Dann wieder herholen statt leer stehen zu lassen.
-        requestAnimationFrame(() => { if (swipedOut.has(p)) { swipedOut.delete(p); reset(p); } });
-      };
+      const off = currentOffset();
+      const dir = settle(off, c.v, width());
+      if (dir) commit(dir, off, c.v); else snapBack(off);
     },
-    onTouchCancel: () => { s.current = null; snapBack(); },
+    onTouchCancel: () => {
+      const c = s.touch; s.touch = null;
+      if (c?.axis === 'x') snapBack(currentOffset());
+    },
   };
-}
-
-/**
- * Neuen Inhalt hereinschieben, wenn sich `key` ändert. `order` bestimmt die Richtung (größer = von rechts),
- * `group` wechselt (z. B. andere Ansicht) = kurz einblenden statt schieben. Nach einem Wisch kommt der Inhalt
- * von ganz außen, sonst (Knopf, Tippen) nur ein Stück mit Einblenden. `full`: immer von ganz außen.
- */
-export function useSlideIn(ref: RefObject<HTMLElement>, key: string, order: string, group = '', full = false) {
-  const prev = useRef({ key, order, group });
-  useLayoutEffect(() => {
-    const p = prev.current;
-    prev.current = { key, order, group };
-    const el = ref.current;
-    if (!el || p.key === key) return;
-    const swiped = swipedOut.delete(el);
-    reset(el);
-    if (!canAnimate(el)) return;
-    if (p.group !== group) {
-      el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
-      return;
-    }
-    const dir = order > p.order ? 1 : -1;
-    const w = el.getBoundingClientRect().width || window.innerWidth;
-    if (swiped || full) {
-      el.animate([{ transform: `translateX(${dir * w}px)` }, { transform: 'translateX(0)' }], { duration: SLIDE_IN_MS, easing: EASE_OUT });
-    } else {
-      el.animate([{ transform: `translateX(${dir * Math.min(120, w * 0.3)}px)`, opacity: 0 }, { transform: 'translateX(0)', opacity: 1 }],
-        { duration: SLIDE_IN_MS, easing: EASE_OUT });
-    }
-  }, [ref, key, order, group, full]);
 }

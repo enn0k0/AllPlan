@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, replan } from './scheduler';
 import { loadData, saveData } from './store';
 import { addDays, minToHm, nowInfo, weekStartOf } from './time';
-import { useSlideIn, useSwipe } from './swipe';
+import { CarouselPages, useCarousel } from './swipe';
 import { Data } from './types';
 import { archiveOld } from './archive';
 import { dueReminders } from './extras';
@@ -12,7 +12,7 @@ import { CalendarNav, CalView, DayView, defaultView, stepDay } from './DayView';
 import { MonthView } from './MonthView';
 import { YearView } from './YearView';
 import { WeekStrip } from './WeekStrip';
-import { makeSummarizer, monthStartOf } from './calgrid';
+import { addMonths, makeSummarizer, monthStartOf } from './calgrid';
 import { PHONE_LANDSCAPE, useMedia, WIDE } from './media';
 import { CreateDialog } from './CreateDialog';
 import { EventDialog } from './EventDialog';
@@ -83,13 +83,19 @@ export default function App() {
     setScrollReq({ min: t.scrollMin, key: ++scrollSeq.current });
   };
   const openMonth = useCallback((d: string) => { goDay(d); setView('month'); }, [goDay]);
-  // Wischen: Tag, Monat, Jahr – und die Woche, wenn sie ganz auf den Bildschirm passt (Handy quer)
+  // Wischen (Finger): Tag, Monat, Jahr – und die Woche, wenn sie ganz auf den Bildschirm passt (Handy quer).
+  // Trackpad (waagerecht mit zwei Fingern): in allen Ansichten, sofern nichts darunter selbst waagerecht scrollt.
+  // Karussell: die Nachbarseiten liegen schon gerendert links/rechts daneben und gleiten mit (swipe.ts).
   const calRef = useRef<HTMLDivElement>(null);
   const swipeOn = shown !== 'week' || landscape;
-  const swipe = useSwipe(dir => goDay(stepDay(shown, day, dir)), swipeOn, calRef);
-  // Neuer Tag/Woche/Monat/Jahr schiebt sich aus der passenden Richtung herein; Ansichtswechsel blendet ein
   const navKey = shown === 'day' ? day : shown === 'week' ? ws : shown === 'month' ? day.slice(0, 7) : day.slice(0, 4);
-  useSlideIn(calRef, `${shown}|${navKey}`, navKey, shown);
+  const keyOf = (d: string) => (shown === 'day' ? d : shown === 'week' ? weekStartOf(d) : shown === 'month' ? d.slice(0, 7) : d.slice(0, 4));
+  const prevDay = shown === 'week' ? addDays(ws, -7) : stepDay(shown, day, -1);
+  const nextDay = shown === 'week' ? addDays(ws, 7) : stepDay(shown, day, 1);
+  const swipe = useCarousel({
+    root: calRef, onStep: dir => goDay(stepDay(shown, day, dir)), touch: swipeOn, wheel: true,
+    navKey, prevKey: keyOf(prevDay), nextKey: keyOf(nextDay), group: shown,
+  });
   // Einträge je Tag für Wochenleiste, Monat und Jahr (einmal je Datenstand, je Tag zwischengespeichert)
   const summarize = useMemo(() => makeSummarizer(data), [data]);
   // Höhe der Kopfzeile, damit der Kalender genau in den Bildschirm passt und selbst scrollt
@@ -162,9 +168,13 @@ export default function App() {
           <div ref={calRef} className={'cal-scroll' + (swipeOn ? ' swipeable' : '')} {...swipe}>
             {shown === 'week' && <WeekView data={data} ws={ws} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
             {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
-            {shown === 'month' && <MonthView month={monthStartOf(day)} today={now.date} summarize={summarize} onPickDay={openDay} />}
+            {shown === 'month' && (
+              <CarouselPages fill cur={monthStartOf(day)} prev={monthStartOf(addMonths(day, -1))} next={monthStartOf(addMonths(day, 1))}
+                render={m => <MonthView month={m} today={now.date} summarize={summarize} onPickDay={openDay} />} />
+            )}
             {shown === 'year' && (
-              <YearView year={Number(day.slice(0, 4))} today={now.date} summarize={summarize} onPickMonth={openMonth} onPickDay={openDay} />
+              <CarouselPages cur={day.slice(0, 4)} prev={String(Number(day.slice(0, 4)) - 1)} next={String(Number(day.slice(0, 4)) + 1)}
+                render={y => <YearView year={Number(y)} today={now.date} summarize={summarize} onPickMonth={openMonth} onPickDay={openDay} />} />
             )}
           </div>
         </section>

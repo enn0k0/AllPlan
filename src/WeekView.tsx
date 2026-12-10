@@ -1,12 +1,13 @@
-import { memo, PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { absenceOn, externalOn, titleOf, urlaubLabel, weekDays } from './scheduler';
 import { clamp, scrollParent, snap15, startGesture } from './dnd';
 import { DayColumn, Drag, DragMode, externalColor, H, Item, itemColor, Selection } from './DayColumn';
-import { addDays, minToHm, Now, parseISODate, weekdayOf, WEEKDAYS } from './time';
+import { addDays, minToHm, Now, parseISODate, weekdayOf, weekStartOf, WEEKDAYS } from './time';
 import { Data } from './types';
 import { moveOccurrence, resetOccurrence } from './exceptions';
 import { dragRange, Range, tapRange } from './gridCreate';
-import { reducedMotion } from './swipe';
+import { paneProps, reducedMotion } from './swipe';
+import { panes } from './carousel';
 import { EntryIcon, entryIcons } from './entryIcon';
 
 export type { Selection } from './DayColumn';
@@ -32,6 +33,36 @@ interface Props {
   /** Zeitraster so scrollen, dass `min` oben steht – bei jedem neuen `key` (z. B. „Heute“) */
   scrollTo?: GridScroll | null;
 }
+
+/** Rückmeldungen der Tagesspalten – über eine stabile Hülle, damit memoisierte Spalten nicht neu rendern */
+interface ColumnHandlers {
+  colRef: (date: string, el: HTMLDivElement | null) => void;
+  onItemDown: (e: ReactPointerEvent, it: Item, date: string, mode: DragMode) => void;
+  onItemClick: (s: Selection, anchor: DOMRect) => void;
+  onEmptyDown: (e: ReactPointerEvent, date: string) => void;
+  onEmptyClick: (date: string, clientY: number) => void;
+}
+
+interface ColumnsProps {
+  data: Data;
+  /** Tage dieser Seite, mit Komma verbunden (Zeichenkette statt Liste: bleibt beim Umschalten gleich → memo greift) */
+  daysKey: string;
+  ws: string;
+  now: Now;
+  lo: number;
+  hi: number;
+  drag: Drag | null;
+  creating: (Range & { date: string }) | null;
+  h: ColumnHandlers;
+}
+
+/** Tagesspalten einer Karussellseite (aktuelle Woche/Tag oder Nachbar). */
+const Columns = memo(function Columns({ data, daysKey, ws, now, lo, hi, drag, creating, h }: ColumnsProps) {
+  return <>{daysKey.split(',').map(d => (
+    <DayColumn key={d} data={data} date={d} ws={ws} now={now} lo={lo} hi={hi} drag={drag} creating={creating}
+      colRef={el => h.colRef(d, el)} onItemDown={h.onItemDown} onItemClick={h.onItemClick} onEmptyDown={h.onEmptyDown} onEmptyClick={h.onEmptyClick} />
+  ))}</>;
+});
 
 /** Scroll-Anforderung für das Zeitraster */
 export interface GridScroll { min: number; key: number }
@@ -101,7 +132,10 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
   };
   const colAt = (x: number, fallback: string) => {
     let best = fallback, dist = Infinity;
-    for (const [date, el] of cols.current) {
+    // nur die Spalten der aktuellen Seite (die Nachbarseiten des Karussells liegen außerhalb)
+    for (const date of days) {
+      const el = cols.current.get(date);
+      if (!el) continue;
       const r = el.getBoundingClientRect();
       const dd = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
       if (dd < dist) { dist = dd; best = date; }
@@ -193,49 +227,85 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
   const suppressed = () => performance.now() < suppressUntil.current;
   const single = days.length === 1;
 
+  // Karussell: vorige und nächste Seite (Tag bzw. Woche) liegen links/rechts daneben und gleiten beim Wischen mit.
+  // Zeitachse und senkrechtes Scrollen teilen sich alle drei Seiten, die Stunden stehen also immer auf einer Höhe.
+  const daysKey = days.join(',');
+  const pages = useMemo(() => {
+    const n = days.length;
+    const shift = (k: number) => days.map(d => addDays(d, k * n));
+    return panes(days, shift(-1), shift(1)).map(p => ({ ...p, daysKey: p.key.join(','), ws: p.off ? weekStartOf(p.key[0]) : ws }));
+  }, [daysKey, ws]); // eslint-disable-line react-hooks/exhaustive-deps
+  const allDays = useMemo(() => pages.flatMap(p => p.key), [pages]);
+
+  // Stabile Rückmeldungen (rufen immer die aktuellen Funktionen auf), damit unveränderte Seiten nicht neu rendern
+  const latest = useRef<ColumnHandlers>(null!);
+  latest.current = {
+    colRef: (d, el) => { if (el) cols.current.set(d, el); else cols.current.delete(d); },
+    onItemDown,
+    onItemClick: (s, anchor) => {
+      // Nach dem Ziehen nicht öffnen; lange gedrückt und ohne Bewegung losgelassen = Antippen
+      const dr = dragRef.current;
+      if (suppressed() || (dr && !unchanged(dr))) return;
+      onSelect(s, anchor);
+    },
+    onEmptyDown,
+    onEmptyClick: (date, clientY) => {
+      if (suppressed()) return;
+      onCreate({ date, ...tapRange(minuteAt(date, clientY)) });
+    },
+  };
+  const h = useMemo<ColumnHandlers>(() => ({
+    colRef: (d, el) => latest.current.colRef(d, el),
+    onItemDown: (...a) => latest.current.onItemDown(...a),
+    onItemClick: (...a) => latest.current.onItemClick(...a),
+    onEmptyDown: (...a) => latest.current.onEmptyDown(...a),
+    onEmptyClick: (...a) => latest.current.onEmptyClick(...a),
+  }), []);
+
+  const headCell = (d: string) => {
+    const away = absenceOn(data, d);
+    return (
+      <div key={d} className={'dh' + (d === now.date ? ' today' : '') + (away ? ' absent' : '')}>
+        {!single && <>{WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b></>}
+        {away && <span className="abs" title={`${urlaubLabel(away)} – es wird nichts automatisch geplant`}>🏖 {away.title}</span>}
+        {externalOn(data, d, true).map(x => (
+          <button key={x.id} type="button" className="allday" style={{ ['--c' as string]: externalColor(data, x) }}
+            title={`${x.title} · ganztägig · aus Apple Kalender: ${x.calendar}`} onClick={e => onSelect({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>
+            {/* wie bei Einträgen mit Uhrzeit: „Apple-Termine hervorheben“ zeigt das 🍎 */}
+            <EntryIcon icons={entryIcons({ kind: 'external', x }, { highlightApple: !!st.highlightApple })} />{x.title}
+          </button>
+        ))}
+      </div>
+    );
+  };
+
   return (
     <div ref={root} className={'week full' + (single ? ' single' : '')} onPointerDownCapture={() => { suppressUntil.current = 0; }}
       style={{ ['--h' as string]: `${H}px`, ['--n' as string]: days.length, ['--plan-a' as string]: `${y(st.dayStart)}px`, ['--plan-b' as string]: `${y(st.dayEnd)}px` }}>
       {/* Tagesansicht: Datum steht schon in der Wochenleiste – hier nur eine schmale Ganztagszeile (Abwesenheit, Apple ganztägig) */}
-      {(!single || days.some(d => absenceOn(data, d) || externalOn(data, d, true).length)) && <div className={'week-head' + (single ? ' allday-row' : '')}>
+      {(!single || allDays.some(d => absenceOn(data, d) || externalOn(data, d, true).length)) && <div className={'week-head' + (single ? ' allday-row' : '')}>
         <div />
-        {days.map(d => {
-          const away = absenceOn(data, d);
-          return (
-            <div key={d} className={'dh' + (d === now.date ? ' today' : '') + (away ? ' absent' : '')}>
-              {!single && <>{WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b></>}
-              {away && <span className="abs" title={`${urlaubLabel(away)} – es wird nichts automatisch geplant`}>🏖 {away.title}</span>}
-              {externalOn(data, d, true).map(x => (
-                <button key={x.id} type="button" className="allday" style={{ ['--c' as string]: externalColor(data, x) }}
-                  title={`${x.title} · ganztägig · aus Apple Kalender: ${x.calendar}`} onClick={e => onSelect({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>
-                  {/* wie bei Einträgen mit Uhrzeit: „Apple-Termine hervorheben“ zeigt das 🍎 */}
-                  <EntryIcon icons={entryIcons({ kind: 'external', x }, { highlightApple: !!st.highlightApple })} />{x.title}
-                </button>
-              ))}
-            </div>
-          );
-        })}
+        <div className="car-clip">
+          <div className="car-track">
+            {pages.map(p => <div key={p.daysKey} {...paneProps(p.off, 'wpane')}>{p.key.map(headCell)}</div>)}
+          </div>
+        </div>
       </div>}
       <div className="week-body" style={{ height: y(hi) }}>
+        {/* Zeitachse bleibt beim Wischen stehen; nur die Tagesspalten gleiten */}
         <div className="times">
           {hours.map(h => <div key={h} className={h * 60 < st.dayStart || h * 60 >= st.dayEnd ? 'off' : undefined} style={{ top: y(h * 60) }}>{h}:00</div>)}
         </div>
-        {days.map(d => (
-          <DayColumn key={d} data={data} date={d} ws={ws} now={now} lo={lo} hi={hi} drag={drag} creating={creating}
-            colRef={el => { if (el) cols.current.set(d, el); else cols.current.delete(d); }}
-            onItemDown={onItemDown}
-            onItemClick={(s, anchor) => {
-              // Nach dem Ziehen nicht öffnen; lange gedrückt und ohne Bewegung losgelassen = Antippen
-              const dr = dragRef.current;
-              if (suppressed() || (dr && !unchanged(dr))) return;
-              onSelect(s, anchor);
-            }}
-            onEmptyDown={onEmptyDown}
-            onEmptyClick={(date, clientY) => {
-              if (suppressed()) return;
-              onCreate({ date, ...tapRange(minuteAt(date, clientY)) });
-            }} />
-        ))}
+        <div className="car-clip">
+          <div className="car-track">
+            {pages.map(p => (
+              <div key={p.daysKey} {...paneProps(p.off, 'wpane')}>
+                <Columns data={data} daysKey={p.daysKey} ws={p.ws} now={now} lo={lo} hi={hi}
+                  drag={p.off ? null : drag} creating={p.off ? null : creating} h={h} />
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
       {ask && (
         <div className="ask-backdrop" onClick={() => choose(null)}>
