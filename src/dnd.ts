@@ -38,13 +38,19 @@ export function startGesture(e: ReactPointerEvent, h: GestureHandlers) {
     if (touch) navigator.vibrate?.(10);
     raf = requestAnimationFrame(autoScroll);
   };
+  // Scrollt der Kalender in einem eigenen Bereich (ganzer Tag 0–24 Uhr), dann diesen, sonst die Seite.
+  const box = scrollParent(e.currentTarget as Element);
   const autoScroll = () => {
     if (!active) return;
-    const dy = y < EDGE ? -10 : y > window.innerHeight - EDGE ? 10 : 0;
+    const r = box?.getBoundingClientRect();
+    const top = Math.max(0, r?.top ?? 0), bottom = Math.min(window.innerHeight, r?.bottom ?? window.innerHeight);
+    const dy = y < top + EDGE ? -10 : y > bottom - EDGE ? 10 : 0;
     if (dy) {
-      const before = window.scrollY;
-      window.scrollBy(0, dy);
-      if (window.scrollY !== before) h.onMove(x, y);
+      const before = box ? box.scrollTop : window.scrollY;
+      if (box) box.scrollBy(0, dy);
+      let moved = box ? box.scrollTop !== before : false;
+      if (!moved) { const w = window.scrollY; window.scrollBy(0, dy); moved = window.scrollY !== w; }
+      if (moved) h.onMove(x, y);
     }
     raf = requestAnimationFrame(autoScroll);
   };
@@ -98,6 +104,15 @@ export function startGesture(e: ReactPointerEvent, h: GestureHandlers) {
     window.addEventListener('contextmenu', noMenu);
     timer = setTimeout(() => { activate(); document.body.classList.add('dragging'); }, HOLD_MS);
   }
+}
+
+/** Nächster senkrecht scrollbarer Vorfahre (overflow-y auto/scroll), sonst null (= die Seite). */
+export function scrollParent(el: Element | null): HTMLElement | null {
+  for (let p = el?.parentElement; p && p !== document.body; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
 }
 
 export const snap15 = (m: number) => Math.round(m / 15) * 15;

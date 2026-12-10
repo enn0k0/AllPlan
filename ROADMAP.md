@@ -34,6 +34,7 @@ Legende: ✅ fertig · 🚧 in Arbeit · ⬜ geplant
 - ✅ Ausnahmen bei Serien: einzelnes Vorkommen absagen oder verschieben
 - ✅ Urlaub/Abwesenheit: keine automatische Planung, wöchentliche Termine entfallen, Ziele anteilig gekürzt
 - ✅ Handy: kein Zoomen, Wischen zwischen Tagen
+- ✅ Ansichten Tag/Woche/Monat/Jahr; Wochenleiste über der Tagesansicht; Handy quer zeigt die Woche; ganzer Tag (0–24 Uhr) scrollbar, Start beim Tagesbeginn
 
 ## Phase 2 – Server, Sync & Apple Kalender ⬜
 Geplante Technik: Cloudflare Workers + D1 (für eine Person voraussichtlich kostenlos).

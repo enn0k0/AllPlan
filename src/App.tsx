@@ -8,7 +8,12 @@ import { archiveOld } from './archive';
 import { dueReminders } from './extras';
 import { BlockDialog, ExternalDialog } from './BlockDialog';
 import { CreateAt, Selection, WeekView } from './WeekView';
-import { CalendarNav, CalView, DayView, defaultView } from './DayView';
+import { CalendarNav, CalView, DayView, defaultView, stepDay } from './DayView';
+import { MonthView } from './MonthView';
+import { YearView } from './YearView';
+import { WeekStrip } from './WeekStrip';
+import { makeSummarizer, monthStartOf } from './calgrid';
+import { PHONE_LANDSCAPE, useMedia } from './media';
 import { CreateDialog } from './CreateDialog';
 import { EventDialog } from './EventDialog';
 import { EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
@@ -44,8 +49,25 @@ export default function App() {
   const { update, undo, canUndo } = useUndo(dataRef, setData, plan);
   // Server-Sync: Serverstände werden ohne Rückgängig-Eintrag übernommen; ein Rückgängig ist eine normale Änderung
   const sync = usePlannerSync(data, dataRef, setData, plan);
-  // Tagesansicht: nach links/rechts wischen wechselt den Tag
-  const swipe = useSwipe(dir => { const d = addDays(day, dir); setDay(d); setWs(weekStartOf(d)); }, view === 'day');
+  // Handy quer: Wochenansicht statt Tagesansicht (zurück im Hochformat wieder derselbe Tag)
+  const landscape = useMedia(PHONE_LANDSCAPE);
+  const shown: CalView = landscape && view === 'day' ? 'week' : view;
+  const goDay = useCallback((d: string) => { setDay(d); setWs(weekStartOf(d)); }, []);
+  const openDay = useCallback((d: string) => { goDay(d); setView('day'); }, [goDay]);
+  const openMonth = useCallback((d: string) => { goDay(d); setView('month'); }, [goDay]);
+  // Wischen: Tag, Monat, Jahr – und die Woche, wenn sie ganz auf den Bildschirm passt (Handy quer)
+  const swipe = useSwipe(dir => goDay(stepDay(shown, day, dir)), shown !== 'week' || landscape);
+  // Einträge je Tag für Wochenleiste, Monat und Jahr (einmal je Datenstand, je Tag zwischengespeichert)
+  const summarize = useMemo(() => makeSummarizer(data), [data]);
+  // Höhe der Kopfzeile, damit der Kalender genau in den Bildschirm passt und selbst scrollt
+  const topRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = topRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Neu planen bei Wochenwechsel und regelmäßig (verpasste Blöcke erkennen); Erinnerungen prüfen
   const notified = useRef(new Set<string>());
@@ -76,20 +98,28 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="top">
+      <header className="top" ref={topRef}>
         <div className="brand">
           <h1>AllPlan</h1>
           <button className="undo" onClick={undo} disabled={!canUndo} title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button>
           <SyncBadge client={sync} onOpen={() => setTab('settings')} />
         </div>
-        <CalendarNav view={view} setView={setView} day={day} setDay={setDay} ws={ws} setWs={setWs} today={now.date} />
+        <CalendarNav view={shown} setView={setView} day={day} setDay={setDay} ws={ws} setWs={setWs} today={now.date} />
       </header>
 
       <main className="layout">
-        <section className="cal" {...swipe}>
-          {view === 'week'
-            ? <WeekView data={data} ws={ws} now={now} onSelect={setSel} update={update} onCreate={setCreate} />
-            : <DayView data={data} ws={ws} day={day} now={now} onSelect={setSel} update={update} onCreate={setCreate} />}
+        <section className={`cal v-${shown}`}>
+          {shown === 'day' && (
+            <WeekStrip day={day} today={now.date} summarize={summarize} onPick={goDay} onWeek={dir => goDay(addDays(day, 7 * dir))} />
+          )}
+          <div className="cal-scroll" {...swipe}>
+            {shown === 'week' && <WeekView data={data} ws={ws} now={now} onSelect={setSel} update={update} onCreate={setCreate} />}
+            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={setSel} update={update} onCreate={setCreate} />}
+            {shown === 'month' && <MonthView month={monthStartOf(day)} today={now.date} summarize={summarize} onPickDay={openDay} />}
+            {shown === 'year' && (
+              <YearView year={Number(day.slice(0, 4))} today={now.date} summarize={summarize} onPickMonth={openMonth} onPickDay={openDay} />
+            )}
+          </div>
         </section>
         <aside className="side">
           <nav className="tabs">

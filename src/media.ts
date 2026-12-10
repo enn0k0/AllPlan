@@ -1,0 +1,20 @@
+import { useEffect, useState } from 'react';
+
+/** Handy quer: niedriger Bildschirm im Querformat mit Touch (nicht ein flaches Desktop-Fenster). */
+export const PHONE_LANDSCAPE = '(orientation: landscape) and (max-height: 500px) and (pointer: coarse)';
+
+const match = (q: string) => typeof window !== 'undefined' && !!window.matchMedia?.(q).matches;
+
+/** true, solange die Media Query zutrifft (reagiert auf Drehen und Größenänderung). */
+export function useMedia(query: string) {
+  const [on, setOn] = useState(() => match(query));
+  useEffect(() => {
+    const mq = window.matchMedia?.(query);
+    if (!mq) return;
+    const f = () => setOn(mq.matches);
+    f();
+    mq.addEventListener('change', f);
+    return () => mq.removeEventListener('change', f);
+  }, [query]);
+  return on;
+}

@@ -234,3 +234,112 @@ textarea { font: inherit; color: inherit; background: var(--surface); border: 1p
   border-left: 3px solid var(--c); }
 .item .ei { font-style: normal; font-weight: 400; display: inline-block; min-width: 1em; margin-right: 2px; opacity: .75; }
 .item .ei-apple { font-size: 9px; vertical-align: 1px; }
+
+/* ===== Navigation & Ansichten: Wochenleiste, ganzer Tag, Monat, Jahr (WeekStrip/MonthView/YearView) =====
+   Der Kalender passt in den Bildschirm (unter der Kopfzeile, --top-h kommt aus App.tsx) und scrollt selbst. */
+.cal { overflow: hidden; display: flex; flex-direction: column;
+  max-height: max(340px, calc(100dvh - var(--top-h, 60px) - 32px)); }
+.cal-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.cal.v-month .cal-scroll, .cal.v-year .cal-scroll { overscroll-behavior: auto; }
+@media (max-width: 480px) { .cal { max-height: max(340px, calc(100dvh - var(--top-h, 60px) - 20px)); } }
+
+/* Ganzer Tag 0–24 Uhr: Stunden außerhalb des Planungsfensters leicht abgedunkelt */
+.week.full .day { isolation: isolate; }
+.week.full .day::before, .week.full .day::after { content: ''; position: absolute; left: 0; right: 0; z-index: -1; pointer-events: none;
+  background: color-mix(in srgb, var(--muted) 9%, transparent); }
+.week.full .day::before { top: 0; height: var(--plan-a); }
+.week.full .day::after { top: var(--plan-b); bottom: 0; }
+.times .off { opacity: .55; }
+
+/* Umschalter Tag/Woche/Monat/Jahr: auf schmalen Bildschirmen nur Anfangsbuchstaben */
+.seg.views .vs { display: none; }
+@media (max-width: 480px) {
+  .seg.views .vl { display: none; }
+  .seg.views .vs { display: inline; }
+  .seg.views button { min-width: 34px; padding: 5px 0; }
+  .nav > button { padding: 5px 9px; }
+}
+
+/* Wochenleiste über der Tagesansicht */
+.wstrip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; padding: 6px 6px 5px; border-bottom: 1px solid var(--line);
+  background: var(--surface); touch-action: pan-y; flex: none; }
+.wstrip-day { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 4px 0 3px; border: none; border-radius: 10px;
+  background: none; min-width: 0; }
+.wstrip-day .wl { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .02em; }
+.wstrip-day b { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-size: 15px; font-weight: 600;
+  font-variant-numeric: tabular-nums; }
+.wstrip-day.we .wl { opacity: .75; }
+.wstrip-day.today b { color: var(--accent); }
+.wstrip-day.sel b { background: var(--text); color: var(--surface); }
+.wstrip-day.sel.today b { background: var(--accent); color: #fff; }
+.wstrip-day.absent { background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.wstrip-day:hover:not(.sel) b { background: var(--bg); }
+.dots { display: flex; gap: 2px; justify-content: center; height: 5px; }
+.dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--c); }
+
+/* Monat */
+.month { display: flex; flex-direction: column; min-height: 100%; }
+.month-head { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); position: sticky; top: 0; z-index: 2; background: var(--surface);
+  border-bottom: 1px solid var(--line); }
+.month-head div { padding: 6px 4px; text-align: center; font-size: 12px; color: var(--muted); }
+.month-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); flex: 1 0 auto; border-bottom: 1px solid var(--line); }
+.month-row:last-child { border-bottom: none; }
+.mday { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px; min-width: 0; min-height: 96px;
+  padding: 4px 4px 5px; border: none; border-radius: 0; border-left: 1px solid var(--line); background: none; text-align: left; overflow: hidden; }
+.mday:first-child { border-left: none; }
+.mday:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.mday.out { background: color-mix(in srgb, var(--bg) 70%, transparent); }
+.mday.out .mnum, .mday.out .mlist { opacity: .5; }
+.mday.past:not(.out) .mlist { opacity: .75; }
+.mday.absent { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 10%, transparent) 0 6px, transparent 6px 14px); }
+.mnum { align-self: flex-start; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 4px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mday.today .mnum { background: var(--accent); color: #fff; }
+.mabs { font-size: 10.5px; color: var(--warn); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mlist { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mev { display: block; padding: 0 4px; border-radius: 4px; font-size: 11px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--c) 20%, var(--surface)); border-left: 3px solid var(--c); }
+.mev.allday { background: color-mix(in srgb, var(--c) 35%, var(--surface)); }
+.mev.done { opacity: .65; }
+.mev.missed { border-left-color: var(--danger); }
+.mev .ei { font-style: normal; margin-right: 2px; opacity: .75; }
+.mev .ei-apple { font-size: 8px; vertical-align: 1px; }
+.mmore { font-size: 10.5px; color: var(--muted); padding-left: 4px; }
+@media (max-width: 600px) {
+  .mday { min-height: 64px; padding: 3px 2px; gap: 1px; }
+  .mnum { min-width: 20px; height: 20px; font-size: 12px; }
+  .mev { font-size: 9.5px; line-height: 13px; padding: 0 2px; border-left-width: 2px; }
+  .mev .ei { display: none; }
+  .mabs { display: none; }
+}
+
+/* Jahr */
+.year { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px 18px; padding: 12px 14px 16px; }
+.ymonth.current .ytitle { color: var(--accent); }
+.ytitle { border: none; background: none; padding: 2px 4px; margin: 0 0 4px -4px; font-weight: 700; font-size: 15px; }
+.ygrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; }
+.ywd { text-align: center; font-size: 10px; color: var(--muted); padding-bottom: 2px; }
+.yday { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 1px 0 2px; min-width: 0; border: none; border-radius: 6px;
+  background: none; font-size: 11.5px; line-height: 1.2; }
+.yday.out { visibility: hidden; }
+.yday.past { color: var(--muted); }
+.yday .yn { display: grid; place-items: center; width: 20px; height: 18px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.yday.today .yn { background: var(--accent); color: #fff; font-weight: 700; }
+.yday.absent { background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.yday .dots { height: 4px; gap: 1px; }
+.yday .dots i { width: 4px; height: 4px; }
+@media (max-width: 480px) {
+  .year { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 12px; padding: 10px; }
+  .yday { font-size: 10px; }
+  .yday .yn { width: 16px; height: 15px; }
+}
+
+/* Handy quer: Wochenansicht passt in die Breite, kompakte Kopfzeile */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .week { min-width: 0; }
+  .top { padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: 4px; }
+  .layout { padding-top: 6px; }
+  .cal { max-height: max(240px, calc(100dvh - var(--top-h, 48px) - 12px)); }
+  .dh { padding: 4px 2px; }
+  .year { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

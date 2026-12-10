@@ -1,6 +1,6 @@
-import { PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
-import { absenceOn, activeEvents, externalOn, titleOf, weekDays } from './scheduler';
-import { clamp, floor15, snap15, startGesture } from './dnd';
+import { PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { absenceOn, externalOn, titleOf, weekDays } from './scheduler';
+import { clamp, floor15, scrollParent, snap15, startGesture } from './dnd';
 import { DayColumn, Drag, DragMode, externalColor, H, Item, itemColor, Selection } from './DayColumn';
 import { addDays, minToHm, Now, parseISODate, weekdayOf, WEEKDAYS } from './time';
 import { Data } from './types';
@@ -27,14 +27,18 @@ interface Props {
 /** Kalenderraster mit beliebig vielen Tagesspalten (Woche = 7, Tag = 1). */
 export function WeekView({ data, ws, now, onSelect, update, onCreate, days = weekDays(ws) }: Props) {
   const st = data.settings;
-  let lo = Math.floor(st.dayStart / 60) * 60, hi = Math.ceil(st.dayEnd / 60) * 60;
-  for (const d of days)
-    for (const e of [...activeEvents(data, d, { external: false }), ...externalOn(data, d, false)]) {
-      lo = Math.min(lo, Math.floor(e.start / 60) * 60);
-      hi = Math.max(hi, Math.ceil(e.end / 60) * 60);
-    }
+  // Das Raster zeigt immer den ganzen Tag (0–24 Uhr); beim Öffnen steht der Tagesbeginn oben.
+  // Stunden außerhalb des Planungsfensters (dayStart–dayEnd) sind leicht abgedunkelt.
+  const lo = 0, hi = 24 * 60;
   const y = (m: number) => ((m - lo) / 60) * H;
   const hours = Array.from({ length: (hi - lo) / 60 }, (_, i) => lo / 60 + i);
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = root.current && scrollParent(root.current);
+    // etwas Luft, damit die Beschriftung der ersten Stunde nicht unter dem Tageskopf verschwindet
+    if (el) el.scrollTop = Math.max(0, y(Math.floor(st.dayStart / 60) * 60) - 10);
+    // nur beim Öffnen der Ansicht, nicht bei jedem Tageswechsel
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [drag, setDragState] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
@@ -129,7 +133,8 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
   const single = days.length === 1;
 
   return (
-    <div className={'week' + (single ? ' single' : '')} onPointerDownCapture={() => { suppressUntil.current = 0; }} style={{ ['--h' as string]: `${H}px`, ['--n' as string]: days.length }}>
+    <div ref={root} className={'week full' + (single ? ' single' : '')} onPointerDownCapture={() => { suppressUntil.current = 0; }}
+      style={{ ['--h' as string]: `${H}px`, ['--n' as string]: days.length, ['--plan-a' as string]: `${y(st.dayStart)}px`, ['--plan-b' as string]: `${y(st.dayEnd)}px` }}>
       <div className="week-head">
         <div />
         {days.map(d => {
@@ -148,7 +153,7 @@ export function WeekView({ data, ws, now, onSelect, update, onCreate, days = wee
       </div>
       <div className="week-body" style={{ height: y(hi) }}>
         <div className="times">
-          {hours.map(h => <div key={h} style={{ top: y(h * 60) }}>{h}:00</div>)}
+          {hours.map(h => <div key={h} className={h * 60 < st.dayStart || h * 60 >= st.dayEnd ? 'off' : undefined} style={{ top: y(h * 60) }}>{h}:00</div>)}
         </div>
         {days.map(d => (
           <DayColumn key={d} data={data} date={d} ws={ws} now={now} lo={lo} hi={hi} drag={drag}
