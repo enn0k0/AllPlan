@@ -1,10 +1,14 @@
 import { useState } from 'react';
 import { eventsOn } from './scheduler';
 import { hasException, moveOccurrence, resetOccurrence, skipOccurrence } from './exceptions';
-import { fmtDay, hmToMin, minToHm, WEEKDAYS } from './time';
+import { fmtDay, minToHm, WEEKDAYS } from './time';
 import { Data, FixedEvent } from './types';
-import { ExtrasView } from './Details';
-import { CalendarBadge } from './appleCalendars';
+import { assignedCalendar, safeHex } from './appleCalendars';
+import { entryIcons } from './entryIcon';
+import { itemColor } from './DayColumn';
+import { CalendarRow } from './BlockDialog';
+import { ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, TimeEditor, TimeRow } from './PopupParts';
+import { Span } from './wheel';
 
 interface Props {
   data: Data;
@@ -17,58 +21,62 @@ interface Props {
   onEdit: () => void;
 }
 
-/** Inhalt des Dialogs beim Klick auf einen Termin; bei wöchentlichen Terminen mit Ausnahmen für dieses Vorkommen. */
+/** „Jede Woche Mo, Mi“ */
+export const repeatText = (ev: FixedEvent) => `Jede Woche ${[...(ev.weekdays ?? [])].sort((a, b) => a - b).map(w => WEEKDAYS[w]).join(', ')}`;
+
+/**
+ * Inhalt des Popups beim Antippen eines Termins. Einmalige Termine: Datum und Uhrzeit direkt mit Drehrädern ändern;
+ * wöchentliche Termine: nur dieses Vorkommen absagen oder verschieben (Drehräder), Serie unter „Termine“.
+ */
 export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) {
   const weekly = !ev.date;
   // Uhrzeit dieses Vorkommens (ggf. mit Override)
   const occ = eventsOn(date, data.events).find(e => e.id === ev.id) ?? ev;
-  const [moving, setMoving] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [to, setTo] = useState(date);
-  const [start, setStart] = useState(occ.start);
-  const [end, setEnd] = useState(occ.end);
+  const [span, setSpan] = useState<Span>({ start: occ.start, end: occ.end });
   const changed = weekly && hasException(ev, date);
   const apply = (fn: (d: Data) => Data) => { update(fn); onClose(); };
+  const moved = to !== date || span.start !== occ.start || span.end !== occ.end;
+  const cal = assignedCalendar(data, ev.appleCalendar);
+  const cancelEdit = () => { setEditing(false); setTo(date); setSpan({ start: occ.start, end: occ.end }); };
+  const save = () => apply(d => weekly
+    ? moveOccurrence(d, ev.id, date, to, span.start, span.end)
+    : { ...d, events: d.events.map(x => (x.id === ev.id ? { ...x, date: to, start: span.start, end: span.end } : x)) });
 
   return (
-    <div className="event-dialog">
-      <h3>{ev.title}</h3>
-      <p className="muted">
-        {weekly ? `${fmtDay(date)} · jede Woche ${(ev.weekdays ?? []).map(w => WEEKDAYS[w]).join(', ')}` : fmtDay(ev.date!)}
-        {' · '}{minToHm(occ.start)}–{minToHm(occ.end)}
-        {changed ? ` · Ausnahme (Serie ${minToHm(ev.start)}–${minToHm(ev.end)})` : ''}
-      </p>
-      <CalendarBadge data={data} id={ev.appleCalendar} />
-      <ExtrasView x={ev} />
-      {weekly && !moving && (
-        <div className="row">
-          <button onClick={() => apply(d => skipOccurrence(d, ev.id, date))}>Nur diesen Termin absagen</button>
-          <button onClick={() => setMoving(true)}>Nur diesen verschieben</button>
+    <div className="pop-body event-dialog">
+      <PopupHead color={itemColor(data, { kind: 'event', ev })} icons={entryIcons({ kind: 'event', ev })} title={ev.title} />
+      <Meta>
+        <MetaRow icon={MetaIcons.date} label="Datum">{fmtLongDay(date)}</MetaRow>
+        <TimeRow span={{ start: occ.start, end: occ.end }} editable open={editing} onToggle={() => (editing ? cancelEdit() : setEditing(true))}
+          extra={changed ? <span className="pm-sub pm-exc">Ausnahme · Serie {minToHm(ev.start)} – {minToHm(ev.end)}</span> : undefined} />
+        {weekly && <MetaRow icon={MetaIcons.repeat} label="Wiederholung">{repeatText(ev)}</MetaRow>}
+        {cal && <CalendarRow name={cal.name} color={safeHex(cal.color)} />}
+        <ExtrasRows x={ev} />
+      </Meta>
+      {editing && (
+        <TimeEditor date={to} onDate={setTo} span={span} onSpan={setSpan}>
+          {weekly && <p className="pop-hint">{to !== date
+            ? `Nur dieser Termin: am ${fmtDay(date)} abgesagt und am ${fmtDay(to)} einmalig eingetragen.`
+            : 'Nur die Uhrzeit dieses Vorkommens ändert sich; die Serie bleibt.'}</p>}
+          <div className="pop-actions">
+            <button className="primary" disabled={!moved} onClick={save}>{weekly ? 'Nur diesen verschieben' : 'Übernehmen'}</button>
+            <button onClick={cancelEdit}>Abbrechen</button>
+          </div>
+        </TimeEditor>
+      )}
+      {!editing && (
+        <div className="pop-actions">
+          {weekly && <button onClick={() => apply(d => skipOccurrence(d, ev.id, date))}>Nur diesen absagen</button>}
+          {weekly && <button onClick={() => setEditing(true)}>Nur diesen verschieben</button>}
           {changed && <button onClick={() => apply(d => resetOccurrence(d, ev.id, date))}>Ausnahme zurücksetzen</button>}
+          <button onClick={onEdit}>{weekly ? 'Serie bearbeiten' : 'Bearbeiten'}</button>
+          <button className="danger" onClick={() => apply(d => ({ ...d, events: d.events.filter(x => x.id !== ev.id) }))}>
+            {weekly ? 'Serie löschen' : 'Löschen'}
+          </button>
         </div>
       )}
-      {weekly && moving && (
-        <form className="form move-form" onSubmit={e => { e.preventDefault(); if (end > start && to) apply(d => moveOccurrence(d, ev.id, date, to, start, end)); }}>
-          <div className="grid3">
-            <label className="field"><span>Datum</span><input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
-            <label className="field"><span>Von</span><input type="time" value={minToHm(start)} onChange={e => e.target.value && setStart(hmToMin(e.target.value))} /></label>
-            <label className="field"><span>Bis</span><input type="time" value={minToHm(end)} onChange={e => e.target.value && setEnd(hmToMin(e.target.value))} /></label>
-          </div>
-          {end <= start && <p className="err">Ende muss nach dem Beginn liegen.</p>}
-          <p className="muted small">{to && to !== date
-            ? `Der Termin am ${fmtDay(date)} wird abgesagt und am ${fmtDay(to)} einmalig eingetragen.`
-            : 'Nur die Uhrzeit dieses Vorkommens ändert sich.'}</p>
-          <div className="row">
-            <button className="primary" type="submit" disabled={end <= start || !to}>Verschieben</button>
-            <button type="button" onClick={() => setMoving(false)}>Abbrechen</button>
-          </div>
-        </form>
-      )}
-      <div className="row">
-        <button onClick={onEdit}>{weekly ? 'Serie bearbeiten unter „Termine“' : 'Bearbeiten unter „Termine“'}</button>
-        <button className="danger" onClick={() => apply(d => ({ ...d, events: d.events.filter(x => x.id !== ev.id) }))}>
-          {weekly ? 'Serie löschen' : 'Löschen'}
-        </button>
-      </div>
     </div>
   );
 }
