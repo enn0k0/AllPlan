@@ -591,3 +591,40 @@ input, select, textarea { max-width: 100%; min-width: 0; }
 @media (prefers-reduced-motion: reduce) {
   .msheet-backdrop.closing, .msheet-backdrop.closing .msheet, .msheet { animation: none; }
 }
+
+/* ===== Wisch-Karussell, Trackpad, Jahresansicht am Desktop (swipe.ts, carousel.ts, WeekView/WeekStrip/App) =====
+   Drei Seiten (vorige | aktuelle | nächste) liegen in derselben Gitterzelle; die Nachbarn sind um eine Breite versetzt.
+   Beim Wischen verschiebt swipe.ts nur die Schiene (.car-track) per transform – kein Rendern, kein leeres Bild. */
+.car-clip { position: relative; min-width: 0; display: grid; overflow: hidden; }
+/* clip statt hidden: kein eigener Scrollbereich, damit klebende Köpfe (Monat) weiter am Kalender kleben */
+@supports (overflow: clip) { .car-clip { overflow: clip; } }
+.car-clip.fill { min-height: 100%; }
+.car-track { display: grid; min-width: 0; will-change: transform; backface-visibility: hidden; }
+.car-pane { grid-area: 1 / 1; min-width: 0; }
+.car-pane[data-off="-1"] { transform: translate3d(-100%, 0, 0); }
+.car-pane[data-off="1"] { transform: translate3d(100%, 0, 0); }
+.car-pane[data-off="-1"], .car-pane[data-off="1"] { pointer-events: none; }
+/* Kein Zurückblättern des Browsers bei waagerechtem Trackpad-Wischen */
+.cal-scroll, .wstrip-car { overscroll-behavior-x: none; }
+
+/* Zeitraster: links die feste Zeitachse, rechts die gleitenden Seiten mit je n Tagesspalten */
+.week .week-head, .week .week-body { grid-template-columns: 44px minmax(0, 1fr); }
+.week .wpane { display: grid; grid-template-columns: repeat(var(--n, 7), minmax(0, 1fr)); }
+.week-body > .times { z-index: 1; background: var(--surface); }
+.week-body .wpane { height: 100%; }
+
+/* Wochenleiste als Karussell */
+.wstrip-car { position: relative; z-index: 1; flex: none; touch-action: pan-y; background: var(--surface); border-bottom: 1px solid var(--line); }
+.wstrip-car .wstrip { border-bottom: none; }
+
+/* Monat: füllt die Höhe auch im Karussell */
+.cal.v-month .car-pane { display: flex; flex-direction: column; }
+.cal.v-month .car-pane > .month { flex: 1 0 auto; }
+
+/* Jahr am Desktop: kompakter Block (4 × 3, schmaler 3 × 4), mittig statt über die ganze Breite */
+@media (min-width: 700px) and (min-height: 501px) {
+  .year { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 28px; max-width: 1080px; margin: 0 auto; padding: 16px 24px 24px; }
+}
+@media (min-width: 700px) and (max-width: 979px) and (min-height: 501px) {
+  .year { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 760px; }
+}
