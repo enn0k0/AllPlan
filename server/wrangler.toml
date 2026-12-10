@@ -9,10 +9,11 @@ crons = ["*/15 * * * *"]
 
 [vars]
 # Browser-Adressen, von denen die App den Server benutzen darf (kommagetrennt, ohne Pfad und ohne "/" am Ende).
-# Hier stehen nur die lokalen Entwicklungsadressen. Die Adresse deiner App (z. B. https://<dein-name>.github.io)
-# trägt der GitHub-Workflow .github/workflows/deploy-server.yml beim Deploy automatisch ein (aus dem Namen des
-# Repository-Besitzers bzw. aus der Repository-Variable ALLOWED_ORIGINS). Wer ohne GitHub Actions deployt,
-# ergänzt sie hier von Hand, z. B. "https://<dein-name>.github.io,http://localhost:5173,http://localhost:4173".
+# Hier stehen nur die lokalen Entwicklungsadressen (für `wrangler dev`). Beim Deploy über GitHub Actions ersetzt
+# der Workflow .github/workflows/deploy-server.yml die ganze Zeile durch die Adresse deiner App (z. B.
+# https://<dein-name>.github.io, aus dem Namen des Repository-Besitzers bzw. der Repository-Variable
+# ALLOWED_ORIGINS) – in Produktion sind localhost-Adressen also nicht erlaubt. Wer ohne GitHub Actions deployt,
+# trägt hier vor `wrangler deploy` die Adresse der App ein, z. B. "https://<dein-name>.github.io".
 ALLOWED_ORIGINS = "http://localhost:5173,http://localhost:4173"
 TIMEZONE = "Europe/Berlin"
 # Rechenbudget je Abgleich für das Auswerten gelesener Termine (Workers Free: 10 ms CPU je Aufruf).
