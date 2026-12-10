@@ -397,8 +397,8 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     // iPhone: „Heute“ → Tagesansicht mit Ganztagszeile
     await closeSheet(A);
     await A.getByRole('button', { name: 'Heute', exact: true }).click();
-    await A.locator('.week-head.allday-row .allday', { hasText: 'Feiertag' }).waitFor({ timeout: 10000 });
-    await A.locator('.week-head.allday-row .allday', { hasText: 'Messe' }).waitFor({ timeout: 10000 });
+    await A.locator('.week-head.allday-row .car-pane[data-off="0"] .allday', { hasText: 'Feiertag' }).waitFor({ timeout: 10000 });
+    await A.locator('.week-head.allday-row .car-pane[data-off="0"] .allday', { hasText: 'Messe' }).waitFor({ timeout: 10000 });
     await shot(A, 'apple2b-iphone-tag');
     await tab(A, '⚙'); // die folgenden Schritte starten in den Einstellungen
     return `${all.length} ganztägige Tageseinträge (Feiertag ${todayStr}, Messe 3 Tage)`;
