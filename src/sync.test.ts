@@ -331,6 +331,11 @@ describe('Apple-Texte', () => {
     expect(appleSummaryText({ ok: true, created: 2, externalEvents: 3, pending: 0 }).text).toBe('Abgleich fertig: 2 neu, 3 Termine gelesen.');
     expect(appleSummaryText({ ok: true, progress: { done: 5, total: 20 } }).text).toContain('Rest folgt');
   });
+  it('Zusammenfassung: Kalenderwechsel und abgelehnte Kalender (403)', () => {
+    const w = 'Kalender „Privat“ ist nicht beschreibbar (403) – AllPlan verwendet stattdessen „AllPlan“.';
+    expect(appleSummaryText({ ok: true, moved: 2, warnings: [w, w, 'Block x: später erneut.'] }).text)
+      .toBe(`Abgleich fertig: 2 in anderen Kalender verschoben. ${w}`);
+  });
   it('Fortschritt', () => {
     expect(appleProgressText(null)).toBeNull();
     expect(appleProgressText({ done: 120, total: 340 })).toBe('läuft noch 220 von 340');

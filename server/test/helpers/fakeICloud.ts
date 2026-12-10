@@ -26,7 +26,8 @@ export interface FakeICloudOptions {
 }
 
 interface Obj { etag: string; data: string }
-interface Cal { name: string; color?: string; comps: string[]; ctag: number; objects: Map<string, Obj> }
+/** readOnly: nur Leserechte (current-user-privilege-set ohne write); forbid: meldet Schreibrecht, lehnt PUT/DELETE aber mit 403 ab. */
+interface Cal { name: string; color?: string; comps: string[]; ctag: number; objects: Map<string, Obj>; readOnly?: boolean; forbid?: boolean }
 
 const headers = (h: Record<string, string> = {}) => {
   const m = new Map(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v]));
@@ -132,6 +133,7 @@ export class FakeICloud {
           `<supported-calendar-component-set xmlns="urn:ietf:params:xml:ns:caldav">${c.comps.map(x => `<comp name="${x}"/>`).join('')}</supported-calendar-component-set>` +
           `<getctag xmlns="http://calendarserver.org/ns/">HwoQEgwAA${c.ctag}</getctag>` +
           (c.color ? `<calendar-color xmlns="http://apple.com/ns/ical/" symbolic-color="custom">${c.color}</calendar-color>` : '') +
+          `<current-user-privilege-set><privilege><read/></privilege>${c.readOnly ? '' : '<privilege><write/></privilege>'}</current-user-privilege-set>` +
           '</prop><status>HTTP/1.1 200 OK</status></propstat></response>';
       }
       body += '</multistatus>';
@@ -201,6 +203,7 @@ export class FakeICloud {
       return resp(207, body);
     }
 
+    if ((req.method === 'PUT' || req.method === 'DELETE') && (cal.readOnly || cal.forbid)) return resp(403);
     if (req.method === 'PUT') {
       const cur = cal.objects.get(objName);
       const ifMatch = req.headers['If-Match'];

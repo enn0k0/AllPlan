@@ -162,6 +162,19 @@ describe('Benannte Dokumente', () => {
     expect(got.data.external).toEqual([{ id: 'srv' }]);
   });
 
+  it('data.appleCalendars gehört ebenfalls dem Server (Kalenderliste mit Farben)', async () => {
+    const { call, getJson, loginToken, db } = setup();
+    const token = await loginToken();
+    const d = sampleData();
+    await call('PUT', PLANNER, { token, body: { baseVersion: 0, data: { ...d, appleCalendars: [{ id: 'x', name: 'Fake', color: 'url(x)' }] } } });
+    let got = await getJson<{ data: { appleCalendars?: unknown } }>('GET', PLANNER, { token });
+    expect(got.data.appleCalendars).toBeUndefined();
+    db.raw.prepare("UPDATE docs SET json = json_set(json, '$.appleCalendars', json('[{\"id\":\"srv\",\"name\":\"Privat\"}]')) WHERE name = 'planner'").run();
+    await call('PUT', PLANNER, { token, body: { baseVersion: 1, data: { ...d, appleCalendars: [] } } });
+    got = await getJson<{ data: { appleCalendars?: unknown } }>('GET', PLANNER, { token });
+    expect(got.data.appleCalendars).toEqual([{ id: 'srv', name: 'Privat' }]);
+  });
+
   it('Validierung und Größenlimit', async () => {
     const { call, loginToken } = setup();
     const token = await loginToken();
