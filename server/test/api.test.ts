@@ -162,6 +162,19 @@ describe('Benannte Dokumente', () => {
     expect(got.data.external).toEqual([{ id: 'srv' }]);
   });
 
+  it('data.appleCalendars gehört ebenfalls dem Server (Kalenderliste mit Farben)', async () => {
+    const { call, getJson, loginToken, db } = setup();
+    const token = await loginToken();
+    const d = sampleData();
+    await call('PUT', PLANNER, { token, body: { baseVersion: 0, data: { ...d, appleCalendars: [{ id: 'x', name: 'Fake', color: 'url(x)' }] } } });
+    let got = await getJson<{ data: { appleCalendars?: unknown } }>('GET', PLANNER, { token });
+    expect(got.data.appleCalendars).toBeUndefined();
+    db.raw.prepare("UPDATE docs SET json = json_set(json, '$.appleCalendars', json('[{\"id\":\"srv\",\"name\":\"Privat\"}]')) WHERE name = 'planner'").run();
+    await call('PUT', PLANNER, { token, body: { baseVersion: 1, data: { ...d, appleCalendars: [] } } });
+    got = await getJson<{ data: { appleCalendars?: unknown } }>('GET', PLANNER, { token });
+    expect(got.data.appleCalendars).toEqual([{ id: 'srv', name: 'Privat' }]);
+  });
+
   it('Validierung und Größenlimit', async () => {
     const { call, loginToken } = setup();
     const token = await loginToken();
@@ -240,7 +253,7 @@ describe('Apple-Routen', () => {
     expect(s1.lastSync).toBe('2026-12-09T09:00:00.000Z');
     // Weder „AllPlan“ noch Kalender ohne VEVENT („Erinnerungen“)
     expect(s1.calendars.map(c => c.name).sort()).toEqual(['Arbeit', 'Privat']);
-    expect(s1.calendars.find(c => c.name === 'Privat')).toEqual({ id: expect.stringContaining('/home/'), name: 'Privat', color: '#1BADF8', read: false });
+    expect(s1.calendars.find(c => c.name === 'Privat')).toEqual({ id: expect.stringContaining('/home/'), name: 'Privat', color: '#1BADF8', read: false, writable: true });
 
     const privat = s1.calendars.find(c => c.name === 'Privat')!.id;
     const sel = await getJson('POST', '/api/apple/settings', { token, body: { read: [privat] } });

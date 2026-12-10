@@ -20,7 +20,8 @@ import { EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
 import { Assistant } from './Assistant';
 import { AbsencesPanel } from './Absences';
 import { useUndo } from './undo';
-import { AccountPanel, SyncBadge, usePlannerSync } from './Account';
+import { AccountPanel, SyncBadge, usePlannerSync, useSyncState } from './Account';
+import { assignableCalendars } from './appleCalendars';
 
 type Tab = 'assistant' | 'goals' | 'events' | 'tasks' | 'settings';
 const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['events', 'Termine'], ['tasks', 'Aufgaben'], ['settings', '⚙']];
@@ -68,6 +69,9 @@ export default function App() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // Auswahl „Apple-Kalender“ in den Dialogen: nur angemeldet und wenn der Server die Kalenderliste geliefert hat
+  const loggedIn = useSyncState(sync).loggedIn;
+  const appleCals = loggedIn && Array.isArray(data.appleCalendars) ? assignableCalendars(data) : undefined;
 
   // Neu planen bei Wochenwechsel und regelmäßig (verpasste Blöcke erkennen); Erinnerungen prüfen
   const notified = useRef(new Set<string>());
@@ -133,12 +137,12 @@ export default function App() {
             <Assistant data={data} ws={ws} now={now} issues={issues} update={update} notify={notify}
               onNotify={() => Notification.requestPermission().then(setNotify)} />
           )}
-          {tab === 'goals' && <GoalsPanel data={data} update={update} />}
+          {tab === 'goals' && <GoalsPanel data={data} update={update} appleCals={appleCals} />}
           {tab === 'events' && <>
-            <EventsPanel data={data} update={update} today={now.date} />
+            <EventsPanel data={data} update={update} today={now.date} appleCals={appleCals} />
             <AbsencesPanel data={data} update={update} today={now.date} />
           </>}
-          {tab === 'tasks' && <TasksPanel data={data} update={update} />}
+          {tab === 'tasks' && <TasksPanel data={data} update={update} appleCals={appleCals} />}
           {tab === 'settings' && <>
             <AccountPanel client={sync} />
             <SettingsPanel data={data} update={update} />
@@ -159,7 +163,7 @@ export default function App() {
         </div>
       )}
 
-      {create && <CreateDialog at={create} data={data} update={update} onClose={() => setCreate(null)} />}
+      {create && <CreateDialog at={create} data={data} update={update} appleCals={appleCals} onClose={() => setCreate(null)} />}
 
       {toast && <div className="toast" onClick={() => setToast(null)}>🔔 {toast}</div>}
     </div>

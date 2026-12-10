@@ -4,7 +4,9 @@ Dieser Ordner enthält das Backend für AllPlan. Es
 
 1. synchronisiert deine Planer-Daten zwischen Geräten (iPhone, Mac, …),
 2. verbindet AllPlan in beide Richtungen mit **Apple Kalender (iCloud)**:
-   - deine geplanten Blöcke erscheinen in einem eigenen Kalender **„AllPlan“** – inklusive Ort, Notizen und Erinnerungen,
+   - deine geplanten Blöcke und festen Termine erscheinen in einem eigenen Kalender **„AllPlan“** – inklusive Ort,
+     Notizen und Erinnerungen – oder, wenn du einem Ziel, einer Aufgabe oder einem Termin einen deiner
+     iCloud-Kalender zuweist („Apple-Kalender“), in diesem Kalender (siehe unten),
    - Termine aus deinen ausgewählten iCloud-Kalendern werden als feste Termine in AllPlan sichtbar,
    - verschiebst oder löschst du einen AllPlan-Termin in Apple Kalender, übernimmt AllPlan das,
 3. gleicht sich – wenn du es in der App einschaltest – alle 15 Minuten automatisch (oder nur auf Knopfdruck) mit
@@ -149,6 +151,24 @@ Im Modus „automatisch“ läuft der Abgleich ab dann alle 15 Minuten; ausgesch
 
 Ohne fertige App kannst du den Server auch per `curl` bedienen – siehe [CLIENT_CONTRACT.md](CLIENT_CONTRACT.md).
 
+### Eigene Kalender für Ziele, Aufgaben und Termine
+
+Nach dem ersten Abgleich gibt es beim Anlegen und Bearbeiten von Zielen, Aufgaben und festen Terminen das Feld
+**„Apple-Kalender“**. Standard ist „AllPlan (Standard)“ (wie bisher). Wählst du z. B. „Arbeit“, landen alle Blöcke
+des Ziels bzw. alle Vorkommen des Termins in deinem Kalender „Arbeit“ und erscheinen in AllPlan in dessen Farbe –
+auf allen Geräten gleich (die Kalenderliste mit Farben schreibt der Server ins Datendokument). Änderst du die
+Zuweisung, ziehen die Termine beim nächsten Abgleich um. Angeboten werden nur Kalender, in die du schreiben darfst;
+lehnt iCloud das Schreiben trotzdem ab (403), landen die Termine in „AllPlan“ und der Abgleich meldet es.
+
+- **Feste Termine** aus AllPlan werden ebenfalls nach Apple geschrieben (jedes Vorkommen der nächsten 4 Wochen
+  einzeln). Das gilt **nur in Richtung AllPlan → Apple**: Änderst oder löschst du so einen Termin in Apple Kalender,
+  stellt der nächste Abgleich die AllPlan-Fassung wieder her. Bitte feste Termine in AllPlan ändern.
+- **Sicherheit:** AllPlan ändert oder löscht nur Termine, die es selbst angelegt hat (gespeicherte Zuordnung und
+  Dateiname `allplan-…`). Deine übrigen Termine in diesen Kalendern bleiben unberührt. Liest AllPlan einen Kalender,
+  in den es auch schreibt, werden die eigenen Termine dabei übersprungen (keine Doppel).
+- Erster Abgleich nach dem Update: Die festen Termine werden einmalig angelegt (bei vielen wöchentlichen Terminen
+  verteilt auf ein paar Läufe, siehe Anfragekontingent). Bestehende Blöcke bleiben unverändert im Kalender „AllPlan“.
+
 ---
 
 ## Automatisch deployen mit GitHub Actions (optional)
@@ -203,9 +223,10 @@ sprengen. Deshalb arbeitet der Abgleich **inkrementell**:
   bereits sichtbar (`progress: { done, total }` in `GET /api/apple/status`).
 - Serien werden etwa alle zwei Monate aus der gespeicherten (gekürzten) Fassung nachgerechnet, wenn das
   Lesefenster über ihren Horizont hinauswandert – ohne erneuten Download, aber ebenfalls im Budget.
-- Auch die Gegenrichtung ist sparsam: Für den Kalender „AllPlan“ werden zuerst nur ETags geprüft (und gar nichts,
-  solange sich sein ctag nicht geändert hat); ICS für Blöcke wird nur erzeugt, wenn sich Block, Ziel/Aufgabe oder
-  Zusatzfelder geändert haben.
+- Auch die Gegenrichtung ist sparsam: Für jeden Kalender mit AllPlan-Terminen werden zuerst nur ETags geprüft (und
+  gar nichts, solange sich sein ctag nicht geändert hat); ICS für Blöcke und feste Termine wird nur erzeugt, wenn
+  sich Block bzw. Termin, Ziel/Aufgabe, Zusatzfelder oder der zugewiesene Kalender geändert haben. Ein Umzug in einen
+  anderen Kalender kostet zwei Anfragen (löschen + anlegen).
 
 Im eingeschwungenen Zustand (ein paar geänderte Termine je Viertelstunde) braucht ein Lauf damit nur einen
 Bruchteil des Limits. **Der bezahlte Tarif (5 $/Monat, 30 s CPU, 1000 Unteranfragen) wäre trotzdem nötig**, wenn
@@ -280,7 +301,9 @@ Der Ablauf meldet je Schritt PASS/FAIL: zwei Geräte („iPhone“ und „Mac“
 Ziel anlegen, gleichzeitige Änderungen (409 + Zusammenführung), offline ändern, falsches Passwort, Apple ohne
 Secrets; dann gegen den Nachbau: ausgeschaltet passiert nichts, einschalten + manuell, Kalender wählen, externe
 Termine (🍎) und Ausweichen der Planung, Blöcke mit `LOCATION`/`VALARM` im Kalender „AllPlan“, in Apple
-verschobener Block wird verschoben und fixiert (📌), Cron im Modus „automatisch“.
+verschobener Block wird verschoben und fixiert (📌), Kalender „Arbeit“ an Ziel und neuem festen Termin (Auswahl,
+Schreiben, Farbe auf beiden Geräten), Umzug nach „Privat“ ohne Doppel und ohne fremde Termine anzufassen, Cron im
+Modus „automatisch“.
 
 **Von Hand**, in vier Terminals:
 
@@ -321,11 +344,11 @@ Aufbau:
 | `src/caldav/client.ts` | CalDAV-Client (Discovery, REPORT, PUT, DELETE, MKCALENDAR bzw. erweitertes MKCOL) hinter austauschbarem `HttpFn` |
 | `src/ics/parse.ts` | iCalendar-Parser |
 | `src/ics/events.ts` | Zeitzonen, RRULE, EXDATE, Overrides → `ExternalEvent` |
-| `src/ics/generate.ts` | VEVENT-Erzeugung für Blöcke (VTIMEZONE, VALARM, Faltung) |
-| `src/apple/plan.ts` | reine Logik: Diff, Rückrichtung |
+| `src/ics/generate.ts` | VEVENT-Erzeugung für Blöcke und feste Termine (VTIMEZONE, VALARM, Faltung) |
+| `src/apple/plan.ts` | reine Logik: Zielkalender, Vorkommen fester Termine, Diff (inkl. Umzug), Rückrichtung |
 | `src/apple/read.ts` | inkrementelles Lesen: Cache je Termin, ETag-Liste, Rechenbudget, Horizont |
 | `src/apple/sync.ts` | Ablauf eines Abgleichs |
-| `migrations/` | D1-Schema (`0003`: Tabelle `docs`, bisheriger Datenstand → `planner`) |
+| `migrations/` | D1-Schema (`0003`: Tabelle `docs`, bisheriger Datenstand → `planner`; `0004`: Spalte `apple_blocks.calendar`, bestehende Zeilen = „AllPlan“) |
 | `test/e2e/` | Ende-zu-Ende-Test: Nachbau als HTTP-Server, Start-Skript, Playwright-Ablauf |
 
 Die Tests verwenden als D1-Ersatz echtes SQLite (`node:sqlite`) mit denselben Migrationen und einen

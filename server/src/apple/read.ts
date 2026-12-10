@@ -14,7 +14,7 @@ import type { Db, DbStatement } from '../db';
 import { kvGet, kvSet } from '../db';
 import type { ExternalEvent } from '../types';
 import { addDays, dayStartUtc } from '../time';
-import { BudgetError, Calendar, CalDavClient, CalDavError, samePath } from '../caldav/client';
+import { ALLPLAN_PREFIX, BudgetError, Calendar, CalDavClient, CalDavError, isAllPlanHref, samePath } from '../caldav/client';
 import { eventsFromComponents } from '../ics/events';
 import { Component, findComponents, parseIcs, prop } from '../ics/parse';
 import { READ_PAST_DAYS, readWindow } from './plan';
@@ -150,7 +150,10 @@ export function estimateWeight(text: string, horizonDays: number): number {
 
 /** Wertet eine Ressource für den Horizont [from, to] aus. */
 export function evaluateResource(text: string, tz: string, from: string, to: string): Evaluation {
-  const vevents = findComponents(parseIcs(text), 'VEVENT');
+  const all = findComponents(parseIcs(text), 'VEVENT');
+  const uid = prop(all[0] ?? { name: '', props: [], components: [] }, 'UID')?.value.trim() || null;
+  // Zweite Absicherung (neben dem Dateinamen): AllPlan-eigene Termine (UID „allplan-…“) nie als fremde lesen
+  const vevents = all.some(v => prop(v, 'UID')?.value.trim().startsWith(ALLPLAN_PREFIX)) ? [] : all;
   const events = eventsFromComponents(vevents, { tz, from, to, calendar: '', calendarId: '' });
   const occ: StoredOcc[] = events.map(e => {
     const { calendar: _c, calendarId: _i, color: _col, ...rest } = e;
@@ -159,7 +162,7 @@ export function evaluateResource(text: string, tz: string, from: string, to: str
   const recurring = vevents.some(v => prop(v, 'RRULE'));
   const open = recurring || occ.some(o => o.date === to);
   return {
-    uid: prop(vevents[0] ?? { name: '', props: [], components: [] }, 'UID')?.value.trim() || null,
+    uid,
     occ,
     weight: weightOf(vevents.length, occ.length),
     open,
@@ -297,7 +300,11 @@ export async function readCalendars(deps: ReadDeps): Promise<ReadResult> {
         try {
           const list = await client.listEtags(cal.url, dayStartUtc(win.from, tz), dayStartUtc(addDays(horizonTo, 1), tz));
           listed = new Map();
-          for (const e of list) if (e.status >= 200 && e.status < 300) listed.set(pathKey(e.href), { href: e.href, etag: e.etag });
+          // Von AllPlan selbst geschriebene Termine (Ziele/Aufgaben/feste Termine mit zugewiesenem Kalender) nicht
+          // als fremde Termine lesen – sonst stünden sie doppelt in der App und würden die Planung blockieren
+          for (const e of list) {
+            if (e.status >= 200 && e.status < 300 && !isAllPlanHref(e.href)) listed.set(pathKey(e.href), { href: e.href, etag: e.etag });
+          }
           listOk = true;
           listedTo = horizonTo;
         } catch (e) {

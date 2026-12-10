@@ -343,3 +343,8 @@ textarea { font: inherit; color: inherit; background: var(--surface); border: 1p
   .dh { padding: 4px 2px; }
   .year { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+/* ===== Apple-Kalender je Ziel/Aufgabe/Termin (appleCalendars.tsx) ===== */
+.field > .apple-cal-row { display: flex; align-items: center; gap: 8px; font-size: inherit; color: inherit; margin: 0; }
+.apple-cal-row select { flex: 1; min-width: 0; }
+.apple-cal-badge { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; }

@@ -52,6 +52,20 @@ export interface ExternalEvent {
   alarms?: number[];
 }
 
+/**
+ * Beschreibbarer Apple-Kalender, wie ihn der Server in `data.appleCalendars` einträgt (gehört dem Server).
+ * Ziele, Aufgaben und feste Termine verweisen mit `appleCalendar` auf `id`.
+ */
+export interface AppleCalendarInfo {
+  /** Kalender-URL (= calendars[].id in /api/apple/status). */
+  id: string;
+  name: string;
+  /** Nur „#RRGGBB“. */
+  color?: string;
+  /** Der eigene Kalender „AllPlan“ (Standard, wenn nichts zugewiesen ist). */
+  allplan?: true;
+}
+
 export interface Data {
   version: 1;
   events: Array<Source & Record<string, unknown>>;
@@ -60,5 +74,9 @@ export interface Data {
   blocks: Block[];
   settings: { defaultAlarms?: number[]; [k: string]: unknown };
   external?: ExternalEvent[];
+  appleCalendars?: AppleCalendarInfo[];
   [k: string]: unknown;
 }
+
+/** Schlüssel des Planer-Dokuments, die nur der Server setzt (PUT vom Client wird dort ignoriert). */
+export const SERVER_OWNED_KEYS = ['external', 'appleCalendars'] as const;

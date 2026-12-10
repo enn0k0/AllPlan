@@ -15,8 +15,26 @@ export interface CalendarExtras {
   alarms?: number[];
 }
 
+/**
+ * Zuweisung eines Apple-Kalenders (an Ziel, Aufgabe und festem Termin, nicht an einzelnen Blöcken): `id` aus
+ * `data.appleCalendars`. Fehlt sie (oder ist der Kalender nicht mehr beschreibbar), schreibt der Server in „AllPlan“.
+ */
+export interface AppleTarget {
+  appleCalendar?: string;
+}
+
+/** Beschreibbarer Apple-Kalender (vom Server in `data.appleCalendars` eingetragen, siehe server/CLIENT_CONTRACT.md). */
+export interface AppleCalendarInfo {
+  id: string;
+  name: string;
+  /** „#RRGGBB“ */
+  color?: string;
+  /** Der Kalender „AllPlan“ (Standard ohne Zuweisung). */
+  allplan?: boolean;
+}
+
 /** Fester Termin. Zeiten in Minuten ab Mitternacht. Entweder einmalig (date) oder wöchentlich (weekdays, 0 = Mo). */
-export interface FixedEvent extends CalendarExtras {
+export interface FixedEvent extends CalendarExtras, AppleTarget {
   id: ID;
   title: string;
   start: number;
@@ -37,7 +55,7 @@ export interface FixedEvent extends CalendarExtras {
  * Wochenziel, z. B. „3 h Projekt“ (hours), „3× Sport“ (sessions) oder eine tägliche Routine (daily:
  * eine Einheit an jedem erlaubten Tag; target wird dann ignoriert).
  */
-export interface Goal extends CalendarExtras {
+export interface Goal extends CalendarExtras, AppleTarget {
   id: ID;
   title: string;
   kind: 'hours' | 'sessions' | 'daily';
@@ -60,7 +78,7 @@ export interface Goal extends CalendarExtras {
   carryOver?: boolean;
 }
 
-export interface Task extends CalendarExtras {
+export interface Task extends CalendarExtras, AppleTarget {
   id: ID;
   title: string;
   minutes: number;
@@ -167,6 +185,8 @@ export interface Data {
   history: WeekSummary[];
   /** Termine aus Apple Kalender; gehört dem Server (wird beim Speichern dort ignoriert). */
   external?: ExternalEvent[];
+  /** Beschreibbare Apple-Kalender mit Name und Farbe; gehört dem Server (wird beim Speichern dort ignoriert). */
+  appleCalendars?: AppleCalendarInfo[];
 }
 
 export const WINDOWS: Record<TimeWindow, [number, number] | null> = {

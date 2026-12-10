@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { fmtDay, fmtDuration, hmToMin, minToHm, uid, weekStartOf } from './time';
-import { Block, Data } from './types';
+import { AppleCalendarInfo, Block, Data } from './types';
+import { AppleCalendarField } from './appleCalendars';
 import type { CreateAt } from './WeekView';
 
 type Kind = 'event' | 'task' | 'goal';
@@ -11,16 +12,19 @@ interface Props {
   at: CreateAt;
   data: Data;
   update: (fn: (d: Data) => Data) => void;
+  /** Beschreibbare Apple-Kalender (undefined: Feld ausblenden) */
+  appleCals?: AppleCalendarInfo[];
   onClose: () => void;
 }
 
 /** Kleiner Dialog nach Klick in eine freie Stelle des Kalenders. */
-export function CreateDialog({ at, data, update, onClose }: Props) {
+export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
   const [kind, setKind] = useState<Kind>('event');
   const [title, setTitle] = useState('');
   const [goalId, setGoalId] = useState(data.goals[0]?.id ?? '');
   const [start, setStart] = useState(at.start);
   const [dur, setDur] = useState(60);
+  const [appleCalendar, setAppleCalendar] = useState<string | undefined>();
   const end = Math.min(24 * 60, start + dur);
   const ok = kind === 'goal' ? data.goals.some(g => g.id === goalId) : title.trim() !== '';
 
@@ -39,12 +43,12 @@ export function CreateDialog({ at, data, update, onClose }: Props) {
     if (!ok || end <= start) return;
     const t = title.trim();
     if (kind === 'event') {
-      update(d => ({ ...d, events: [...d.events, { id: uid(), title: t, start, end, date: at.date }] }));
+      update(d => ({ ...d, events: [...d.events, { id: uid(), title: t, start, end, date: at.date, appleCalendar }] }));
     } else if (kind === 'task') {
       const id = uid();
       update(d => ({
         ...d,
-        tasks: [...d.tasks, { id, title: t, minutes: end - start, priority: 2, done: false }],
+        tasks: [...d.tasks, { id, title: t, minutes: end - start, priority: 2, done: false, appleCalendar }],
         blocks: [...d.blocks, lockedBlock({ type: 'task', id })],
       }));
     } else {
@@ -97,6 +101,7 @@ export function CreateDialog({ at, data, update, onClose }: Props) {
             </select>
           </label>
         </div>
+        {kind !== 'goal' && <AppleCalendarField calendars={appleCals} value={appleCalendar} onChange={setAppleCalendar} />}
         <p className="muted small">
           {minToHm(start)}–{minToHm(end)}
           {kind === 'event' && ' · einmaliger Termin'}

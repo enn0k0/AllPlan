@@ -43,6 +43,10 @@ Geplante Technik: Cloudflare Workers + D1 (für eine Person voraussichtlich kost
   - feste Termine aus Apple Kalender lesen
   - geplante Blöcke in eigenen Kalender „AllPlan“ schreiben
   - Verschiebungen in Apple Kalender übernehmen
+- ✅ Apple-Kalender je Ziel, Aufgabe und festem Termin („Variante A“): Blöcke und Termine landen im gewählten
+  iCloud-Kalender (Standard „AllPlan“, Ausweichen bei fehlenden Rechten), ziehen bei Änderung um und erscheinen in
+  AllPlan in dessen Farbe; feste Termine werden nach Apple geschrieben (nur AllPlan → Apple); AllPlan ändert nur
+  eigene Termine
 - ⬜ Push-Erinnerungen auch bei geschlossener App
 - ✅ Installierbare App (PWA): Home-Bildschirm, offline, Update-Hinweis
 

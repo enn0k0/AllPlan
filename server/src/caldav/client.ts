@@ -35,6 +35,12 @@ export interface Calendar {
   color?: string;
   ctag?: string;
   components: string[];
+  /**
+   * false = AllPlan darf hier nicht schreiben (laut current-user-privilege-set nur lesend, oder abonniert).
+   * Fehlt die Angabe (Server meldet keine Rechte), gilt der Kalender als beschreibbar; ein 403 beim Schreiben
+   * führt dann zum Ausweichen auf „AllPlan“.
+   */
+  writable?: boolean;
 }
 
 export interface CalObject {
@@ -171,7 +177,7 @@ export class CalDavClient {
     const { responses, url } = await this.multistatus(
       'PROPFIND', home,
       `${XML_HEAD}<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:ic="http://apple.com/ns/ical/">` +
-        '<d:prop><d:displayname/><d:resourcetype/><c:supported-calendar-component-set/><cs:getctag/><ic:calendar-color/></d:prop></d:propfind>',
+        '<d:prop><d:displayname/><d:resourcetype/><c:supported-calendar-component-set/><cs:getctag/><ic:calendar-color/><d:current-user-privilege-set/></d:prop></d:propfind>',
       '1',
     );
     return calendarsFromMultistatus(responses, url);
@@ -321,9 +327,42 @@ export function calendarsFromMultistatus(responses: DavResponse[], baseUrl: stri
     if (hex) cal.color = hex;
     const ctag = textContent(getProp(r, NS.CS, 'getctag')).trim();
     if (ctag) cal.ctag = ctag;
+    const w = writableFrom(r);
+    if (w !== undefined) cal.writable = w;
     out.push(cal);
   }
   return out;
+}
+
+/** Rechte, die das Anlegen/Ändern von Terminen erlauben (RFC 3744). */
+const WRITE_PRIVILEGES = new Set(['all', 'write', 'write-content']);
+
+/**
+ * Darf AllPlan in diesen Kalender schreiben? false bei abonnierten Kalendern und wenn current-user-privilege-set
+ * kein Schreibrecht enthält (z. B. nur lesend geteilt); undefined, wenn der Server keine Rechte meldet.
+ */
+export function writableFrom(r: DavResponse): boolean | undefined {
+  const rt = getProp(r, NS.DAV, 'resourcetype');
+  if (child(rt, NS.CS, 'subscribed')) return false;
+  const ps = getProp(r, NS.DAV, 'current-user-privilege-set');
+  if (!ps) return undefined;
+  const names = children(ps, NS.DAV, 'privilege').flatMap(p => p.children.filter(c => c.ns === NS.DAV).map(c => c.local));
+  return names.some(n => WRITE_PRIVILEGES.has(n));
+}
+
+/** Präfix von UID und Dateiname aller Objekte, die AllPlan selbst anlegt. */
+export const ALLPLAN_PREFIX = 'allplan-';
+
+/**
+ * Gehört das Kalenderobjekt (laut Dateiname) AllPlan? Nur solche Objekte ändert oder löscht der Server –
+ * zusätzlich zur gespeicherten Zuordnung. Fremde Termine in Kalendern des Nutzers bleiben unberührt.
+ */
+export function isAllPlanHref(href: string): boolean {
+  let p: string;
+  try { p = new URL(href, 'https://x.invalid/').pathname; } catch { return false; }
+  let name = p.slice(p.lastIndexOf('/') + 1);
+  try { name = decodeURIComponent(name); } catch { return false; }
+  return name.startsWith(ALLPLAN_PREFIX) && name.endsWith('.ics') && !name.includes('/');
 }
 
 export function objectsFromMultistatus(responses: DavResponse[], baseUrl: string): CalObject[] {

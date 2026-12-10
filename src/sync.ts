@@ -621,8 +621,10 @@ export function appleSummaryText(r: AppleSummary): { err: boolean; text: string 
   }
   const parts: string[] = [];
   const n = (k: keyof AppleSummary, label: string) => { const v = r[k]; if (typeof v === 'number' && v > 0) parts.push(`${v} ${label}`); };
-  n('created', 'neu'); n('updated', 'geändert'); n('deleted', 'entfernt'); n('movedFromApple', 'in Apple verschoben'); n('externalEvents', 'Termine gelesen');
+  n('created', 'neu'); n('updated', 'geändert'); n('deleted', 'entfernt'); n('moved', 'in anderen Kalender verschoben'); n('movedFromApple', 'in Apple verschoben'); n('externalEvents', 'Termine gelesen');
   const prog = appleProgressText(r.progress);
   const more = (typeof r.pending === 'number' && r.pending > 0) || prog ? ' Der Rest folgt beim nächsten Abgleich.' : '';
-  return { err: false, text: `Abgleich fertig${parts.length ? `: ${parts.join(', ')}` : ''}.${more}` };
+  // Kalender, die das Schreiben abgelehnt haben (403): Hinweis aus der Zusammenfassung des Servers anzeigen
+  const denied = Array.isArray(r.warnings) ? (r.warnings as unknown[]).filter((w): w is string => typeof w === 'string' && w.includes('(403)')) : [];
+  return { err: false, text: `Abgleich fertig${parts.length ? `: ${parts.join(', ')}` : ''}.${more}${denied.length ? ` ${[...new Set(denied)].join(' ')}` : ''}` };
 }

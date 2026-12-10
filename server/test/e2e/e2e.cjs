@@ -330,7 +330,9 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await waitFor(async () => B.getByLabel('Mit Apple Kalender abgleichen').isChecked(), 'Apple-Status auf B aktualisiert', 10000);
     const item = B.locator('.item.ext', { hasText: 'Konzert' });
     await item.first().waitFor({ timeout: 10000 });
-    assert((await item.first().innerText()).includes('🍎'), 'kein 🍎');
+    // 🍎 nur mit Einstellung „Apple-Termine hervorheben“; sonst erkennbar an der Kalenderfarbe von „Privat“
+    const extStyle = (await item.first().getAttribute('style')) || '';
+    assert(/#1BADF8/i.test(extStyle) || (await item.first().innerText()).includes('🍎'), `Apple-Termin ohne Kalenderfarbe: ${extStyle}`);
     await shot(B, 'apple2-mac-woche-extern');
     await shot(A, 'apple2-iphone');
     const moved = d1.blocks.find(b => b.id === ext.blockId);
@@ -401,6 +403,107 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await pin.first().waitFor({ timeout: 10000 });
     await shot(B, 'apple4-mac-fixiert');
     return `${b.date} ${b.start}–${b.end} → ${newStart}–${newEnd}, locked`;
+  });
+
+  /** „Jetzt mit Apple abgleichen“ (ggf. mehrmals, falls das Anfragekontingent je Lauf nicht reicht), bis `done` gilt. */
+  async function appleSyncUntil(page, done, what) {
+    await tab(page, '⚙');
+    await waitFor(async () => {
+      if (await done()) return true;
+      const btn = page.getByRole('button', { name: 'Jetzt mit Apple abgleichen' });
+      if (await btn.isEnabled()) await btn.click();
+      await sleep(800);
+      await waitFor(async () => !(await page.getByRole('button', { name: 'Gleiche ab …' }).count()), 'Abgleich beendet', 30000);
+      return done();
+    }, what, 60000, 500);
+    await settled(page);
+  }
+  const today0 = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+  const sportFiles = async page => {
+    const d = await localData(page);
+    const sport = d.goals.find(g => g.title === 'Sport');
+    const in28 = new Date(Date.now() + 27 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+    return d.blocks.filter(b => b.source.id === sport.id && (b.status === 'planned' || b.status === 'done') && b.date >= today0() && b.date <= in28)
+      .map(b => `allplan-${b.id}.ics`);
+  };
+  const names = cal => new Set((cal?.objects ?? []).map(o => o.name));
+
+  await step('Apple 4b) Apple-Kalender „Arbeit“ für Ziel und neuen Termin: Auswahl, Schreiben, Farbe auf beiden Geräten', async () => {
+    await tab(A, 'Ziele');
+    await A.locator('ul.list li', { hasText: 'Sport' }).first().click();
+    const sel = A.getByLabel('Apple-Kalender');
+    await sel.waitFor({ timeout: 10000 });
+    const opts = (await sel.locator('option').allInnerTexts()).map(s => s.trim());
+    assert(opts.length === 3 && opts[0] === 'AllPlan (Standard)' && opts.includes('● Privat') && opts.includes('● Arbeit'), `Optionen: ${opts.join(' | ')}`);
+    await sel.selectOption({ label: '● Arbeit' });
+    await A.getByRole('button', { name: 'Speichern' }).click();
+    await tab(A, 'Termine');
+    const f = A.locator('form.form').first();
+    await f.getByLabel('Titel').fill('E2E-Kurs');
+    await f.getByLabel('Apple-Kalender').selectOption({ label: '● Arbeit' });
+    await f.getByRole('button', { name: 'Hinzufügen' }).click();
+    await settled(A);
+    const d = (await serverDoc()).data;
+    const arbeitId = d.appleCalendars.find(c => c.name === 'Arbeit').id;
+    assert(d.goals.find(g => g.title === 'Sport').appleCalendar === arbeitId, 'Zuweisung am Ziel fehlt auf dem Server');
+    const kurs = d.events.find(e => e.title === 'E2E-Kurs');
+    assert(kurs && kurs.appleCalendar === arbeitId, 'Zuweisung am Termin fehlt auf dem Server');
+    const kursFile = `allplan-ev-${kurs.id}-${kurs.date.replace(/-/g, '')}.ics`;
+    let files = [];
+    await appleSyncUntil(A, async () => {
+      files = await sportFiles(A);
+      const arbeit = names(await fakeCal('Arbeit'));
+      const allplan = names(await fakeCal('AllPlan'));
+      return files.length && files.every(n => arbeit.has(n) && !allplan.has(n)) && arbeit.has(kursFile);
+    }, 'Sport-Blöcke und Termin im Kalender „Arbeit“');
+    const obj = (await fakeCal('Arbeit')).objects.find(o => o.name === kursFile);
+    assert(obj.data.includes('SUMMARY:E2E-Kurs') && obj.data.includes('X-ALLPLAN-EVENT:'), 'Termin-ICS unvollständig');
+    // Mac: Blöcke und Termin in der Farbe von „Arbeit“ (#FF2968)
+    await syncNow(B);
+    const blk = B.locator('.item.block', { hasText: 'Sport' }).first();
+    await blk.waitFor({ timeout: 10000 });
+    assert(/#FF2968/i.test((await blk.getAttribute('style')) || ''), 'Sport-Block nicht in der Farbe von „Arbeit“');
+    const ev = B.locator('.item.event', { hasText: 'E2E-Kurs' }).first();
+    await ev.waitFor({ timeout: 10000 });
+    assert(/#FF2968/i.test((await ev.getAttribute('style')) || ''), 'Termin nicht in der Farbe von „Arbeit“');
+    await shot(B, 'apple7-mac-farbe-arbeit');
+    return `${files.length} Sport-Blöcke + 1 Termin in „Arbeit“`;
+  });
+
+  await step('Apple 4c) Kalender wechseln (→ „Privat“, wird gelesen): Termine ziehen um, keine Doppel, fremde Termine unberührt', async () => {
+    const konzert0 = (await fakeCal('Privat')).objects.find(o => o.name === 'konzert.ics');
+    await tab(A, 'Ziele');
+    await A.locator('ul.list li', { hasText: 'Sport' }).first().click();
+    await A.getByLabel('Apple-Kalender').selectOption({ label: '● Privat' });
+    await A.getByRole('button', { name: 'Speichern' }).click();
+    await settled(A);
+    let files = [];
+    await appleSyncUntil(A, async () => {
+      files = await sportFiles(A);
+      const privat = names(await fakeCal('Privat'));
+      const arbeit = names(await fakeCal('Arbeit'));
+      return files.length && files.every(n => privat.has(n) && !arbeit.has(n));
+    }, 'Sport-Blöcke nach „Privat“ verschoben');
+    // Noch ein Abgleich, damit „Privat“ (gelesen) neu ausgewertet ist
+    await appleSyncUntil(A, async () => true, 'Abgleich');
+    const d = await localData(A);
+    assert(!d.external.some(e => e.uid.startsWith('allplan-')), 'AllPlan-Termine als fremde Termine gelesen');
+    assert(d.external.some(e => e.title === 'Konzert'), 'fremder Termin fehlt');
+    const konzert1 = (await fakeCal('Privat')).objects.find(o => o.name === 'konzert.ics');
+    assert(konzert1 && konzert1.etag === konzert0.etag && konzert1.data === konzert0.data, 'fremder Termin wurde verändert');
+    // Kalenderfarbe „Privat“ im Block-Dialog (Mac)
+    await syncNow(B);
+    const blk = B.locator('.item.block', { hasText: 'Sport' }).first();
+    await blk.waitFor({ timeout: 10000 });
+    assert(/#1BADF8/i.test((await blk.getAttribute('style')) || ''), 'Sport-Block nicht in der Farbe von „Privat“');
+    await blk.click();
+    const badge = B.locator('.apple-cal-badge');
+    await badge.waitFor({ timeout: 5000 });
+    assert((await badge.innerText()).includes('Privat'), 'Kalender im Dialog fehlt');
+    await shot(B, 'apple8-mac-dialog');
+    await B.keyboard.press('Escape');
+    await B.locator('.overlay').first().click({ position: { x: 5, y: 5 } }).catch(() => {});
+    return `${files.length} Sport-Blöcke in „Privat“, ${d.external.length} fremde Termine`;
   });
 
   await step('Apple 5) ausgeschaltet: es passiert nichts', async () => {

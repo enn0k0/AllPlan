@@ -8,6 +8,7 @@ import type { Calendar } from './caldav/client';
 import { AppleSettings, DEFAULT_BUDGET, K, loadAppleSettings, runAppleSync, StoredStatus, SyncSummary } from './apple/sync';
 import { DEFAULT_PARSE_BUDGET } from './apple/read';
 import { isValidTimeZone } from './time';
+import { SERVER_OWNED_KEYS } from './types';
 
 export interface Env {
   DB: Db;
@@ -191,9 +192,11 @@ export function createApp(opts: { http?: HttpFn; now?: () => number } = {}) {
         if (cur.version !== base) return json({ error: 'Versionskonflikt', version: cur.version, data: cur.data }, 409);
         const data = { ...(body!.data as Record<string, unknown>) };
         if (name === PLANNER) {
-          // data.external gehört dem Server: immer die Server-Fassung behalten
-          if (cur.data?.external) data.external = cur.data.external;
-          else delete data.external;
+          // data.external und data.appleCalendars gehören dem Server: immer die Server-Fassung behalten
+          for (const k of SERVER_OWNED_KEYS) {
+            if (cur.data?.[k]) data[k] = cur.data[k];
+            else delete data[k];
+          }
         }
         const r = await saveDoc(env.DB, base, data, new Date(now()), name);
         if (!r.ok) return json({ error: 'Versionskonflikt', version: r.current.version, data: r.current.data }, 409);
@@ -227,6 +230,8 @@ export function createApp(opts: { http?: HttpFn; now?: () => number } = {}) {
               name: c.name,
               ...(c.color ? { color: c.color } : {}),
               read: sel.some(s => samePath(s, c.url)),
+              // Darf AllPlan dort Termine anlegen (Zuweisung an Ziele/Aufgaben/Termine)?
+              writable: c.writable !== false,
             })),
         });
       },

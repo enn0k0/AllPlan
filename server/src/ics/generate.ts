@@ -134,20 +134,63 @@ export const blockUid = (blockId: string) => `allplan-${String(blockId).replace(
  * und Komponenten des entfernten VEVENT, die beibehalten werden sollen.
  */
 export function blockToIcs(data: Data, b: Block, tz: string, opts: { now?: number; extras?: string[] } = {}): BlockIcs {
-  const x = effectiveExtras(data, b);
-  const title = blockTitle(data, b);
+  return vcalendar(
+    { uid: blockUid(b.id), title: blockTitle(data, b), date: b.date, start: b.start, end: b.end, x: effectiveExtras(data, b), marker: `X-ALLPLAN-BLOCK:${escapeText(b.id)}` },
+    tz, opts,
+  );
+}
+
+/** UID eines Vorkommens eines festen Termins: „allplan-ev-<Termin-ID>-<YYYYMMDD>“ (stabil je Termin und Tag). */
+export const eventUid = (eventId: string, date: string) =>
+  `allplan-ev-${String(eventId).replace(/[\x00-\x1f\x7f]/g, '')}-${date.replace(/-/g, '')}`;
+
+/** Wirksame Zusatzangaben eines festen Termins; Erinnerungen notfalls aus settings.defaultAlarms (wie in der App). */
+export function eventExtras(data: Data, ev: Source): CalendarExtras {
+  const out: CalendarExtras = {};
+  for (const k of ['location', 'notes', 'url'] as const) {
+    const v = typeof ev[k] === 'string' ? (ev[k] as string).trim() : '';
+    if (v) out[k] = v;
+  }
+  const alarms = cleanAlarms(ev.alarms) ?? cleanAlarms(data.settings?.defaultAlarms);
+  if (alarms !== undefined) out.alarms = alarms;
+  return out;
+}
+
+/** VCALENDAR für ein Vorkommen eines festen Termins (Richtung nur AllPlan → Apple). */
+export function eventToIcs(
+  data: Data, ev: Source, occ: { date: string; start: number; end: number }, tz: string, opts: { now?: number; extras?: string[] } = {},
+): BlockIcs {
+  return vcalendar(
+    { uid: eventUid(ev.id, occ.date), title: ev.title, date: occ.date, start: occ.start, end: occ.end, x: eventExtras(data, ev), marker: `X-ALLPLAN-EVENT:${escapeText(ev.id)}` },
+    tz, opts,
+  );
+}
+
+interface IcsInput {
+  uid: string;
+  title: string;
+  date: string;
+  start: number;
+  end: number;
+  x: CalendarExtras;
+  /** Kennzeichnung als AllPlan-Objekt, z. B. X-ALLPLAN-BLOCK:<id>. */
+  marker: string;
+}
+
+function vcalendar(inp: IcsInput, tz: string, opts: { now?: number; extras?: string[] }): BlockIcs {
+  const { x, title } = inp;
   const ev: string[] = [
     'BEGIN:VEVENT',
-    `UID:${blockUid(b.id)}`,
+    `UID:${inp.uid}`,
     '@@DTSTAMP@@',
-    dateTimeLine('DTSTART', b.date, b.start, tz),
-    dateTimeLine('DTEND', b.date, Math.max(b.end, b.start + 1), tz),
+    dateTimeLine('DTSTART', inp.date, inp.start, tz),
+    dateTimeLine('DTEND', inp.date, Math.max(inp.end, inp.start + 1), tz),
     `SUMMARY:${escapeText(title)}`,
   ];
   if (x.location) ev.push(`LOCATION:${escapeText(x.location)}`);
   if (x.notes) ev.push(`DESCRIPTION:${escapeText(x.notes)}`);
   if (x.url) ev.push(`URL:${x.url.replace(/[\x00-\x1f\x7f]/g, '')}`);
-  ev.push(`X-ALLPLAN-BLOCK:${escapeText(b.id)}`);
+  ev.push(inp.marker);
   ev.push(...(opts.extras ?? []));
   for (const m of x.alarms ?? []) {
     ev.push('BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:${m === 0 ? 'PT0M' : `-PT${m}M`}`, `DESCRIPTION:${escapeText(title)}`, 'END:VALARM');
@@ -171,7 +214,7 @@ export function blockToIcs(data: Data, b: Block, tz: string, opts: { now?: numbe
 /** Eigenschaften, die der Server selbst verwaltet; alles andere wird als „fremd“ beibehalten. */
 const MANAGED = new Set([
   'UID', 'DTSTAMP', 'DTSTART', 'DTEND', 'DURATION', 'SUMMARY', 'LOCATION', 'DESCRIPTION', 'URL',
-  'X-ALLPLAN-BLOCK', 'RRULE', 'RDATE', 'EXDATE', 'RECURRENCE-ID', 'SEQUENCE', 'LAST-MODIFIED',
+  'X-ALLPLAN-BLOCK', 'X-ALLPLAN-EVENT', 'RRULE', 'RDATE', 'EXDATE', 'RECURRENCE-ID', 'SEQUENCE', 'LAST-MODIFIED',
 ]);
 
 function serialize(c: Component): string[] {
