@@ -240,7 +240,7 @@ describe('Apple-Routen', () => {
     expect(s1.lastSync).toBe('2026-12-09T09:00:00.000Z');
     // Weder „AllPlan“ noch Kalender ohne VEVENT („Erinnerungen“)
     expect(s1.calendars.map(c => c.name).sort()).toEqual(['Arbeit', 'Privat']);
-    expect(s1.calendars.find(c => c.name === 'Privat')).toEqual({ id: expect.stringContaining('/home/'), name: 'Privat', color: '#1BADF8', read: false });
+    expect(s1.calendars.find(c => c.name === 'Privat')).toEqual({ id: expect.stringContaining('/home/'), name: 'Privat', color: '#1BADF8', read: false, writable: true });
 
     const privat = s1.calendars.find(c => c.name === 'Privat')!.id;
     const sel = await getJson('POST', '/api/apple/settings', { token, body: { read: [privat] } });

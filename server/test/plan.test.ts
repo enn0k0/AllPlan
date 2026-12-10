@@ -43,11 +43,11 @@ describe('Diff fürs Schreiben', () => {
       blk('skip', '2026-12-13', 600, 660, 'skipped'), // übersprungen → löschen
     ]);
     const desired = await buildDesired(d, TODAY, TZ, new Map());
-    const hashOf = (id: string) => desired.find(x => x.block.id === id)!.hash;
+    const hashOf = (id: string) => desired.find(x => x.key === id)!.hash;
     const maps = [mapping('gleich', hashOf('gleich')), mapping('anders', 'veraltet'), mapping('alt'), mapping('skip'), mapping('entfernt')];
     const plan = diffWrite(desired, maps, d, TODAY);
-    expect(plan.create.map(x => x.block.id)).toEqual(['neu']);
-    expect(plan.update.map(x => x.desired.block.id)).toEqual(['anders']);
+    expect(plan.create.map(x => x.key)).toEqual(['neu']);
+    expect(plan.update.map(x => x.desired.key)).toEqual(['anders']);
     expect(plan.remove.map(m => m.blockId)).toEqual(['skip', 'entfernt']);
     expect(plan.forget.map(m => m.blockId)).toEqual(['alt']);
   });

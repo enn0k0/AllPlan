@@ -1,14 +1,16 @@
 /**
- * Reine Logik des Apple-Abgleichs (ohne Netzwerk/DB): welche Blöcke geschrieben werden, Diff gegen die
- * gespeicherte Zuordnung und die Rückrichtung (Änderungen aus Apple Kalender in Blöcke übernehmen).
+ * Reine Logik des Apple-Abgleichs (ohne Netzwerk/DB): welche Blöcke und festen Termine in welchen Kalender
+ * geschrieben werden, Diff gegen die gespeicherte Zuordnung und die Rückrichtung (Änderungen aus Apple Kalender
+ * in Blöcke übernehmen; feste Termine nur in Richtung AllPlan → Apple).
  */
-import type { Block, CalendarExtras, Data } from '../types';
-import { addDays, toDateMin, wallToUtc, weekStartOf } from '../time';
-import { blockTitle, blockToIcs, effectiveExtras } from '../ics/generate';
+import type { Block, CalendarExtras, Data, Source } from '../types';
+import { addDays, toDateMin, wallToUtc, weekdayOf, weekStartOf } from '../time';
+import { blockTitle, blockToIcs, blockUid, effectiveExtras, eventExtras, eventToIcs, eventUid, sourceOf } from '../ics/generate';
 import { alarmMinutesOf, eventInfo, eventTimes } from '../ics/events';
 import { findComponents, parseIcs } from '../ics/parse';
 import { foreignLines } from '../ics/generate';
 import { toHex } from '../auth';
+import { type Calendar, isAllPlanHref, samePath } from '../caldav/client';
 
 export const WRITE_PAST_DAYS = 7;
 export const WRITE_FUTURE_DAYS = 28;
@@ -16,6 +18,7 @@ export const READ_PAST_DAYS = 7;
 export const READ_FUTURE_DAYS = 56;
 
 export interface Mapping {
+  /** Schlüssel des Eintrags: Block-ID oder `eventKey(Termin-ID, Datum)` (Spalte block_id). */
   blockId: string;
   href: string;
   etag: string | null;
@@ -23,14 +26,63 @@ export interface Mapping {
   extras: string[];
   /** Fingerabdruck der Eingaben beim letzten Schreiben/Prüfen (siehe `blockInput`). */
   input?: string | null;
+  /** Kalender, in dem das Objekt liegt; null/undefined = Kalender „AllPlan“. */
+  calendar?: string | null;
+}
+
+/** Ein Vorkommen eines festen Termins im Schreibfenster (Ausnahmen bereits angewendet). */
+export interface EventOccurrence {
+  event: Source;
+  date: string;
+  start: number;
+  end: number;
 }
 
 export interface Desired {
-  block: Block;
-  /** Leer, wenn der Block unverändert ist (Fingerabdruck gleich) – dann wird er auch nicht geschrieben. */
+  /** Schlüssel wie Mapping.blockId. */
+  key: string;
+  /** UID und Dateiname (ohne .ics) des Kalenderobjekts. */
+  uid: string;
+  block?: Block;
+  occ?: EventOccurrence;
+  /** Zielkalender; null = Kalender „AllPlan“. */
+  calendar: string | null;
+  /** Leer, wenn der Eintrag unverändert ist (Fingerabdruck gleich) – dann wird er auch nicht geschrieben. */
   ics: string;
   hash: string;
   input: string;
+}
+
+/** Schlüssel eines Termin-Vorkommens. „:“ und „@“ kommen in Block-IDs nicht vor (BLOCK_ID_RE) → keine Kollision. */
+export const eventKey = (eventId: string, date: string) => `event:${eventId}@${date}`;
+export const isEventKey = (k: string) => k.startsWith('event:');
+export function parseEventKey(k: string): { id: string; date: string } | null {
+  const m = /^event:(.+)@(\d{4}-\d{2}-\d{2})$/.exec(k);
+  return m ? { id: m[1], date: m[2] } : null;
+}
+
+/** Gleicher Kalender? null/undefined steht für „AllPlan“. */
+export function sameCalendar(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return samePath(a, b);
+}
+
+/** Kalender, in die AllPlan schreiben darf (außer „AllPlan“ selbst). */
+export interface WriteTargets {
+  allplanUrl: string;
+  /** Beschreibbare Kalender des Nutzers (VEVENT, nicht nur lesend, nicht zuletzt mit 403 abgelehnt). */
+  writable: Calendar[];
+}
+
+/**
+ * Zielkalender für eine Zuweisung (`appleCalendar` an Ziel/Aufgabe/Termin): die kanonische URL eines
+ * beschreibbaren Kalenders, sonst null (= „AllPlan“) – auch wenn der Kalender nicht mehr existiert oder nicht
+ * beschreibbar ist.
+ */
+export function resolveCalendar(assigned: unknown, t: WriteTargets | undefined): string | null {
+  if (!t || typeof assigned !== 'string' || !assigned || assigned.length > 1000) return null;
+  if (sameCalendar(assigned, t.allplanUrl)) return null;
+  return t.writable.find(c => samePath(c.url, assigned))?.url ?? null;
 }
 
 export const writeWindow = (today: string) => ({ from: addDays(today, -WRITE_PAST_DAYS), to: addDays(today, WRITE_FUTURE_DAYS) });
@@ -90,17 +142,92 @@ export function blockInput(data: Data, b: Block, tz: string, extras: string[] | 
   return quickHash(JSON.stringify([GENERATOR_VERSION, tz, b, blockTitle(data, b), effectiveExtras(data, b), extras ?? []]));
 }
 
-export async function buildDesired(data: Data, today: string, tz: string, mappings: Map<string, Mapping>, now = Date.now()): Promise<Desired[]> {
-  const out: Desired[] = [];
-  for (const b of blocksToWrite(data, today)) {
-    const m = mappings.get(b.id);
-    const input = blockInput(data, b, tz, m?.extras);
-    if (m && m.input === input) {
-      out.push({ block: b, ics: '', hash: m.hash, input });
+const MAX_OCCURRENCES_PER_EVENT = 64;
+
+/**
+ * Nur wohlgeformte feste Termine werden geschrieben (Daten vom Client → ICS-Zeilen und Dateinamen in iCloud).
+ * Über Mitternacht gehende Termine gibt es in der App nicht (end ≤ 1440).
+ */
+export function isWritableEvent(e: Source): boolean {
+  return (
+    !!e && typeof e === 'object' &&
+    typeof e.id === 'string' && BLOCK_ID_RE.test(e.id) &&
+    typeof e.title === 'string' &&
+    Number.isInteger(e.start) && Number.isInteger(e.end) &&
+    (e.start as number) >= 0 && (e.end as number) <= 1440 && (e.end as number) > (e.start as number) &&
+    (typeof e.date === 'string' ? DATE_RE.test(e.date) : Array.isArray(e.weekdays))
+  );
+}
+
+const validTimes = (o: unknown): o is { start: number; end: number } => {
+  const x = o as { start?: unknown; end?: unknown } | null;
+  return !!x && Number.isInteger(x.start) && Number.isInteger(x.end) &&
+    (x.start as number) >= 0 && (x.end as number) <= 1440 && (x.end as number) > (x.start as number);
+};
+
+/**
+ * Vorkommen der festen Termine im Schreibfenster – wie `eventsOn` in der App: einmalig am Datum, wöchentlich an
+ * den Wochentagen (0 = Mo) ohne `skipDates`, mit Uhrzeit aus `overrides`. Abwesenheiten spielen keine Rolle.
+ */
+export function eventOccurrences(data: Data, today: string): EventOccurrence[] {
+  const w = writeWindow(today);
+  const out: EventOccurrence[] = [];
+  for (const e of Array.isArray(data.events) ? data.events : []) {
+    if (!isWritableEvent(e)) continue;
+    if (typeof e.date === 'string') {
+      if (e.date >= w.from && e.date <= w.to) out.push({ event: e, date: e.date, start: e.start as number, end: e.end as number });
       continue;
     }
-    const { ics, stable } = blockToIcs(data, b, tz, { now, extras: m?.extras });
-    out.push({ block: b, ics, hash: await hashText(stable), input });
+    const wd = new Set((e.weekdays as unknown[]).filter((x): x is number => Number.isInteger(x)));
+    const skip = Array.isArray(e.skipDates) ? new Set(e.skipDates as unknown[]) : new Set<unknown>();
+    const ov = e.overrides && typeof e.overrides === 'object' ? (e.overrides as Record<string, unknown>) : {};
+    let n = 0;
+    for (let d = w.from; d <= w.to && n < MAX_OCCURRENCES_PER_EVENT; d = addDays(d, 1)) {
+      if (!wd.has(weekdayOf(d)) || skip.has(d)) continue;
+      const o = Object.prototype.hasOwnProperty.call(ov, d) ? ov[d] : undefined;
+      const t = validTimes(o) ? o : { start: e.start as number, end: e.end as number };
+      out.push({ event: e, date: d, start: t.start, end: t.end });
+      n++;
+    }
+  }
+  return out;
+}
+
+/** Fingerabdruck aller Eingaben von `eventToIcs` (wie `blockInput`). */
+export function eventInput(data: Data, o: EventOccurrence, tz: string, extras: string[] | undefined): string {
+  return quickHash(JSON.stringify([GENERATOR_VERSION, 'ev', tz, o.event.id, o.event.title, o.date, o.start, o.end, eventExtras(data, o.event), extras ?? []]));
+}
+
+/**
+ * Soll-Zustand aller zu schreibenden Einträge (Blöcke und Vorkommen fester Termine) samt Zielkalender.
+ * ICS wird nur erzeugt, wenn sich die Eingaben geändert haben oder der Eintrag den Kalender wechselt.
+ * `targets` fehlt → alles in „AllPlan“ (wie bisher).
+ */
+export async function buildDesired(
+  data: Data, today: string, tz: string, mappings: Map<string, Mapping>, now = Date.now(), targets?: WriteTargets,
+): Promise<Desired[]> {
+  const out: Desired[] = [];
+  const add = async (key: string, uid: string, calendar: string | null, input: string, m: Mapping | undefined,
+    gen: () => { stable: string; ics: string }, extra: Pick<Desired, 'block' | 'occ'>) => {
+    if (m && m.input === input && sameCalendar(m.calendar, calendar) && isAllPlanHref(m.href)) {
+      out.push({ key, uid, calendar, ics: '', hash: m.hash, input, ...extra });
+      return;
+    }
+    const { ics, stable } = gen();
+    out.push({ key, uid, calendar, ics, hash: await hashText(stable), input, ...extra });
+  };
+  for (const b of blocksToWrite(data, today)) {
+    const m = mappings.get(b.id);
+    const cal = resolveCalendar(sourceOf(data, b)?.appleCalendar, targets);
+    await add(b.id, blockUid(b.id), cal, blockInput(data, b, tz, m?.extras), m,
+      () => blockToIcs(data, b, tz, { now, extras: m?.extras }), { block: b });
+  }
+  for (const o of eventOccurrences(data, today)) {
+    const key = eventKey(o.event.id, o.date);
+    const m = mappings.get(key);
+    const cal = resolveCalendar(o.event.appleCalendar, targets);
+    await add(key, eventUid(o.event.id, o.date), cal, eventInput(data, o, tz, m?.extras), m,
+      () => eventToIcs(data, o.event, o, tz, { now, extras: m?.extras }), { occ: o });
   }
   return out;
 }
@@ -108,24 +235,43 @@ export async function buildDesired(data: Data, today: string, tz: string, mappin
 export interface WritePlan {
   create: Desired[];
   update: Array<{ desired: Desired; mapping: Mapping }>;
+  /** Kalender gewechselt: im alten Kalender löschen, im neuen anlegen. */
+  move: Array<{ desired: Desired; mapping: Mapping }>;
   /** Im Kalender löschen (Block entfernt, übersprungen, verpasst oder aus dem Fenster in die Zukunft verschoben). */
   remove: Mapping[];
-  /** Nur die Zuordnung vergessen: Block liegt inzwischen vor dem Fenster und bleibt als Verlauf im Kalender. */
+  /**
+   * Nur die Zuordnung vergessen: Eintrag liegt inzwischen vor dem Fenster und bleibt als Verlauf im Kalender –
+   * oder die Zuordnung zeigt (unerwartet) nicht auf ein AllPlan-Objekt; dann wird dort nie etwas geändert.
+   */
   forget: Mapping[];
 }
 
 export function diffWrite(desired: Desired[], mappings: Mapping[], data: Data, today: string): WritePlan {
   const byId = new Map(mappings.map(m => [m.blockId, m]));
-  const want = new Set(desired.map(d => d.block.id));
-  const plan: WritePlan = { create: [], update: [], remove: [], forget: [] };
+  const want = new Set(desired.map(d => d.key));
+  const plan: WritePlan = { create: [], update: [], move: [], remove: [], forget: [] };
+  const foreign = new Set<string>();
   for (const d of desired) {
-    const m = byId.get(d.block.id);
+    const m = byId.get(d.key);
     if (!m) plan.create.push(d);
+    else if (!isAllPlanHref(m.href)) {
+      // Sicherheitsnetz: nie ein Objekt ändern, das nicht von AllPlan stammt – Zuordnung vergessen, neu anlegen
+      foreign.add(m.blockId);
+      plan.forget.push(m);
+      plan.create.push(d);
+    } else if (!sameCalendar(m.calendar, d.calendar)) plan.move.push({ desired: d, mapping: m });
     else if (m.hash !== d.hash) plan.update.push({ desired: d, mapping: m });
   }
   const from = writeWindow(today).from;
   for (const m of mappings) {
-    if (want.has(m.blockId)) continue;
+    if (want.has(m.blockId) || foreign.has(m.blockId)) continue;
+    if (!isAllPlanHref(m.href)) { plan.forget.push(m); continue; }
+    const ev = parseEventKey(m.blockId);
+    if (ev) {
+      if (ev.date < from) plan.forget.push(m);
+      else plan.remove.push(m);
+      continue;
+    }
     const b = data.blocks.find(x => x.id === m.blockId);
     if (b && b.date < from && (b.status === 'planned' || b.status === 'done')) plan.forget.push(m);
     else plan.remove.push(m);
@@ -168,6 +314,13 @@ export function reverse(
   const res: ReverseResult = { patches: new Map(), updated: [], removed: [], moved: 0, deleted: 0, extrasTaken: 0 };
   for (const m of mappings) {
     const r = remote.find(x => samePath(x.href, m.href));
+    if (isEventKey(m.blockId)) {
+      // Feste Termine: nur AllPlan → Apple. Gelöscht → Zuordnung weg (wird neu angelegt); geändert → neuen ETag
+      // merken und den Hash verwerfen, damit der nächste Schreibschritt die AllPlan-Fassung wiederherstellt.
+      if (!r || r.status === 404 || r.status === 410) res.removed.push(m);
+      else if (r.status >= 200 && r.status < 300 && r.etag && r.etag !== m.etag) res.updated.push({ ...m, etag: r.etag, hash: '', input: null });
+      continue;
+    }
     const block = data.blocks.find(b => b.id === m.blockId);
     if (!r || r.status === 404 || r.status === 410) {
       res.removed.push(m);
