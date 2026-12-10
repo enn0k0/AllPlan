@@ -2,6 +2,7 @@ import { useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent
 import { absenceOn, activeEvents, externalOn, titleOf } from './scheduler';
 import { resolveExtras } from './extras';
 import { minToHm, Now } from './time';
+import { displayColor } from './theme';
 import { Block, Data, ExternalEvent, FixedEvent, TASK_COLOR } from './types';
 import { EntryIcon, entryIcons, recurringExternal } from './entryIcon';
 import { blockCalendarColor, eventCalendarColor, safeHex } from './appleCalendars';
@@ -86,8 +87,11 @@ function layout(items: Item[]) {
   return items;
 }
 
-export const colorOf = (data: Data, b: Block) =>
-  (b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color : TASK_COLOR) ?? TASK_COLOR;
+export const colorOf = (data: Data, b: Block) => {
+  const c = b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color : undefined;
+  // Ziel-Farbe ggf. auf das aktive Farbprofil abgebildet (Einstellung „Eintragsfarben an Profil anpassen“)
+  return c ? displayColor(data.settings, c) : TASK_COLOR;
+};
 
 /** Farbe eines Apple-Termins (Kalenderfarbe; nur echte Hex-Farben gelangen in CSS). */
 export const externalColor = (_data: Data, x: ExternalEvent) => safeHex(x.color) ?? 'var(--event)';

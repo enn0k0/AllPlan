@@ -1,6 +1,7 @@
 import { Data, Settings } from './types';
 import { addDays, nowInfo, uid } from './time';
 import { archiveOld } from './archive';
+import { normalizeAppearance } from './theme';
 
 const KEY = 'allplan:v1';
 
@@ -26,11 +27,15 @@ const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
   1: d => ({ ...d, version: 2, history: Array.isArray(d.history) ? d.history : [], external: Array.isArray(d.external) ? d.external : [] }),
 };
 
-export const defaultSettings: Settings = { dayStart: 7 * 60, dayEnd: 22 * 60, buffer: 15, maxPerDay: 300, defaultAlarms: [10], freeDays: [], highlightApple: false };
+export const defaultSettings: Settings = {
+  dayStart: 7 * 60, dayEnd: 22 * 60, buffer: 15, maxPerDay: 300, defaultAlarms: [10], freeDays: [], highlightApple: false,
+  // Darstellung (theme.ts): System folgen, Profil „Ozean“, gespeicherte Ziel-Farben unverändert
+  theme: 'auto', colorProfile: 'ozean', customProfiles: [], remapColors: false,
+};
 
 export const emptyData = (): Data => ({
   version: CURRENT_VERSION, events: [], goals: [], tasks: [], blocks: [], absences: [], history: [], external: [],
-  settings: { ...defaultSettings, freeDays: [], defaultAlarms: [...defaultSettings.defaultAlarms] },
+  settings: { ...defaultSettings, freeDays: [], defaultAlarms: [...defaultSettings.defaultAlarms], customProfiles: [] },
 });
 
 /** Gültige Erinnerungszeiten: Minuten ≥ 0, ganzzahlig, eindeutig, aufsteigend. */
@@ -81,6 +86,10 @@ export function normalize(d: Partial<Data>): Data {
   const settings = { ...defaultSettings, ...(rest as Partial<Settings>), defaultAlarms: standardAlarms(raw) };
   if (!Array.isArray(settings.freeDays)) settings.freeDays = [];
   settings.highlightApple = settings.highlightApple === true;
+  // Erscheinungsbild und Farbprofile: nur gültige Werte, Farben nur „#RRGGBB“ (sie landen in CSS)
+  const look = normalizeAppearance(raw);
+  Object.assign(settings, look);
+  if (!look.accent) delete settings.accent;
   return {
     ...e, ...d, version: CURRENT_VERSION, settings,
     events: arr(d.events), goals: arr(d.goals), tasks: arr(d.tasks), blocks: arr(d.blocks),

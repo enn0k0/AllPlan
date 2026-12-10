@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { analyze, replan } from './scheduler';
 import { loadData, saveData } from './store';
 import { addDays, minToHm, nowInfo, weekStartOf } from './time';
@@ -13,7 +13,8 @@ import { MonthView } from './MonthView';
 import { YearView } from './YearView';
 import { WeekStrip } from './WeekStrip';
 import { addMonths, makeSummarizer, monthStartOf } from './calgrid';
-import { PHONE_LANDSCAPE, useMedia, WIDE } from './media';
+import { PHONE_LANDSCAPE, SYSTEM_DARK, useMedia, WIDE } from './media';
+import { applyTheme } from './theme';
 import { CreateDialog } from './CreateDialog';
 import { EventDialog } from './EventDialog';
 import { EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
@@ -61,6 +62,11 @@ export default function App() {
   dataRef.current = data;
 
   useEffect(() => saveData(data), [data]);
+
+  // Erscheinungsbild und Farbprofil sofort anwenden (vor dem Zeichnen; auch beim Wechsel des System-Modus)
+  const systemDark = useMedia(SYSTEM_DARK);
+  const st = data.settings;
+  useLayoutEffect(() => applyTheme(st, systemDark), [st, systemDark]);
 
   const plan = useCallback((d: Data) => { const n = nowInfo(); return replan(archiveOld(d, n.date), [weekStartOf(n.date), ws], n); }, [ws]);
   // Nutzeränderungen laufen über `update` und landen im Rückgängig-Verlauf (der Timer unten nicht)

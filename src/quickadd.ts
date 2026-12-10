@@ -1,4 +1,5 @@
-import { Absence, COLORS, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
+import { paletteOf } from './theme';
+import { Absence, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, toISODate, uid, weekdayOf, WEEKDAYS } from './time';
 import { urlaubLabel } from './scheduler';
 
@@ -338,10 +339,10 @@ function daysLabel(days: number[]) {
   return d.map(x => WEEKDAYS[x]).join(', ');
 }
 
-/** Übernimmt ein Ergebnis in die Daten. Ziele bekommen reihum eine Farbe aus COLORS. */
+/** Übernimmt ein Ergebnis in die Daten. Ziele bekommen reihum eine Farbe aus der Palette des aktiven Farbprofils. */
 export function applyQuick(d: Data, r: QuickResult, id: string = uid()): Data {
   if (r.kind === 'event') return { ...d, events: [...d.events, { ...r.item, id }] };
   if (r.kind === 'absence') return { ...d, absences: [...(d.absences ?? []), { ...r.item, id }] };
-  if (r.kind === 'goal') return { ...d, goals: [...d.goals, { ...r.item, id, color: COLORS[d.goals.length % COLORS.length] }] };
+  if (r.kind === 'goal') { const pal = paletteOf(d.settings); return { ...d, goals: [...d.goals, { ...r.item, id, color: pal[d.goals.length % pal.length] }] }; }
   return { ...d, tasks: [...d.tasks, { ...r.item, id }] };
 }

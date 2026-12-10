@@ -4,9 +4,11 @@ import { cleanExtras } from './extras';
 import { AlarmPicker, DetailsSection } from './Details';
 import { exceptionsOf, resetOccurrence } from './exceptions';
 import { fmtDay, fmtDuration, hmToMin, minToHm, uid, WEEKDAYS } from './time';
-import { COLORS, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
+import { Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
 import { AppleCalendarField } from './appleCalendars';
 import type { AppleCalendarInfo } from './types';
+import { displayColor, paletteOf } from './theme';
+import { AppearanceSettings } from './Appearance';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -34,7 +36,9 @@ function upsert<T extends { id: string }>(list: T[], item: T) {
 /* ---------------- Ziele ---------------- */
 
 export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Update; appleCals?: AppleCalendarInfo[] }) {
-  const blank = (): Goal => ({ id: uid(), title: '', kind: 'sessions', target: 3, sessionMinutes: 60, window: 'any', days: [0, 1, 2, 3, 4, 5, 6], color: COLORS[data.goals.length % COLORS.length] });
+  // Farben aus dem aktiven Farbprofil
+  const palette = paletteOf(data.settings);
+  const blank = (): Goal => ({ id: uid(), title: '', kind: 'sessions', target: 3, sessionMinutes: 60, window: 'any', days: [0, 1, 2, 3, 4, 5, 6], color: palette[data.goals.length % palette.length] });
   const [g, setG] = useState<Goal>(blank);
   const set = (p: Partial<Goal>) => setG({ ...g, ...p });
   const editing = data.goals.some(x => x.id === g.id);
@@ -66,7 +70,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
       <ul className="list">
         {data.goals.map(x => (
           <li key={x.id} onClick={() => setG(x)} className={x.id === g.id ? 'sel' : ''}>
-            <i style={{ background: x.color }} />
+            <i style={{ background: displayColor(data.settings, x.color) }} />
             <span>{x.title}</span>
             <span className="muted">{x.kind === 'daily' ? `täglich ${x.sessionMinutes} min` : x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {WINDOW_LABEL[x.window]}</span>
           </li>
@@ -106,7 +110,10 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
         {check('Nie an aufeinanderfolgenden Tagen', g.noConsecutive, noConsecutive => set({ noConsecutive }))}
         {!daily && check('Verpasstes der Vorwoche übertragen', g.carryOver, carryOver => set({ carryOver }))}
         <Field label="Farbe">
-          <div className="colors">{COLORS.map(c => <button type="button" key={c} style={{ background: c }} className={c === g.color ? 'on' : ''} onClick={() => set({ color: c })} />)}</div>
+          <div className="colors">{(shown => [...(palette.includes(shown) ? [] : [shown]), ...palette])(displayColor(data.settings, g.color)).map(c => (
+            <button type="button" key={c} style={{ background: c }} className={c === displayColor(data.settings, g.color) ? 'on' : ''}
+              aria-label={`Farbe ${c}`} aria-pressed={c === displayColor(data.settings, g.color)} onClick={() => set({ color: c })} />
+          ))}</div>
         </Field>
         <AppleCalendarField calendars={appleCals} value={g.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
         <DetailsSection key={g.id} value={g} onChange={set} />
@@ -304,6 +311,7 @@ export function SettingsPanel({ data, update }: { data: Data; update: Update }) 
         in der App und als Erinnerung in Apple Kalender. Mehrere Zeiten möglich; „keine“ schaltet sie ab.</p>
       <Field label="Freie Tage (keine Ziele und Aufgaben)"><DayPicker value={s.freeDays ?? []} onChange={freeDays => set({ freeDays })} /></Field>
       <h3>Darstellung</h3>
+      <AppearanceSettings settings={s} update={update} />
       <label className="abs-check">
         <input type="checkbox" checked={!!s.highlightApple} onChange={e => set({ highlightApple: e.target.checked })} />Apple-Termine hervorheben
       </label>
