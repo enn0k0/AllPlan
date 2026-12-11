@@ -69,6 +69,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,png,svg,ico,webmanifest}'],
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
+        // Web Push: Handler für push/notificationclick (public/push-sw.js) im generierten Service Worker
+        importScripts: ['push-sw.js'],
       },
     }),
   ],

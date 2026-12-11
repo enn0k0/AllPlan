@@ -28,6 +28,9 @@ import { GearIcon, ManageIcon, PlusIcon, UndoIcon } from './icons';
 import { isAtToday, nextFullHour, todayTarget } from './today';
 import { H } from './DayColumn';
 import { Popup } from './Popup';
+import { NotificationsPanel } from './Notifications';
+import { channelOf, DeepLink, parseDeepLink, stripDeepLink } from './notify';
+import { readLocalPush, refreshSubscription } from './push';
 
 /** Reiter im Sheet „Verwalten“ (Symbol mit Liste in der Kopfzeile) */
 type Tab = 'assistant' | 'goals' | 'tasks' | 'events' | 'absences';
@@ -156,13 +159,36 @@ export default function App() {
       for (const it of dueReminders(d, n, notified.current)) {
         const msg = `${it.title} ${it.date === n.date ? '' : 'morgen '}um ${minToHm(it.start)}`;
         setToast(msg);
-        if (notifySupport() === 'granted') new Notification('AllPlan', { body: msg });
+        // Kommt die Erinnerung schon per Push auf dieses Gerät, keine zweite Systemmitteilung
+        const viaPush = !!readLocalPush() && channelOf(d.settings.notify) !== 'apple';
+        if (notifySupport() === 'granted' && !viaPush) new Notification('AllPlan', { body: msg });
       }
     };
     tick();
     const h = setInterval(tick, 30_000);
     return () => clearInterval(h);
   }, [plan]);
+
+  // Antippen einer Push-Mitteilung: Tag öffnen und Block/Termin auswählen (?day=…&block=…, oder Nachricht des
+  // Service Workers, wenn die App schon offen ist)
+  const openLink = useCallback((l: DeepLink | null) => {
+    if (!l) return;
+    setSheet(null);
+    openDay(l.date);
+    const d = dataRef.current;
+    if (l.block && d.blocks.some(b => b.id === l.block)) select({ kind: 'block', id: l.block });
+    else if (l.event && d.events.some(e => e.id === l.event)) select({ kind: 'event', id: l.event, date: l.date });
+  }, [openDay, select]);
+  useEffect(() => {
+    const l = parseDeepLink(new URLSearchParams(window.location.search));
+    if (l) { openLink(l); history.replaceState(history.state, '', stripDeepLink(window.location.href)); }
+    if (!('serviceWorker' in navigator)) return;
+    const onMsg = (e: MessageEvent) => { if (e.data?.type === 'allplan-open') openLink(parseDeepLink(e.data)); };
+    navigator.serviceWorker.addEventListener('message', onMsg);
+    return () => navigator.serviceWorker.removeEventListener('message', onMsg);
+  }, [openLink]);
+  // Erneuertes Push-Abonnement (neuer endpoint) beim Server nachtragen
+  useEffect(() => { if (loggedIn) void refreshSubscription(sync).catch(() => undefined); }, [loggedIn, sync]);
 
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t); }, [toast]);
 
@@ -236,6 +262,7 @@ export default function App() {
       {sheet?.kind === 'settings' && (
         <Sheet title="Einstellungen" onClose={closeSheet}>
           <AccountPanel client={sync} />
+          <NotificationsPanel data={data} update={update} client={sync} />
           <SettingsPanel data={data} update={update} />
         </Sheet>
       )}

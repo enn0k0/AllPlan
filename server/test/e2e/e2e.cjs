@@ -7,6 +7,7 @@
  *   WORKER2_URL    Worker ohne Apple-Secrets, Standard http://127.0.0.1:8788 (leer = Schritt f überspringen)
  *   FAKE_URL       Nachgebautes iCloud (Einstieg), Standard http://127.0.0.1:8790
  *   APP_PASSWORD   Passwort beider Worker, Standard e2e-geheim
+ *   PUSH_PORT      Port des nachgebauten Push-Dienstes (Standard 8792; der Worker braucht PUSH_ALLOW_LOOPBACK=1 und VAPID-Secrets)
  *   SHOTS          Ordner für Screenshots (optional)
  *
  * Die Datenbank des Workers muss zu Beginn leer sein. Ergebnis: je Schritt „PASS“/„FAIL“, Exit-Code 1 bei Fehlern.
@@ -73,6 +74,7 @@ async function api(base, method, p, body, token) {
   return { status: r.status, json };
 }
 let TOKEN;
+let PUSH, PUSHKEYS;
 const serverDoc = async () => (await api(WORKER, 'GET', '/api/docs/planner', undefined, TOKEN)).json;
 const fake = async (method, p, body) => {
   const r = await fetch(`${FAKE}${p}`, { method, body });
@@ -80,6 +82,60 @@ const fake = async (method, p, body) => {
 };
 const fakeCal = async name => (await fake('GET', '/__fake/calendars')).find(c => c.name === name);
 const fakeLogLen = async () => (await fake('GET', '/__fake/log')).length;
+
+// ------------------------------------------------------------------------------------------ Push-Nachbau
+
+const PUSH_PORT = Number(process.env.PUSH_PORT || 8792);
+const { webcrypto } = require('node:crypto');
+const http = require('node:http');
+const b64u = b => Buffer.from(b).toString('base64url');
+const unb64u = s => new Uint8Array(Buffer.from(s, 'base64url'));
+
+/** Nachgebauter Push-Dienst: nimmt POSTs an, antwortet mit einstellbarem Status (Standard 201). */
+function startPushService() {
+  const svc = { reqs: [], status: 201 };
+  svc.server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => {
+      svc.reqs.push({ path: req.url, headers: req.headers, body: new Uint8Array(Buffer.concat(chunks)) });
+      res.writeHead(svc.status).end();
+    });
+  }).listen(PUSH_PORT, '127.0.0.1');
+  return svc;
+}
+
+/** Schlüssel eines „Browsers“ und Entschlüsselung nach RFC 8291 (Gegenstück zum Server). */
+async function browserPushKeys() {
+  const s = webcrypto.subtle;
+  const pair = await s.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const pub = new Uint8Array(await s.exportKey('raw', pair.publicKey));
+  const auth = webcrypto.getRandomValues(new Uint8Array(16));
+  const hkdf = async (salt, ikm, info, n) => new Uint8Array(await s.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info },
+    await s.importKey('raw', ikm, 'HKDF', false, ['deriveBits']), n * 8));
+  const cat = (...a) => Buffer.concat(a.map(x => Buffer.from(x)));
+  const decrypt = async body => {
+    const salt = body.slice(0, 16), idlen = body[20], asPub = body.slice(21, 21 + idlen), cipher = body.slice(21 + idlen);
+    const asKey = await s.importKey('raw', asPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const secret = new Uint8Array(await s.deriveBits({ name: 'ECDH', public: asKey }, pair.privateKey, 256));
+    const ikm = await hkdf(auth, secret, cat(Buffer.from('WebPush: info\0'), pub, asPub), 32);
+    const cek = await hkdf(salt, ikm, Buffer.from('Content-Encoding: aes128gcm\0'), 16);
+    const nonce = await hkdf(salt, ikm, Buffer.from('Content-Encoding: nonce\0'), 12);
+    const plain = new Uint8Array(await s.decrypt({ name: 'AES-GCM', iv: nonce }, await s.importKey('raw', cek, 'AES-GCM', false, ['decrypt']), cipher));
+    let end = plain.length - 1;
+    while (plain[end] === 0) end--;
+    return JSON.parse(Buffer.from(plain.slice(0, end)).toString('utf8'));
+  };
+  /** VAPID-JWT (ES256) mit dem öffentlichen Schlüssel prüfen. */
+  const verifyJwt = async (jwt, publicKey) => {
+    const [h, c, sig] = jwt.split('.');
+    const k = unb64u(publicKey);
+    const key = await s.importKey('jwk', { kty: 'EC', crv: 'P-256', x: b64u(k.slice(1, 33)), y: b64u(k.slice(33, 65)) }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    const ok = await s.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, unb64u(sig), Buffer.from(`${h}.${c}`));
+    return ok ? JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) : null;
+  };
+  return { p256dh: b64u(pub), auth: b64u(auth), decrypt, verifyJwt };
+}
 
 // ------------------------------------------------------------------------------------------ App
 
@@ -602,6 +658,87 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await waitFor(async () => (await fakeLogLen()) > n0, 'Cron fragt den Nachbau an', 15000);
     const st = await waitFor(async () => { const s = (await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json; return s.lastError === null && s.lastSync && s; }, 'Status nach Cron');
     return `lastSync ${st.lastSync}`;
+  });
+
+  // ---------------------------------------------------------------------------------- Web Push
+
+  await step('Push 1) Schlüssel, Gerät anmelden, Testnachricht kommt verschlüsselt und mit VAPID beim Push-Dienst an', async () => {
+    const key = (await api(WORKER, 'GET', '/api/push/key')).json;
+    assert(key.configured && /^B[A-Za-z0-9_-]{86}$/.test(key.publicKey), `Schlüssel: ${JSON.stringify(key)}`);
+    PUSH = startPushService();
+    PUSHKEYS = await browserPushKeys();
+    const endpoint = `http://127.0.0.1:${PUSH_PORT}/push/e2e-geraet`;
+    const r = await api(WORKER, 'POST', '/api/push/subscribe', { subscription: { endpoint, keys: { p256dh: PUSHKEYS.p256dh, auth: PUSHKEYS.auth } }, label: 'E2E-Gerät' }, TOKEN);
+    assert(r.status === 201, `subscribe: ${r.status} ${JSON.stringify(r.json)}`);
+    const bad = await api(WORKER, 'POST', '/api/push/subscribe', { subscription: { endpoint: 'https://evil.example/x', keys: { p256dh: PUSHKEYS.p256dh, auth: PUSHKEYS.auth } } }, TOKEN);
+    assert(bad.status === 400, `fremder Host angenommen: ${bad.status}`);
+    const t = await api(WORKER, 'POST', '/api/push/test', {}, TOKEN);
+    assert(t.json.sent === 1, `test: ${JSON.stringify(t.json)}`);
+    const req = await waitFor(() => PUSH.reqs[0], 'Push-Dienst bekommt die Nachricht', 5000);
+    assert(req.headers['content-encoding'] === 'aes128gcm', `Content-Encoding: ${req.headers['content-encoding']}`);
+    const m = /^vapid t=([^,]+), k=(.+)$/.exec(req.headers.authorization || '');
+    assert(m && m[2] === key.publicKey, `Authorization: ${req.headers.authorization}`);
+    const claims = await PUSHKEYS.verifyJwt(m[1], key.publicKey);
+    assert(claims && claims.aud === `http://127.0.0.1:${PUSH_PORT}` && /^mailto:/.test(claims.sub), `JWT: ${JSON.stringify(claims)}`);
+    const msg = await PUSHKEYS.decrypt(req.body);
+    assert(msg.title === 'AllPlan' && msg.kind === 'test', `Nachricht: ${JSON.stringify(msg)}`);
+    return msg.body;
+  });
+
+  await step('Push 2) Einstellungen → Benachrichtigungen: Gerät sichtbar, Testnachricht per Knopf, Gerät entfernen', async () => {
+    // Sheet neu öffnen, damit die Geräteliste frisch geladen wird
+    await closeSheet(A);
+    await tab(A, '⚙');
+    const box = A.locator('.notify');
+    await box.getByText('E2E-Gerät').waitFor({ timeout: 10000 });
+    const n0 = PUSH.reqs.length;
+    await box.getByRole('button', { name: 'Testnachricht senden' }).click();
+    await box.getByText('Testnachricht an 1 Gerät gesendet.').waitFor({ timeout: 10000 });
+    assert(PUSH.reqs.length === n0 + 1, 'Knopf hat nichts gesendet');
+    // Kanal „nur Push“ landet im synchronisierten Dokument
+    await box.getByLabel('Erinnerungen über').selectOption('push');
+    await waitFor(async () => (await serverDoc()).data?.settings?.notify?.channel === 'push', 'settings.notify.channel auf dem Server', 15000);
+    await shot(A, 'push-einstellungen');
+    await box.locator('.notify-devices li', { hasText: 'E2E-Gerät' }).getByRole('button', { name: 'Entfernen' }).click();
+    await box.getByText('„E2E-Gerät“ entfernt.').waitFor({ timeout: 10000 });
+    const list = (await api(WORKER, 'GET', '/api/push/subscriptions', undefined, TOKEN)).json;
+    assert(list.subscriptions.length === 0, `noch ${list.subscriptions.length} Geräte`);
+    await closeSheet(A);
+  });
+
+  await step('Push 3) Push-Dienst meldet 410 → Gerät wird entfernt; Cron läuft fehlerfrei', async () => {
+    const endpoint = `http://127.0.0.1:${PUSH_PORT}/push/abgelaufen`;
+    await api(WORKER, 'POST', '/api/push/subscribe', { subscription: { endpoint, keys: { p256dh: PUSHKEYS.p256dh, auth: PUSHKEYS.auth } } }, TOKEN);
+    PUSH.status = 410;
+    const t = await api(WORKER, 'POST', '/api/push/test', {}, TOKEN);
+    assert(t.json.sent === 0 && t.json.results[0].outcome === 'gone', JSON.stringify(t.json));
+    assert((await api(WORKER, 'GET', '/api/push/subscriptions', undefined, TOKEN)).json.subscriptions.length === 0, 'Gerät nicht entfernt');
+    PUSH.status = 201;
+    const c = await fetch(`${WORKER}/cdn-cgi/local/scheduled`);
+    assert(c.ok, `Cron: ${c.status}`);
+    PUSH.server.close();
+  });
+
+  await step('Push 5) Antippen einer Mitteilung (?day=…&block=…): Tag und Block öffnen sich, Adresse wird bereinigt', async () => {
+    const d = (await serverDoc()).data;
+    const b = d.blocks.find(x => x.status === 'planned');
+    assert(b, 'kein geplanter Block');
+    await A.goto(`${APP_URL}/?day=${b.date}&block=${encodeURIComponent(b.id)}`);
+    await A.locator('[aria-label="Block"]').first().waitFor({ timeout: 10000 });
+    await waitFor(async () => !(await A.evaluate(() => location.search)), 'Adresse ohne Parameter', 5000);
+    await shot(A, 'push-deeplink');
+    await A.keyboard.press('Escape');
+    return `${b.date} ${b.id}`;
+  });
+
+  await step('Push 4) Server ohne VAPID-Secrets: „Server nicht eingerichtet“', async () => {
+    if (!WORKER2) return 'übersprungen (WORKER2_URL leer)';
+    const key = (await api(WORKER2, 'GET', '/api/push/key')).json;
+    assert(key.configured === false && key.publicKey === null, JSON.stringify(key));
+    await tab(C, '⚙');
+    await C.locator('.notify').getByText('Server nicht eingerichtet.').waitFor({ timeout: 10000 });
+    assert(await C.getByRole('button', { name: 'Auf diesem Gerät aktivieren' }).isDisabled(), 'Knopf nicht gesperrt');
+    await shot(C, 'push-nicht-eingerichtet');
   });
 
   await step('Trackpad: zwei Wische mit Schwung-Nachlauf, ohne Mausbewegung → zwei Tageswechsel (Chrome und Safari-artig)', async () => {

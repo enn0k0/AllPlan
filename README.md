@@ -18,6 +18,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 - [Teil B: Eigenen Sync-Server einrichten](#de-teil-b)
 - [Teil C: Apple Kalender verbinden](#de-teil-c)
 - [Teil D: In der App anmelden und Geräte verbinden](#de-teil-d)
+- [Teil E: Push-Mitteilungen einrichten](#de-teil-e)
 - [Welches Passwort gehört wohin](#de-passwoerter)
 - [Fehlerbehebung](#de-fehlerbehebung)
 - [Updates aus dem Original übernehmen](#de-updates)
@@ -34,6 +35,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 - [Part B: Set up your own sync server](#en-part-b)
 - [Part C: Connect Apple Calendar](#en-part-c)
 - [Part D: Sign in to the app and connect devices](#en-part-d)
+- [Part E: Set up push notifications](#en-part-e)
 - [Which password goes where](#en-passwords)
 - [Troubleshooting](#en-troubleshooting)
 - [Pulling in updates from the original](#en-updates)
@@ -75,7 +77,9 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 - Blöcke **abhaken**, **verschieben** (Assistent sucht neuen Platz) oder **fixieren**.
 - **Bedienung:** Das **Listen-Symbol** oben rechts öffnet **„Verwalten“** mit den Reitern „Assistent“, „Ziele“,
   „Aufgaben“, „Termine“ und „Urlaub“; das **Zahnrad** öffnet die **„Einstellungen“** (u. a. „Konto & Sync“).
-- **Erinnerungen** im Browser (solange der Tab offen ist) bzw. über Apple Kalender als iPhone-Mitteilung.
+- **Erinnerungen** im Browser (solange der Tab offen ist), über Apple Kalender als iPhone-Mitteilung oder als
+  **Push-Mitteilung** vom eigenen Server – auch bei geschlossener App: Erinnerungen, verpasste Blöcke,
+  Morgen-Briefing, Wochenbilanz (Teil E).
 - Daten liegen lokal im Browser; Backup per JSON-Export/-Import (Zahnrad → „Backup exportieren“).
 - Optional: **Sync** zwischen Geräten und **Apple Kalender** in beide Richtungen (eigener Server, siehe Teil B/C).
 
@@ -322,7 +326,8 @@ noch (x von y)“.
   Termine also bitte in AllPlan ändern. (Geplante **Blöcke** dagegen darfst du in Apple verschieben oder löschen;
   AllPlan übernimmt das.)
 - **Erinnerungen** an Blöcken kommen über Apple Kalender als normale iPhone-Mitteilungen – auch wenn AllPlan
-  geschlossen ist.
+  geschlossen ist. (Stellst du in Teil E „Erinnerungen über: Push“ ein, trägt der Server keine Erinnerungen mehr in
+  Apple Kalender ein.)
 - Lässt sich der Kalender „AllPlan“ nicht anlegen, lege ihn in Apple Kalender selbst an (iCloud, Name genau `AllPlan`).
 - **Zugriff widerrufen:** auf account.apple.com beim app-spezifischen Passwort „AllPlan“ auf **Widerrufen**.
 
@@ -360,6 +365,46 @@ noch (x von y)“.
 
 ---
 
+<a id="de-teil-e"></a>
+
+## Teil E: Push-Mitteilungen einrichten (optional)
+Mit Web Push schickt dein Server Mitteilungen aufs Handy oder an den Mac – auch wenn AllPlan geschlossen ist:
+**Erinnerungen** vor Blöcken und Terminen, **„Block verpasst – neu planen?“**, auf Wunsch ein **Morgen-Briefing**
+zur gewählten Uhrzeit und eine **Wochenbilanz** der Ziele (sonntags 18:00). Der Server prüft alle 15 Minuten.
+Voraussetzung: Teil B und D.
+
+### E1. Schlüssel erzeugen (einmalig, auf deinem Rechner)
+Push-Dienste (Apple, Google, Mozilla, Microsoft) verlangen ein Schlüsselpaar („VAPID“). Im Ordner des Repositorys:
+```bash
+node server/scripts/vapid-keys.mjs mailto:deine@adresse.de
+```
+Das Skript braucht nur Node.js (ab Version 18) und gibt drei Werte aus: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`
+und `VAPID_SUBJECT`. Die Schlüssel entstehen nur auf deinem Rechner. **Nie** in eine Datei des Repositorys, ein
+Issue oder einen Chat kopieren.
+
+### E2. Schlüssel beim Worker hinterlegen
+Wie in B9: Cloudflare → **Workers & Pages** → **allplan-api** → **Settings** → **Variables and Secrets** →
+**+ Add**, für alle drei Werte **Type: Secret**, dann **Deploy**. (Alternativ im Ordner `server/`:
+`npx wrangler secret put VAPID_PUBLIC_KEY` usw.)
+
+### E3. In der App einschalten
+1. Auf dem iPhone/iPad: AllPlan zuerst **zum Home-Bildschirm hinzufügen** (A6) und von dort öffnen –
+   Mitteilungen gehen auf iOS/iPadOS nur so und erst ab Version 16.4. Auf dem Mac/PC reicht der Browser.
+2. Zahnrad (Einstellungen) → **Benachrichtigungen** → **„Auf diesem Gerät aktivieren“** und die Nachfrage des
+   Systems erlauben. Mit **„Testnachricht senden“** prüfen.
+3. Einstellen: **„Erinnerungen über“** Push, Apple-Kalender oder beides (bei „Push“ trägt der Server keine
+   Erinnerungen mehr in Apple Kalender ein – keine doppelten Mitteilungen), verpasste Blöcke, Morgen-Briefing,
+   Wochenbilanz, Ruhezeit. Die Vorlaufzeit ist die **Standard-Erinnerung** (Einstellungen → Planung) bzw. die
+   Erinnerung am Eintrag. Diese Einstellungen gelten für alle Geräte.
+4. Jedes Gerät wird einzeln aktiviert; in der Geräteliste lässt sich jedes Gerät wieder **entfernen**.
+
+Steht dort **„Server nicht eingerichtet“**, fehlen die Secrets aus E2. Werden die Schlüssel später ausgetauscht,
+müssen alle Geräte Mitteilungen neu aktivieren.
+
+[↑ nach oben](#top)
+
+---
+
 <a id="de-passwoerter"></a>
 
 ## Welches Passwort gehört wohin
@@ -373,6 +418,7 @@ noch (x von y)“.
 | `APP_PASSWORD` | selbst gewähltes Passwort für die Anmeldung in der App (B9) | Cloudflare → allplan-api → Settings → Variables and Secrets (**Secret**) – und beim Anmelden in der App | **ja** |
 | `APPLE_ID` | deine Apple-ID (E-Mail-Adresse) (C2) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | ja (persönlich) |
 | `APPLE_APP_PASSWORD` | app-spezifisches Passwort von account.apple.com (C1) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | **ja** |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Schlüssel für Push-Mitteilungen, erzeugt mit `node server/scripts/vapid-keys.mjs` (E1) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | `VAPID_PRIVATE_KEY`: **ja** |
 | Server-Adresse | `https://allplan-api.<dein-name>.workers.dev` (B8) | in der App: Zahnrad (Einstellungen) → Konto & Sync | nein |
 
 [↑ nach oben](#top)
@@ -396,6 +442,8 @@ noch (x von y)“.
 | „Server nicht erreichbar“ und auch im Browser kommt keine Antwort | Server-Adresse falsch (Subdomain prüfen, B8) oder Deploy fehlgeschlagen (Reiter Actions). Die Adresse muss mit `https://` beginnen. |
 | Apple Kalender: **„Eingerichtet: nein“** | `APPLE_ID` und/oder `APPLE_APP_PASSWORD` fehlen beim Worker oder wurden als „Text“ statt „Secret“ angelegt bzw. nicht mit **Deploy** gespeichert (C2). |
 | Apple-Abgleich meldet „401“ | Apple lehnt die Zugangsdaten ab: Apple-ID falsch geschrieben oder app-spezifisches Passwort widerrufen/falsch. Neues Passwort erstellen (C1) und Secret ersetzen. |
+| Benachrichtigungen: **„Server nicht eingerichtet“** | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` oder `VAPID_SUBJECT` fehlen, sind als „Text“ statt „Secret“ angelegt oder falsch kopiert (E1/E2). |
+| Benachrichtigungen: Knopf „Aktivieren“ fehlt bzw. Hinweis „nur vom Home-Bildschirm“ | iPhone/iPad: AllPlan muss vom Home-Bildschirm geöffnet werden (iOS/iPadOS 16.4+). Wurden Mitteilungen einmal abgelehnt: Einstellungen → Mitteilungen → AllPlan bzw. Website-Einstellungen des Browsers. |
 | Unten erscheint **„Neue Version verfügbar“** | Es gibt ein Update der App. Auf **„Neu laden“** tippen. Auf dem iPhone ggf. die App ganz schließen und neu öffnen. |
 | App-Link zeigt „404 – There isn't a GitHub Pages site here“ | Pages-Quelle nicht auf „GitHub Actions“ gestellt (A3) oder der Pages-Workflow ist noch nicht gelaufen (A4). |
 
@@ -472,7 +520,9 @@ through the setup step by step – no terminal needed, everything happens in the
 - **Navigation:** the **list icon** at the top right opens **„Verwalten“** (Manage) with the tabs „Assistent“
   (Assistant), „Ziele“ (Goals), „Aufgaben“ (Tasks), „Termine“ (Appointments) and „Urlaub“ (Vacation); the **gear
   icon** opens **„Einstellungen“** (Settings), including „Konto & Sync“ (Account & sync).
-- **Reminders** in the browser (as long as the tab is open) or via Apple Calendar as iPhone notifications.
+- **Reminders** in the browser (as long as the tab is open), via Apple Calendar as iPhone notifications, or as
+  **push notifications** from your own server – even when the app is closed: reminders, missed blocks, morning
+  briefing, weekly summary (Part E).
 - Data is stored locally in the browser; backup via JSON export/import (gear icon → „Backup exportieren“).
 - Optional: **sync** between devices and two-way **Apple Calendar** integration (your own server, see Parts B/C).
 
@@ -719,6 +769,8 @@ The very first sync of large calendars may be spread over several runs; the app 
   appointments in AllPlan. (Scheduled **blocks**, on the other hand, may be moved or deleted in Apple; AllPlan picks
   that up.)
 - **Reminders** for blocks arrive via Apple Calendar as normal iPhone notifications – even when AllPlan is closed.
+  (If you set „Erinnerungen über: Push“ (reminders via push) in Part E, the server no longer writes reminders to
+  Apple Calendar.)
 - If the “AllPlan” calendar cannot be created, create it yourself in Apple Calendar (iCloud, name exactly `AllPlan`).
 - **Revoke access:** on account.apple.com, click **Revoke** next to the app-specific password “AllPlan”.
 
@@ -758,6 +810,46 @@ The very first sync of large calendars may be spread over several runs; the app 
 
 ---
 
+<a id="en-part-e"></a>
+
+## Part E: Set up push notifications (optional)
+With Web Push your server sends notifications to your phone or Mac – even when AllPlan is closed: **reminders**
+before blocks and appointments, **„Block verpasst – neu planen?“** (block missed – reschedule?), optionally a
+**morning briefing** at a time of your choice and a **weekly summary** of your goals (Sundays 18:00). The server
+checks every 15 minutes. Requires Parts B and D.
+
+### E1. Generate keys (once, on your computer)
+Push services (Apple, Google, Mozilla, Microsoft) require a key pair (“VAPID”). In the repository folder:
+```bash
+node server/scripts/vapid-keys.mjs mailto:your@address.com
+```
+The script only needs Node.js (18 or later) and prints three values: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and
+`VAPID_SUBJECT`. The keys are created only on your computer. **Never** copy them into a file in the repository, an
+issue or a chat.
+
+### E2. Store the keys in the worker
+As in B9: Cloudflare → **Workers & Pages** → **allplan-api** → **Settings** → **Variables and Secrets** → **+ Add**,
+**Type: Secret** for all three values, then **Deploy**. (Alternatively, in the `server/` folder:
+`npx wrangler secret put VAPID_PUBLIC_KEY` etc.)
+
+### E3. Turn it on in the app
+1. On iPhone/iPad: first **add AllPlan to the home screen** (A6) and open it from there – on iOS/iPadOS
+   notifications only work this way and only from version 16.4. On a Mac/PC the browser is enough.
+2. Gear icon („Einstellungen“) → **„Benachrichtigungen“** (notifications) → **„Auf diesem Gerät aktivieren“**
+   (enable on this device) and allow the system prompt. Check with **„Testnachricht senden“** (send test message).
+3. Choose **„Erinnerungen über“** (reminders via) Push, Apple-Kalender or beides (both) – with “Push” the server no
+   longer writes reminders to Apple Calendar, so you don't get duplicates – plus missed blocks, morning briefing,
+   weekly summary and quiet hours. The lead time is the **default reminder** (Settings → „Planung“) or the
+   entry's own reminder. These settings apply to all devices.
+4. Each device is enabled separately; any device can be **removed** („Entfernen“) from the device list.
+
+If it says **„Server nicht eingerichtet“** (server not set up), the secrets from E2 are missing. If you replace the
+keys later, all devices have to enable notifications again.
+
+[↑ back to top](#top)
+
+---
+
 <a id="en-passwords"></a>
 
 ## Which password goes where
@@ -771,6 +863,7 @@ The very first sync of large calendars may be spread over several runs; the app 
 | `APP_PASSWORD` | Password of your choice for signing in to the app (B9) | Cloudflare → allplan-api → Settings → Variables and Secrets (**Secret**) – and when signing in to the app | **yes** |
 | `APPLE_ID` | Your Apple ID (email address) (C2) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | yes (personal) |
 | `APPLE_APP_PASSWORD` | App-specific password from account.apple.com (C1) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | **yes** |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Keys for push notifications, generated with `node server/scripts/vapid-keys.mjs` (E1) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | `VAPID_PRIVATE_KEY`: **yes** |
 | Server address | `https://allplan-api.<your-name>.workers.dev` (B8) | In the app: gear icon („Einstellungen“) → „Konto & Sync“ | no |
 
 [↑ back to top](#top)
@@ -794,6 +887,8 @@ The very first sync of large calendars may be spread over several runs; the app 
 | „Server nicht erreichbar“ and the browser gets no response either | Wrong server address (check the subdomain, B8) or the deploy failed (Actions tab). The address must start with `https://`. |
 | Apple Calendar: **„Eingerichtet: nein“** (set up: no) | `APPLE_ID` and/or `APPLE_APP_PASSWORD` are missing in the worker, were created as “Text” instead of “Secret”, or were not saved with **Deploy** (C2). |
 | Apple sync reports “401” | Apple rejects the credentials: Apple ID misspelled or app-specific password revoked/wrong. Create a new password (C1) and replace the secret. |
+| Notifications: **„Server nicht eingerichtet“** (server not set up) | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` or `VAPID_SUBJECT` are missing, were created as “Text” instead of “Secret”, or were copied incorrectly (E1/E2). |
+| Notifications: no “enable” button or hint “only from the home screen” | iPhone/iPad: AllPlan must be opened from the home screen (iOS/iPadOS 16.4+). If notifications were denied once: Settings → Notifications → AllPlan, or the browser's site settings. |
 | **„Neue Version verfügbar“** (new version available) appears at the bottom | There is an app update. Tap **„Neu laden“** (reload). On the iPhone, you may need to close the app completely and reopen it. |
 | The app link shows “404 – There isn't a GitHub Pages site here” | Pages source not set to “GitHub Actions” (A3) or the Pages workflow hasn't run yet (A4). |
 

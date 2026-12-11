@@ -12,7 +12,7 @@ Basis-URL: die Worker-URL, z. B. `https://allplan-api.<dein-name>.workers.dev`. 
 - Statuscodes: `400` ungültige Eingabe, `401` nicht angemeldet/Token abgelaufen, `403` Ursprung nicht erlaubt,
   `404` unbekannte Route, `405` falsche Methode, `409` Versionskonflikt, `413` zu groß, `429` zu viele
   Fehlversuche, `500` Serverfehler.
-- Alle Routen außer `POST /api/login` verlangen `Authorization: Bearer <token>`.
+- Alle Routen außer `POST /api/login` und `GET /api/push/key` verlangen `Authorization: Bearer <token>`.
 - Zeiten sind **Minuten ab Mitternacht** in der Server-Zeitzone `TIMEZONE` (Standard `Europe/Berlin`),
   Daten sind `YYYY-MM-DD`, Wochentage `0 = Montag` – wie im bestehenden Datenmodell.
 
@@ -194,7 +194,8 @@ Sonst die Zusammenfassung:
 ### Cron
 
 Alle 15 Minuten, aber **nur wenn** Apple eingerichtet (`configured`), eingeschaltet (`enabled`) und
-`mode === "auto"` ist. Sonst wird iCloud nicht angefragt.
+`mode === "auto"` ist. Sonst wird iCloud nicht angefragt. Vorher sendet derselbe Lauf fällige Push-Mitteilungen
+(siehe [Web Push](#web-push)); deren Anfragen gehen vom Unteranfragen-Budget des Abgleichs ab.
 
 ### Ablauf eines Abgleichs (zur Information)
 
@@ -286,6 +287,10 @@ Regeln, nach denen der Server den Wert für einen Block bestimmt:
 
 Für **`FixedEvent`s** gelten die Felder des Termins; `alarms` fehlt → Standard-Erinnerung wie oben (wie in der App).
 
+**Ausnahme Kanal „nur Push“:** Ist `settings.notify.channel === "push"`, schreibt der Server **keine** `VALARM`s
+(weder für Blöcke noch für feste Termine) und vergleicht in der Rückrichtung keine Erinnerungen – die Erinnerungen
+kommen dann per Web Push (siehe unten). Die `alarms`-Felder bleiben unverändert und bestimmen die Vorlaufzeit.
+
 ## Apple-Kalender je Ziel, Aufgabe und Termin
 
 ```ts
@@ -341,10 +346,91 @@ data.appleCalendars?: AppleCalendarInfo[];
 Erinnerungen über Apple Kalender erscheinen auf dem iPhone als normale Mitteilungen, **auch wenn AllPlan
 geschlossen ist** – die App nutzt dieselbe Standard-Erinnerung (`settings.defaultAlarms`) auch für ihre In-App-Mitteilungen.
 
+## Web Push
+
+Optional, nur wenn die Worker-Secrets `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (base64url, P-256) und
+`VAPID_SUBJECT` (`mailto:…` oder `https://…`) gesetzt sind. Fehlen sie, antworten `subscribe` und `test` mit `503`
+`{ "error": "Server nicht eingerichtet: …", "configured": false }`.
+
+### `GET /api/push/key` (ohne Anmeldung)
+
+```json
+{ "configured": true, "publicKey": "BEl6…" }
+```
+`publicKey` (base64url, 65 Bytes) ist der `applicationServerKey` für `pushManager.subscribe`. Ohne Secrets
+`{ "configured": false, "publicKey": null }`. Der private Schlüssel verlässt den Server nie.
+
+### `GET /api/push/subscriptions`
+
+```json
+{ "configured": true, "subscriptions": [
+  { "id": "9f2c…(24 Hex)", "label": "iPhone", "userAgent": "Mozilla/5.0 …", "host": "web.push.apple.com",
+    "createdAt": 1796976000000, "lastSuccess": 1796976900000, "lastError": null }
+] }
+```
+Ohne Schlüssel und ohne vollständigen Endpunkt.
+
+### `POST /api/push/subscribe`
+
+```json
+{ "subscription": { "endpoint": "https://web.push.apple.com/…", "keys": { "p256dh": "…", "auth": "…" } }, "label": "iPhone" }
+```
+`subscription` = `PushSubscription.toJSON()`. Antwort `201 { "id", "created": true }` bzw. `200 { "id", "created": false }`
+für einen schon bekannten Endpunkt (Schlüssel werden aktualisiert). Prüfungen: Body ≤ 4 kB; `endpoint` ≤ 1024
+Zeichen, `https://`, ohne Zugangsdaten und Port, Host eines bekannten Push-Dienstes (`fcm.googleapis.com`,
+`android.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com`, `web.push.apple.com`,
+`*.push.apple.com`) → sonst `400`; `p256dh` = P-256-Punkt (65 Bytes), `auth` = 16 Bytes; `label` wird auf 60
+Zeichen gekürzt, der User-Agent (aus der Kopfzeile) auf 200. Höchstens 10 Geräte → sonst `409`.
+
+### `POST /api/push/unsubscribe`
+
+`{ "id": "…" }` oder `{ "endpoint": "…" }` → `{ "ok": true, "removed": 0 | 1 }`. Widerruft ein Gerät (auch ein
+anderes als das eigene).
+
+### `POST /api/push/test`
+
+`{}` (alle Geräte) oder `{ "id": "…" }` → `{ "sent": n, "results": [{ "id", "outcome": "ok" | "gone" | "failed", "status" }] }`;
+unbekannte `id` → `404`. `gone` (Push-Dienst meldete 404/410) löscht das Gerät.
+
+### Einstellungen: `data.settings.notify`
+
+```ts
+interface NotifySettings {
+  channel?: 'push' | 'apple' | 'both'; // „Erinnerungen über“; fehlt = 'apple' (Verhalten vor Web Push)
+  missed?: boolean;     // „Block verpasst – neu planen?“, Standard true
+  briefing?: boolean;   // Morgen-Briefing, Standard false
+  briefingAt?: number;  // Minuten ab Mitternacht (TIMEZONE), Standard 420 (07:00)
+  weekly?: boolean;     // Wochenbilanz der Ziele, sonntags 18:00, Standard false
+  quietFrom?: number;   // Ruhezeit [quietFrom, quietTo), darf über Mitternacht gehen; nur wenn beide gesetzt und verschieden
+  quietTo?: number;
+}
+```
+Gehört dem Client (normales Planer-Dokument, wird synchronisiert); der Server liest es nur und prüft jeden Wert.
+Vorlaufzeit der Erinnerungen = `alarms` von Block/Quelle bzw. Termin, sonst `settings.defaultAlarms` (wie VALARM).
+Wann was gesendet wird: [server/README.md, „Web Push“](README.md#web-push).
+
+### Nachricht (verschlüsselter Inhalt, JSON)
+
+```ts
+interface PushMessage {
+  title: string;
+  body: string;
+  tag: string;          // z. B. "reminder:<Block-ID>", "missed:<Block-ID>", "briefing", "weekly", "test", "batch"
+  kind: 'reminder' | 'missed' | 'briefing' | 'weekly' | 'test';
+  date?: string;        // Tag, den die App beim Antippen öffnet
+  block?: string;       // Block-ID (oder event: ID des festen Termins)
+  event?: string;
+  count?: number;       // mehrere Mitteilungen in einer Nachricht zusammengefasst
+}
+```
+Der Service Worker (`public/push-sw.js`) zeigt sie an; Antippen öffnet `<App>/?day=<date>&block=<id>` (bzw.
+`&event=<id>`) oder schickt einer schon offenen App `{ type: "allplan-open", date, block, event }`.
+
 ## Stand im Client
 
 Der Client (`src/sync.ts`, `src/Account.tsx`, `src/merge.ts`) setzt diesen Vertrag um: Anmeldung, benannte
 Dokumente mit Drei-Wege-Zusammenführung bei `409`, Offline-Betrieb, Anzeige von `data.external` (🍎) und
 gesperrten Blöcken (📌), Apple-Einstellungen (`enabled`, `mode`, `read`) und „Jetzt mit Apple abgleichen“,
-Auswahl „Apple-Kalender“ an Zielen, Aufgaben und Terminen samt Kalenderfarben (`src/appleCalendars.tsx`).
+Auswahl „Apple-Kalender“ an Zielen, Aufgaben und Terminen samt Kalenderfarben (`src/appleCalendars.tsx`),
+Web Push (`src/push.ts`, `src/notify.ts`, `src/Notifications.tsx`, `public/push-sw.js`).
 Ende-zu-Ende geprüft mit `npm run e2e` in `server/` (siehe README, „Lokal testen“).

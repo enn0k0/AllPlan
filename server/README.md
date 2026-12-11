@@ -10,7 +10,9 @@ Dieser Ordner enthält das Backend für AllPlan. Es
    - Termine aus deinen ausgewählten iCloud-Kalendern werden als feste Termine in AllPlan sichtbar,
    - verschiebst oder löschst du einen AllPlan-Termin in Apple Kalender, übernimmt AllPlan das,
 3. gleicht sich – wenn du es in der App einschaltest – alle 15 Minuten automatisch (oder nur auf Knopfdruck) mit
-   iCloud ab.
+   iCloud ab,
+4. schickt – wenn eingerichtet – **Web-Push-Mitteilungen** an angemeldete Geräte: Erinnerungen, verpasste Blöcke,
+   Morgen-Briefing, Wochenbilanz (siehe [Web Push](#web-push)).
 
 Es läuft im **kostenlosen Tarif** von Cloudflare und ist für **eine Person** gedacht.
 
@@ -121,6 +123,10 @@ Jeder Befehl fragt nach dem Wert; der Wert wird verschlüsselt bei Cloudflare ge
 npx wrangler secret put APP_PASSWORD        # ein selbst gewähltes, langes Passwort für die AllPlan-Anmeldung
 npx wrangler secret put APPLE_ID            # deine Apple-ID (E-Mail-Adresse)
 npx wrangler secret put APPLE_APP_PASSWORD  # das app-spezifische Passwort aus Schritt 4
+# optional, für Push-Mitteilungen (Werte von `node scripts/vapid-keys.mjs`, siehe „Web Push“):
+npx wrangler secret put VAPID_PUBLIC_KEY
+npx wrangler secret put VAPID_PRIVATE_KEY
+npx wrangler secret put VAPID_SUBJECT       # z. B. mailto:du@example.org
 ```
 
 > Falls der Worker noch nicht existiert, fragt Wrangler, ob er ihn anlegen soll – mit „Yes“ bestätigen.
@@ -245,7 +251,7 @@ späteren Deploys erhalten.
 | 50 Unteranfragen (z. B. an iCloud) pro Aufruf | der Server nutzt höchstens 45; ist mehr zu übertragen (z. B. beim allerersten Abgleich mit vielen Blöcken), folgt der Rest beim nächsten Lauf |
 | 10 ms CPU-Zeit pro Aufruf | ausgewertet wird nur, was sich geändert hat, und höchstens `PARSE_BUDGET` je Lauf (siehe unten); Wartezeit auf iCloud zählt nicht mit |
 | D1: 5 GB Speicher, 5 Mio. gelesene / 100 000 geschriebene Zeilen pro Tag | weit darunter |
-| Cron-Trigger | einer wird benutzt (alle 15 Minuten) |
+| Cron-Trigger | einer wird benutzt (alle 15 Minuten: Web Push, danach Apple-Abgleich) |
 
 ### CPU-Limit: wie der Server unter 10 ms bleibt
 
@@ -286,6 +292,74 @@ setzen; ohne Bezahltarif hilft ein kleineres `PARSE_BUDGET` (z. B. `50`) oder we
 
 ---
 
+## Web Push
+
+Optional: Der Server schickt Mitteilungen über die Push-Dienste der Browser (Apple, Google, Mozilla, Microsoft) –
+auch wenn AllPlan geschlossen ist. Umgesetzt ohne Fremdbibliothek mit WebCrypto: **VAPID** (RFC 8292, ES256-JWT
+je Push-Dienst) und **Verschlüsselung** nach RFC 8291 (`Content-Encoding: aes128gcm`). Die Tests prüfen die
+Testvektoren aus RFC 8291, Anhang A.
+
+### Einrichten
+
+1. Schlüsselpaar **lokal** erzeugen (nur Node.js nötig, nichts wird hochgeladen):
+   ```bash
+   node scripts/vapid-keys.mjs mailto:du@example.org
+   ```
+2. Die drei ausgegebenen Werte als **Secrets** beim Worker eintragen – Dashboard: **Workers & Pages → allplan-api →
+   Settings → Variables and Secrets → Add**, Type **Secret** (nicht „Text“, sonst entfernt sie der nächste Deploy),
+   danach **Deploy** – oder per `npx wrangler secret put VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT`.
+   **Nie committen.**
+3. Migration `0005_push.sql` anwenden (der GitHub-Workflow macht das beim Deploy; von Hand:
+   `npm run migrate:remote`).
+4. In der App: Zahnrad → **Benachrichtigungen** → „Auf diesem Gerät aktivieren“ (iPhone/iPad: nur als App vom
+   Home-Bildschirm, ab iOS/iPadOS 16.4).
+
+Ohne die Secrets bleibt alles beim Alten: `GET /api/push/key` meldet `configured: false`, die App zeigt „Server nicht
+eingerichtet“, der Cron sendet nichts. Ein Tausch der Schlüssel macht alle Abonnements wertlos – danach auf jedem
+Gerät neu aktivieren (alte Einträge verschwinden, sobald der Push-Dienst 404/410 meldet, oder per „Entfernen“).
+
+### Was wann gesendet wird
+
+Einstellungen in `data.settings.notify` (siehe [CLIENT_CONTRACT.md](CLIENT_CONTRACT.md#web-push)), Zeiten in der
+Zeitzone `TIMEZONE` (Standard Europe/Berlin). Der Cron läuft alle 15 Minuten; eine Mitteilung geht bis zu 7½ min vor
+ihrem Zeitpunkt raus (im Mittel also pünktlich).
+
+| Art | Wann | Bedingung |
+| --- | --- | --- |
+| Erinnerung | Beginn − Vorlaufzeit (Erinnerungen des Blocks/der Quelle bzw. Termins, sonst Standard-Erinnerung); je Eintrag nur die nächste fällige; nicht mehr nach Beginn + 5 min | „Erinnerungen über“ = Push oder beides; geplanter Block oder fester Termin (wöchentliche nicht im Urlaub) |
+| Block verpasst – neu planen? | nach dem Ende eines geplanten (oder von der App als verpasst markierten) Blocks, bis 2 h danach | `missed` (Standard an) |
+| Morgen-Briefing | täglich um `briefingAt`, bis 2 h danach | `briefing` |
+| Wochenbilanz | sonntags 18:00, bis 3 h danach | `weekly` |
+
+- **Ruhezeit** (`quietFrom`–`quietTo`): keine Erinnerungen und keine Meldungen zu verpassten Blöcken (sie werden
+  nicht nachgeholt); Briefing und Wochenbilanz kommen trotzdem (ausdrücklich zu dieser Zeit gewünscht).
+- **Keine Doppel:** Jede Mitteilung hat einen Schlüssel (Tabelle `push_sent`, 7 Tage aufbewahrt) und kommt einmal.
+  Gesendet wird an alle angemeldeten Geräte; als gesendet gilt sie, sobald ein Gerät sie angenommen hat (bei
+  vorübergehenden Fehlern wird es im nächsten Lauf erneut versucht).
+- **Apple Kalender:** Bei „Erinnerungen über: Push“ schreibt der Server keine `VALARM`s in die Kalenderobjekte
+  (sonst kämen Erinnerungen doppelt); bei „Apple-Kalender“ (Standard) und „beides“ wie bisher.
+- **Gebündelt:** Je Lauf höchstens eine Nachricht je Gerät; mehrere fällige Mitteilungen werden zusammengefasst
+  („AllPlan – 3 Mitteilungen“).
+- **Antippen** öffnet die App am richtigen Tag und den Block bzw. Termin (`?day=YYYY-MM-DD&block=<id>` bzw.
+  `&event=<id>`; ist die App schon offen, per Nachricht des Service Workers ohne Neuladen).
+- Geräte, für die der Push-Dienst **404/410** meldet, werden gelöscht; andere Fehler stehen in der Geräteliste.
+
+### Sparsam im kostenlosen Tarif
+
+- Ohne Secrets oder ohne angemeldetes Gerät: eine einzige Abfrage je Lauf.
+- Das Planer-Dokument wird nur gelesen und ausgewertet, wenn sich seine **Version** geändert hat, der Tag
+  wechselt oder 6 h vergangen sind; sonst reichen die zwischengespeicherten Kandidaten (`kv` „push:cache“,
+  berechnet für die nächsten 30 h).
+- Geschrieben wird nur, wenn etwas gesendet wurde (Schlüssel in `push_sent`, Status des Geräts) bzw. der
+  Zwischenspeicher neu berechnet wurde – höchstens ein paar hundert Schreibvorgänge am Tag.
+- Höchstens 10 Geräte; die Anfragen an Push-Dienste gehen vom Unteranfragen-Budget des Apple-Abgleichs im selben
+  Lauf ab (Push läuft zuerst). VAPID-JWTs werden je Push-Dienst einmal je Lauf signiert.
+- Die Adresse eines Abonnements muss `https://` sein und zu einem bekannten Push-Dienst gehören
+  (`fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com`, `web.push.apple.com`/`*.push.apple.com`)
+  – der Server schickt also keine Anfragen an beliebige Adressen. Größen sind begrenzt (Body 4 kB, Endpunkt 1 kB).
+
+---
+
 ## Datenschutz und Sicherheit
 
 - **Apple-Zugangsdaten** (`APPLE_ID`, `APPLE_APP_PASSWORD`) liegen ausschließlich als **Cloudflare-Secrets**
@@ -314,6 +388,9 @@ setzen; ohne Bezahltarif hilft ein kleineres `PARSE_BUDGET` (z. B. `50`) oder we
   App-spezifische Passwörter → beim Eintrag „AllPlan“ auf **Widerrufen**. Der Server kann danach nicht mehr auf
   iCloud zugreifen (im Status erscheint „401“).
 - **Secrets löschen:** `npx wrangler secret delete APPLE_APP_PASSWORD` (und ggf. `APPLE_ID`).
+- **Push-Mitteilungen abschalten:** in der App das Gerät „Entfernen“ oder die Secrets `VAPID_*` löschen (dann
+  sendet der Server nichts mehr). Gespeichert sind je Gerät nur die Push-Adresse, deren Schlüssel, ein Name und der
+  User-Agent.
 - **Alle App-Sitzungen beenden:** `APP_PASSWORD` neu setzen genügt nicht, weil vorhandene Tokens weiter gelten.
   Stattdessen: `npx wrangler d1 execute allplan --remote --command "DELETE FROM sessions"`.
 - **Alles entfernen:** `npx wrangler delete` (Worker) und `npx wrangler d1 delete allplan` (Datenbank).
@@ -350,7 +427,9 @@ Secrets; dann gegen den Nachbau: ausgeschaltet passiert nichts, einschalten + ma
 Termine (🍎) und Ausweichen der Planung, Blöcke mit `LOCATION`/`VALARM` im Kalender „AllPlan“, in Apple
 verschobener Block wird verschoben und fixiert (📌), Kalender „Arbeit“ an Ziel und neuem festen Termin (Auswahl,
 Schreiben, Farbe auf beiden Geräten), Umzug nach „Privat“ ohne Doppel und ohne fremde Termine anzufassen, Cron im
-Modus „automatisch“.
+Modus „automatisch“; Web Push gegen einen nachgebauten Push-Dienst auf 127.0.0.1:8792 (Testnachricht
+verschlüsselt und mit gültigem VAPID-JWT, Geräteliste und Testknopf in der App, Gerät entfernen, 410 → gelöscht,
+Antippen-Link öffnet Tag und Block, Worker ohne VAPID → „Server nicht eingerichtet“).
 
 **Von Hand**, in vier Terminals:
 
@@ -378,7 +457,8 @@ Produktion nicht gesetzt werden. Der Nachbau lässt sich steuern: `GET /__fake/c
 Termine), `PUT /__fake/object?cal=Privat&name=x.ics` mit ICS im Body (Termin anlegen/ändern wie in Apple
 Kalender), `DELETE /__fake/object?…`, `GET /__fake/log`. Einen Cron-Lauf löst
 `curl http://127.0.0.1:8787/cdn-cgi/local/scheduled` aus. Ohne Apple-Zeilen in `.dev.vars` zeigt die App
-„Eingerichtet: nein“.
+„Eingerichtet: nein“. Für Web Push lokal: `VAPID_*` (aus `node scripts/vapid-keys.mjs`) in `.dev.vars`;
+`PUSH_ALLOW_LOOPBACK=1` erlaubt Push-Adressen auf localhost (nur für Tests mit einem Nachbau, **nie in Produktion**).
 
 Aufbau:
 
@@ -395,7 +475,12 @@ Aufbau:
 | `src/apple/plan.ts` | reine Logik: Zielkalender, Vorkommen fester Termine, Diff (inkl. Umzug), Rückrichtung |
 | `src/apple/read.ts` | inkrementelles Lesen: Cache je Termin, ETag-Liste, Rechenbudget, Horizont |
 | `src/apple/sync.ts` | Ablauf eines Abgleichs |
-| `migrations/` | D1-Schema (`0003`: Tabelle `docs`, bisheriger Datenstand → `planner`; `0004`: Spalte `apple_blocks.calendar`, bestehende Zeilen = „AllPlan“) |
+| `src/push/crypto.ts` | Web Push: VAPID-JWT (RFC 8292), Verschlüsselung aes128gcm (RFC 8291), base64url |
+| `src/push/plan.ts` | reine Logik: Einstellungen, Kandidaten (Erinnerungen, verpasst, Briefing, Wochenbilanz), Auswahl, Bündeln |
+| `src/push/send.ts` | Abonnements (D1), Versand, Cron-Schritt mit Zwischenspeicher |
+| `src/push/api.ts` | Routen `/api/push/…` |
+| `scripts/vapid-keys.mjs` | erzeugt lokal ein VAPID-Schlüsselpaar |
+| `migrations/` | D1-Schema (`0003`: Tabelle `docs`, bisheriger Datenstand → `planner`; `0004`: Spalte `apple_blocks.calendar`, bestehende Zeilen = „AllPlan“; `0005`: Tabellen `push_subscriptions` und `push_sent`) |
 | `test/e2e/` | Ende-zu-Ende-Test: Nachbau als HTTP-Server, Start-Skript, Playwright-Ablauf |
 
 Die Tests verwenden als D1-Ersatz echtes SQLite (`node:sqlite`) mit denselben Migrationen und einen
