@@ -3,7 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2026-11-01"
 # Für den Login-Hash und crypto.randomUUID reichen die Standard-APIs; nodejs_compat ist nicht nötig.
 
-# Abgleich mit iCloud alle 15 Minuten
+# Alle 15 Minuten: fällige Push-Mitteilungen senden, dann Abgleich mit iCloud
 [triggers]
 crons = ["*/15 * * * *"]
 
@@ -27,6 +27,9 @@ PARSE_BUDGET = "100"
 #   APP_PASSWORD        – Passwort für die Anmeldung in der App
 #   APPLE_ID            – Apple-ID (E-Mail-Adresse)
 #   APPLE_APP_PASSWORD  – app-spezifisches Passwort von account.apple.com
+#   VAPID_PUBLIC_KEY    – Web Push (optional): öffentlicher VAPID-Schlüssel, erzeugt mit `node scripts/vapid-keys.mjs`
+#   VAPID_PRIVATE_KEY   – Web Push: privater VAPID-Schlüssel (Typ „Secret“, sonst entfernt ihn der nächste Deploy)
+#   VAPID_SUBJECT       – Web Push: Kontakt für die Push-Dienste, z. B. mailto:du@example.org
 
 [[d1_databases]]
 binding = "DB"

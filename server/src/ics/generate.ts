@@ -110,7 +110,30 @@ export function standardAlarms(settings: Data['settings'] | undefined): number[]
   return typeof old === 'number' && Number.isFinite(old) && old >= 0 && old <= MAX_ALARM_MIN ? [Math.round(old)] : undefined;
 }
 
-/** Wirksame Zusatzangaben: Block-Feld vor Quelle; Erinnerungen notfalls die Standard-Erinnerung (standardAlarms). */
+/** Erinnerungen eines Blocks: Block vor Quelle, sonst die Standard-Erinnerung (unabhängig vom Kanal). */
+export const blockAlarms = (data: Data, b: Block): number[] | undefined =>
+  cleanAlarms(b.alarms) ?? cleanAlarms(sourceOf(data, b)?.alarms) ?? standardAlarms(data.settings);
+
+/** Erinnerungen eines festen Termins, sonst die Standard-Erinnerung (unabhängig vom Kanal). */
+export const eventAlarms = (data: Data, ev: Source): number[] | undefined => cleanAlarms(ev.alarms) ?? standardAlarms(data.settings);
+
+/**
+ * Kanal der Erinnerungen („Erinnerungen über“, settings.notify.channel): 'push' = nur Web Push, 'apple' = nur
+ * Apple Kalender (VALARM), 'both' = beides. Fehlt die Einstellung, gilt 'apple' (Verhalten vor Web Push).
+ */
+export type ReminderChannel = 'push' | 'apple' | 'both';
+export function reminderChannel(settings: Data['settings'] | undefined): ReminderChannel {
+  const n = settings?.notify;
+  const c = n && typeof n === 'object' ? (n as { channel?: unknown }).channel : undefined;
+  return c === 'push' || c === 'both' ? c : 'apple';
+}
+
+/** Erinnerungen, die als VALARM nach Apple gehen: bei „nur Push“ keine (sonst doppelte Mitteilungen). */
+const icsAlarms = (data: Data, a: number[] | undefined) => (reminderChannel(data.settings) === 'push' ? undefined : a);
+
+/** Wirksame Zusatzangaben: Block-Feld vor Quelle; Erinnerungen notfalls die Standard-Erinnerung (standardAlarms),
+ * bei Kanal „nur Push“ keine (siehe reminderChannel).
+ */
 export function effectiveExtras(data: Data, b: Block): CalendarExtras {
   const src = sourceOf(data, b);
   // Ein Block-Feld gewinnt auch als leere Zeichenkette (= ausdrücklich „kein Ort“ usw.).
@@ -122,7 +145,7 @@ export function effectiveExtras(data: Data, b: Block): CalendarExtras {
   const location = pick(b.location, src?.location);
   const notes = pick(b.notes, src?.notes);
   const url = pick(b.url, src?.url);
-  const alarms = cleanAlarms(b.alarms) ?? cleanAlarms(src?.alarms) ?? standardAlarms(data.settings);
+  const alarms = icsAlarms(data, blockAlarms(data, b));
   if (location !== undefined) out.location = location;
   if (notes !== undefined) out.notes = notes;
   if (url !== undefined) out.url = url;
@@ -162,7 +185,7 @@ export function eventExtras(data: Data, ev: Source): CalendarExtras {
     const v = typeof ev[k] === 'string' ? (ev[k] as string).trim() : '';
     if (v) out[k] = v;
   }
-  const alarms = cleanAlarms(ev.alarms) ?? standardAlarms(data.settings);
+  const alarms = icsAlarms(data, eventAlarms(data, ev));
   if (alarms !== undefined) out.alarms = alarms;
   return out;
 }
