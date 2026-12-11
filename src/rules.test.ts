@@ -73,7 +73,7 @@ describe('preferredDays', () => {
 
 describe('maxPerDay pro Ziel', () => {
   it('begrenzt Stunden-Blöcke pro Tag', () => {
-    const d = data(goal({ kind: 'hours', target: 6, sessionMinutes: 60, days: [0, 1], maxPerDay: 2 }));
+    const d = data(goal({ kind: 'hours', target: 6, sessionMinutes: 60, maxBlock: 60, days: [0, 1], maxPerDay: 2 }));
     const bs = goalBlocks(planWeek(d, WS, NOW));
     expect(bs).toHaveLength(4);
     for (const day of [WS, addDays(WS, 1)]) expect(bs.filter(b => b.date === day)).toHaveLength(2);

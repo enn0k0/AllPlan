@@ -4,6 +4,8 @@ import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf
 type Iv = [number, number];
 
 export const ceil15 = (m: number) => Math.ceil(m / 15) * 15;
+/** Stunden-Ziele: bevorzugte Mindestlänge eines Blocks (weich; maxBlock hat Vorrang). */
+export const PREFERRED_MIN = 60;
 export const weekDays = (ws: string) => Array.from({ length: 7 }, (_, i) => addDays(ws, i));
 const minutes = (b: Block) => b.end - b.start;
 const counts = (b: Block) => b.status === 'done' || b.status === 'planned';
@@ -188,6 +190,13 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     }
     return null;
   };
+  /**
+   * Größte Länge in [lo, hi] (Schritte von 15 min abwärts ab hi), die an Tag d in win/hard passt; null, wenn keine.
+   */
+  const fitLen = (d: string, lo: number, hi: number, win: Iv | null, hard: Iv | null = null): number | null => {
+    for (let L = hi; L >= lo; L = L % 15 ? L - (L % 15) : L - 15) if (slot(d, L, win, hard) !== null) return L;
+    return null;
+  };
   const put = (d: string, start: number, dur: number, source: Block['source']) => {
     free[d] = subtract(free[d], start - buf, start + dur + buf);
     load[d] += dur;
@@ -224,6 +233,8 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   //    bei Gleichstand: geringere Tageslast, dann früherer Tag.
   //  - spread=false: so früh wie möglich, auch mehrere Blöcke am selben Tag.
   //  - window ist weich: erst im Fenster, dann außerhalb (wie bei Zielen).
+  //  - Passt ein Stück nirgends mehr ganz, wird es geteilt: die größte freie Lücke (mind. 30 min bzw. das ganze
+  //    Stück, wenn es kürzer ist) bekommt einen Teil, der Rest kommt wieder in die Reihe.
   //  - Harte Regeln (freie Tage, maxPerDay, Puffer, gesperrte/behaltene Blöcke) stecken in free/load und slot().
   const taskChunks = (t: Task, rest: number) => {
     const c = t.chunkMinutes && t.chunkMinutes > 0 ? Math.max(15, Math.round(t.chunkMinutes)) : 120;
@@ -251,25 +262,38 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     const spread = t.spread !== false;
     const cnt = (d: string) => out.filter(b => b.date === d && isOf(b, 'task', t.id) && counts(b)).length;
 
-    /** Plant alle Blöcke auf den Tagen cs; liefert die Zahl der gelegten Blöcke. */
+    /** Plant alle Blöcke auf den Tagen cs; liefert die gelegten Minuten. */
     const run = (cs: string[]) => {
-      const avail = cs.filter(d => slot(d, sizes[0], null) !== null);
+      const queue = [...sizes];
+      const avail = cs.filter(d => slot(d, queue[0], null) !== null);
       const D = Math.max(1, avail.length);
       const pos = (d: string) => (avail.includes(d) ? avail.indexOf(d) : D);
       let placed = 0;
-      for (let i = 0; i < sizes.length; i++) {
-        const dur = sizes[i];
-        const ideal = Math.floor((i * D) / sizes.length);
+      for (let i = 0; i < queue.length; i++) {
+        const dur = queue[i];
+        const ideal = Math.floor((i * D) / queue.length);
         const order = spread
           ? [...cs].sort((a, b) => cnt(a) - cnt(b) || Math.abs(pos(a) - ideal) - Math.abs(pos(b) - ideal) || load[a] - load[b] || idx(a) - idx(b))
           : cs;
-        let ok = false;
+        let got = 0;
         for (const w of wins) {
           const d = order.find(c => slot(c, dur, w) !== null);
-          if (d) { put(d, slot(d, dur, w)!, dur, src); ok = true; break; }
+          if (d) { put(d, slot(d, dur, w)!, dur, src); got = dur; break; }
         }
-        if (!ok) break;
-        placed++;
+        if (!got) {
+          // Größte freie Lücke (Fenster nur bei Gleichstand bevorzugt), Rest wieder einreihen.
+          let best: { d: string; L: number; w: Iv | null } | null = null;
+          for (const w of wins)
+            for (const d of order) {
+              const L = fitLen(d, Math.min(30, dur), dur - 15, w);
+              if (L !== null && (!best || L > best.L)) best = { d, L, w };
+            }
+          if (!best) break;
+          put(best.d, slot(best.d, best.L, best.w)!, best.L, src);
+          got = best.L;
+          queue.splice(i + 1, 0, dur - got);
+        }
+        placed += got;
       }
       return placed;
     };
@@ -278,7 +302,7 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     if (dl) {
       // Probelauf ohne den Deadline-Tag; passt nicht alles, wird zurückgesetzt und mit ihm geplant.
       const snapFree = { ...free }, snapLoad = { ...load }, len = out.length;
-      if (run(cand.filter(d => d !== dl)) === sizes.length) return;
+      if (run(cand.filter(d => d !== dl)) === rest) return;
       Object.assign(free, snapFree);
       Object.assign(load, snapLoad);
       out.length = len;
@@ -333,12 +357,7 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     }
 
     const chunks: number[] = [];
-    if (g.kind === 'sessions') {
-      for (let i = have.length; i < target; i++) chunks.push(g.sessionMinutes);
-    } else {
-      let rest = Math.round(target * 60) - have.reduce((s, b) => s + minutes(b), 0);
-      while (rest >= 15) { const c = Math.min(g.sessionMinutes, rest); chunks.push(c); rest -= c; }
-    }
+    if (g.kind === 'sessions') for (let i = have.length; i < target; i++) chunks.push(g.sessionMinutes);
     const perDay = g.kind === 'hours' ? Math.max(1, g.maxPerDay ?? Infinity) : 1;
     const pref = (d: string) => (g.preferredDays?.includes(weekdayOf(d)) ? 0 : 1);
     // Bei noConsecutive mit 1 Einheit pro Tag: wie viele weitere Tage blieben nach diesen Daten noch frei?
@@ -351,18 +370,65 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
         if (free[d].length && !t.has(d) && !t.has(addDays(d, -1)) && !t.has(addDays(d, 1))) { t.add(d); c++; }
       return c;
     };
-    for (let i = 0; i < chunks.length; i++) {
-      const dur = chunks[i];
-      const used = mine();
+    const order = (used: Block[], rest: number) => {
       const cnt = (d: string) => used.filter(b => b.date === d).length;
       const dist = (d: string) => (used.length ? Math.min(...used.map(b => Math.abs(idx(b.date) - idx(d)))) : 99);
-      const rest = chunks.length - i - 1;
       // Fehlbetrag an Tagen, wenn d gewählt wird (0 = alle restlichen Einheiten hätten noch Platz).
       const fits = (d: string) => (g.noConsecutive && perDay === 1 ? Math.max(0, rest - room([...used.map(b => b.date), d])) : 0);
-      const cand = allowed
+      return allowed
         .filter(d => cnt(d) < perDay && !blocksNeighbour(d, used))
         .sort((a, b) => fits(a) - fits(b) || cnt(a) - cnt(b) || pref(a) - pref(b) || dist(b) - dist(a) || load[a] - load[b] || idx(a) - idx(b));
-      if (!tryPlace(cand, dur)) break;
+    };
+
+    if (g.kind === 'hours') {
+      // Stunden-Ziel: sessionMinutes ist der Mindestblock (Untergrenze), maxBlock die optionale Obergrenze.
+      // Die Restzeit wird gleichmäßig auf die restlichen verfügbaren Tage (ab heute) verteilt: Wunschlänge =
+      // Rest / freie Tage, auf 15 min aufgerundet, mindestens max(Mindestblock, PREFERRED_MIN) – lieber wenige
+      // lange als viele kurze Blöcke –, höchstens maxBlock bzw. die Tagesgrenze. Die Wunschlänge wird nach jedem
+      // Block neu berechnet. Kürzere Blöcke (≥ Mindestblock) nur, wenn nirgends eine passende Lücke frei ist.
+      const minB = Math.max(15, Math.round(g.sessionMinutes) || 15);
+      const maxB = Math.min(st.maxPerDay, g.maxBlock && g.maxBlock >= minB ? g.maxBlock : Infinity);
+      let rest = Math.round(target * 60) - have.reduce((s, b) => s + minutes(b), 0);
+      while (rest >= 15) {
+        const used = mine();
+        const lo = Math.min(minB, rest);
+        // Kandidaten mit Platz für mindestens einen Mindestblock; Tage ohne Block dieses Ziels zählen für die Verteilung.
+        const cand = order(used, 1).filter(d => wins.some(w => slot(d, lo, w, hard) !== null));
+        if (!cand.length) break;
+        const fresh = cand.filter(d => !used.some(b => b.date === d)).length;
+        let D = Math.max(1, fresh || cand.length);
+        if (g.noConsecutive && perDay === 1) D = Math.max(1, Math.min(D, room(used.map(b => b.date))));
+        let want = Math.min(maxB, rest, Math.max(ceil15(rest / D), Math.min(maxB, Math.max(minB, PREFERRED_MIN))));
+        // Keinen Rest unter dem Mindestblock übrig lassen.
+        const left = rest - want;
+        if (left > 0 && left < minB) want = rest <= maxB ? rest : rest - minB >= minB ? rest - minB : want;
+        want = Math.max(want, lo);
+        const units = Math.max(1, Math.ceil((rest - want) / want));
+        const cs = order(used, units).filter(d => cand.includes(d));
+        let placed = 0;
+        for (const w of wins) {
+          const d = cs.find(c => slot(c, want, w, hard) !== null);
+          if (d) { put(d, slot(d, want, w, hard)!, want, { type: 'goal', id: g.id }); placed = want; break; }
+        }
+        if (!placed) {
+          let best: { d: string; L: number; w: Iv | null } | null = null;
+          for (const w of wins)
+            for (const d of cs) {
+              const L = fitLen(d, lo, want - 15, w, hard);
+              if (L !== null && (!best || L > best.L)) best = { d, L, w };
+            }
+          if (!best) break;
+          put(best.d, slot(best.d, best.L, best.w, hard)!, best.L, { type: 'goal', id: g.id });
+          placed = best.L;
+        }
+        rest -= placed;
+      }
+      return;
+    }
+
+    for (let i = 0; i < chunks.length; i++) {
+      const dur = chunks[i];
+      if (!tryPlace(order(mine(), chunks.length - i - 1), dur)) break;
     }
   };
 

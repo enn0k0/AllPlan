@@ -72,6 +72,11 @@ export interface Goal extends CalendarExtras, AppleTarget {
   latest?: number;
   /** Weiche Vorliebe: diese Wochentage (0 = Mo) werden zuerst probiert. */
   preferredDays?: number[];
+  /**
+   * Nur 'hours': längster Block in Minuten (optional). sessionMinutes ist bei 'hours' der Mindestblock (Untergrenze);
+   * der Planer verteilt die Restzeit gleichmäßig in möglichst langen Blöcken, siehe planWeek().
+   */
+  maxBlock?: number;
   /** Höchstens so viele Blöcke pro Tag (nur für 'hours'; sonst immer 1). */
   maxPerDay?: number;
   /** Fehlbetrag der Vorwoche auf diese Woche übertragen. */

@@ -50,6 +50,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
       ...cleanExtras(g),
       title: g.title.trim(),
       maxPerDay: g.kind === 'hours' && g.maxPerDay ? g.maxPerDay : undefined,
+      maxBlock: g.kind === 'hours' && g.maxBlock && g.maxBlock >= g.sessionMinutes ? g.maxBlock : undefined,
       preferredDays: g.preferredDays?.length ? g.preferredDays : undefined,
       carryOver: !daily && g.carryOver ? true : undefined,
       noConsecutive: g.noConsecutive || undefined,
@@ -90,7 +91,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
           {!daily && <Field label={g.kind === 'sessions' ? 'Wie oft' : 'Stunden'}>
             <input type="number" min={g.kind === 'sessions' ? 1 : 0.5} step={g.kind === 'sessions' ? 1 : 0.5} value={g.target} onChange={e => set({ target: Number(e.target.value) })} />
           </Field>}
-          <Field label={g.kind === 'hours' ? 'Blocklänge (min)' : 'Dauer (min)'}>
+          <Field label={g.kind === 'hours' ? 'Mindestblock (min)' : 'Dauer (min)'}>
             <input type="number" min={15} step={15} value={g.sessionMinutes} onChange={e => set({ sessionMinutes: Number(e.target.value) })} />
           </Field>
           <Field label="Tageszeit">
@@ -100,6 +101,9 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
           </Field>
           <Field label="Frühestens (optional)">{timeInput(g.earliest, earliest => set({ earliest }))}</Field>
           <Field label="Spätestens (optional)">{timeInput(g.latest, latest => set({ latest }))}</Field>
+          {g.kind === 'hours' && <Field label="Maximalblock (min, optional)">
+            <input type="number" min={15} step={15} value={g.maxBlock ?? ''} onChange={e => set({ maxBlock: e.target.value ? Math.max(15, Math.round(Number(e.target.value))) : undefined })} />
+          </Field>}
           {g.kind === 'hours' && <Field label="Max. Blöcke pro Tag (optional)">
             <input type="number" min={1} step={1} value={g.maxPerDay ?? ''} onChange={e => set({ maxPerDay: e.target.value ? Math.max(1, Math.round(Number(e.target.value))) : undefined })} />
           </Field>}
