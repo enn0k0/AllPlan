@@ -1,6 +1,7 @@
 import { useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import { absenceOn, activeEvents, externalOn, titleOf } from './scheduler';
 import { resolveExtras } from './extras';
+import { reschedulable } from './blockMove';
 import { minToHm, Now } from './time';
 import { displayColor } from './theme';
 import { Block, Data, ExternalEvent, FixedEvent, TASK_COLOR } from './types';
@@ -173,7 +174,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
             </button>
           );
         const b = it.b;
-        const movable = b.status === 'planned';
+        const movable = reschedulable(b);
         return (
           <button key={it.key} className={`item block ${b.status}` + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)} ${time}`}
             style={{ ...style, ['--c' as string]: itemColor(data, it) }}

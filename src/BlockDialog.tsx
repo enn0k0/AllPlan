@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { titleOf } from './scheduler';
 import { resolveExtras, sourceOf } from './extras';
 import { BlockExtrasForm } from './Details';
-import { addDays } from './time';
+import { addDays, nowInfo } from './time';
+import { reschedulable, rescheduleBlock } from './blockMove';
 import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent } from './types';
 import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons, ENTRY_ICONS, recurringExternal } from './entryIcon';
@@ -31,15 +32,20 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
   const dirty = FIELDS.some(f => JSON.stringify(draft[f]) !== JSON.stringify(block[f]));
   const src = sourceOf(data, block);
   const inherited: CalendarExtras = { location: src?.location, notes: src?.notes, url: src?.url, alarms: src?.alarms ?? data.settings.defaultAlarms };
-  const movable = block.status === 'planned';
+  const movable = reschedulable(block);
+  const planned = block.status === 'planned';
   const [editing, setEditing] = useState(false);
   const [span, setSpan] = useState<Span>({ start: block.start, end: block.end });
   const [date, setDate] = useState(block.date);
   const timeChanged = date !== block.date || span.start !== block.start || span.end !== block.end;
 
-  const set = (p: Partial<Block>) => {
+  /** at: neue Zeit (fixiert; ein verpasster Block wird in der Zukunft wieder „geplant“, siehe rescheduleBlock). */
+  const set = (p: Partial<Block>, at?: { date: string; start: number; end: number }) => {
     const extras = Object.fromEntries(FIELDS.map(f => [f, draft[f]]));
-    update(d => ({ ...d, blocks: d.blocks.map(x => (x.id === block.id ? { ...x, ...extras, ...p } : x)) }));
+    update(d0 => {
+      const d = at ? rescheduleBlock(d0, block.id, at, nowInfo()) : d0;
+      return { ...d, blocks: d.blocks.map(x => (x.id === block.id ? { ...x, ...extras, ...p } : x)) };
+    });
     onClose();
   };
   const eff = resolveExtras(data, { ...block, ...draft });
@@ -63,7 +69,7 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
         // Datum nur innerhalb der Woche des Blocks (wie beim Ziehen)
         <TimeEditor date={date} onDate={setDate} minDate={block.weekStart} maxDate={addDays(block.weekStart, 6)} span={span} onSpan={setSpan}>
           <div className="pop-actions">
-            <button className="primary" disabled={!timeChanged} onClick={() => set({ date, start: span.start, end: span.end, locked: true })}>Zeit übernehmen</button>
+            <button className="primary" disabled={!timeChanged} onClick={() => set({}, { date, start: span.start, end: span.end })}>Zeit übernehmen</button>
             <button onClick={() => { setEditing(false); setSpan({ start: block.start, end: block.end }); setDate(block.date); }}>Abbrechen</button>
           </div>
           <p className="pop-hint">Der Block wird an der neuen Zeit fixiert.</p>
@@ -72,15 +78,15 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
       {!editing && (
         <div className="pop-actions">
           {block.status !== 'done' && <button className="primary" onClick={() => set({ status: 'done' })}>✓ Erledigt</button>}
-          {movable && <button onClick={() => set({ status: 'skipped', locked: false })} title="Gibt den Zeitpunkt frei; der Assistent plant den Block an anderer Stelle neu">Verschieben</button>}
-          {movable && <button onClick={() => set({ locked: !block.locked })} title="Fixierte Blöcke werden nicht umgeplant">{block.locked ? 'Lösen' : '📌 Fixieren'}</button>}
+          {planned && <button onClick={() => set({ status: 'skipped', locked: false })} title="Gibt den Zeitpunkt frei; der Assistent plant den Block an anderer Stelle neu">Verschieben</button>}
+          {planned && <button onClick={() => set({ locked: !block.locked })} title="Fixierte Blöcke werden nicht umgeplant">{block.locked ? 'Lösen' : '📌 Fixieren'}</button>}
           {block.status !== 'planned' && block.status !== 'missed' && <button onClick={() => set({ status: 'planned' })}>Zurücksetzen</button>}
           {block.status === 'skipped' && <button className="danger" onClick={() => { update(d => ({ ...d, blocks: d.blocks.filter(x => x.id !== block.id) })); onClose(); }}>Entfernen</button>}
         </div>
       )}
       <BlockExtrasForm value={draft} inherited={inherited} onChange={p => setDraft(x => ({ ...x, ...p }))} />
       {dirty && <div className="pop-actions"><button className="primary" onClick={() => set({})}>Details speichern</button><button onClick={onClose}>Verwerfen</button></div>}
-      {movable && !editing && <p className="pop-hint">„Verschieben“ gibt den Zeitpunkt frei, der Assistent plant neu. „Fixieren“ verhindert das Umplanen.</p>}
+      {planned && !editing && <p className="pop-hint">„Verschieben“ gibt den Zeitpunkt frei, der Assistent plant neu. „Fixieren“ verhindert das Umplanen.</p>}
     </div>
   );
 }

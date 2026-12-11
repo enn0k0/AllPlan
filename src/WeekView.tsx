@@ -2,9 +2,10 @@ import { memo, PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, us
 import { absenceOn, externalOn, titleOf, urlaubLabel, weekDays } from './scheduler';
 import { clamp, scrollParent, snap15, startGesture } from './dnd';
 import { DayColumn, Drag, DragMode, externalColor, H, Item, itemColor, Selection } from './DayColumn';
-import { addDays, minToHm, Now, parseISODate, weekdayOf, weekStartOf, WEEKDAYS } from './time';
+import { addDays, minToHm, Now, nowInfo, parseISODate, weekdayOf, weekStartOf, WEEKDAYS } from './time';
 import { Data } from './types';
 import { moveOccurrence, resetOccurrence } from './exceptions';
+import { rescheduleBlock } from './blockMove';
 import { dragRange, Range, tapRange } from './gridCreate';
 import { paneProps, reducedMotion } from './swipe';
 import { panes } from './carousel';
@@ -152,7 +153,7 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
     const { date, start, end, from } = dr;
     if (unchanged(dr)) return;
     if (dr.kind === 'block') {
-      update(d => ({ ...d, blocks: d.blocks.map(b => (b.id === dr.id ? { ...b, date, start, end, locked: true } : b)) }));
+      update(d => rescheduleBlock(d, dr.id, { date, start, end }, nowInfo()));
     } else if (!dr.series) {
       update(d => ({ ...d, events: d.events.map(e => (e.id === dr.id ? { ...e, date, start, end } : e)) }));
     } else if (scope === 'one') {
