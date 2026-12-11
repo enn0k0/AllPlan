@@ -13,6 +13,11 @@ Dieser Ordner enthält das Backend für AllPlan. Es
    iCloud ab,
 4. schickt – wenn eingerichtet – **Web-Push-Mitteilungen** an angemeldete Geräte: Erinnerungen, verpasste Blöcke,
    Morgen-Briefing, Wochenbilanz (siehe [Web Push](#web-push)).
+5. speichert **Projekte** (Kanban-Spalten, Aufgaben mit Unteraufgaben, Checklisten, Notizen) mit feldweisem
+   Abgleich zwischen Geräten,
+6. gibt **Claude** über einen MCP-Server (`/mcp`) Zugriff auf diese Projekte – per API-Token (Claude Code) oder
+   OAuth (claude.ai „Connector“), siehe [Claude/KI-Zugriff](../README.md#de-mcp),
+7. gleicht Projekte mit **Apple Erinnerungen** über einen iOS-Kurzbefehl ab, siehe [docs/shortcuts.md](../docs/shortcuts.md).
 
 Es läuft im **kostenlosen Tarif** von Cloudflare und ist für **eine Person** gedacht.
 
@@ -357,6 +362,33 @@ ihrem Zeitpunkt raus (im Mittel also pünktlich).
 - Die Adresse eines Abonnements muss `https://` sein und zu einem bekannten Push-Dienst gehören
   (`fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com`, `web.push.apple.com`/`*.push.apple.com`)
   – der Server schickt also keine Anfragen an beliebige Adressen. Größen sind begrenzt (Body 4 kB, Endpunkt 1 kB).
+## Projekte, Claude (MCP) und Apple Erinnerungen
+
+Migration `0006` (`npm run migrate:remote` bzw. automatisch über GitHub Actions) legt die Tabellen an. Die Formate
+stehen in [CLIENT_CONTRACT.md](CLIENT_CONTRACT.md#projekte-projektmanager-à-la-trellonotion-einfach); hier die
+Betriebsseite:
+
+- **Tokens** für Claude Code und Kurzbefehle erstellst du in der App (Einstellungen → Tokens; Klartext wird nur
+  einmal angezeigt). Ohne App-Oberfläche geht es auch per Terminal mit einer App-Sitzung:
+
+  ```bash
+  S=$(curl -s -X POST https://allplan-api.<dein-name>.workers.dev/api/login -H 'Content-Type: application/json' \
+        -d '{"password":"<APP_PASSWORD>"}' | sed 's/.*"token":"\([^"]*\)".*/\1/')
+  curl -s -X POST https://allplan-api.<dein-name>.workers.dev/api/tokens -H "Authorization: Bearer $S" \
+       -H 'Content-Type: application/json' -d '{"name":"Claude Code","scopes":["projects:read","projects:write"]}'
+  ```
+
+- **Claude Code:** `claude mcp add --transport http allplan https://allplan-api.<dein-name>.workers.dev/mcp --header "Authorization: Bearer ap_…"`
+- **claude.ai:** Einstellungen → Connectors → „Custom Connector hinzufügen“ → URL `https://allplan-api.<dein-name>.workers.dev/mcp`;
+  claude.ai registriert sich selbst (OAuth 2.1 mit PKCE), du bestätigst auf der AllPlan-Seite mit deinem
+  `APP_PASSWORD`. Die Verbindung erscheint danach in der Token-Liste und ist dort widerrufbar.
+- **Apple Erinnerungen:** Kurzbefehl nach [docs/shortcuts.md](../docs/shortcuts.md), Token mit Scope `reminders`.
+- **Grenzen je Token:** MCP 60 Anfragen/Minute und 2000/Tag, Erinnerungen 30/Minute und 1000/Tag (`429` mit
+  `Retry-After`).
+- **Schreibkosten (Free: 100 000 Zeilen/Tag):** eine geänderte Aufgabe ≈ 3–4 geschriebene Zeilen (Zeile, Index,
+  Protokoll, Zähler je Anfrage); jede Token-Anfrage 1 Zeile (Rate-Limit-Zähler). Ein Kurzbefehl-Lauf ohne
+  Änderungen schreibt nur diese eine Zeile. Der Cron räumt Protokoll (> 90 Tage), Grabsteine (> 180 Tage) und
+  abgelaufene OAuth-Daten auf.
 
 ---
 
@@ -378,6 +410,14 @@ ihrem Zeitpunkt raus (im Mittel also pünktlich).
 - Fremde Termine (z. B. Einladungen mit manipuliertem Inhalt) werden mit festen Obergrenzen ausgewertet
   (Verschachtelung, Wiederholungsregeln, Einträge je Termin), damit ein einzelner Termin den Abgleich nicht
   lahmlegen kann; Titel, Ort und Notiz zeigt die App nur als Text, Links nur mit `http(s)://`.
+- **API-Tokens/OAuth:** gespeichert wird nur der SHA-256-Hash; Prüfung per Hash-Suche (kein Klartextvergleich).
+  Scopes trennen Claude (`projects:read`/`projects:write`) und Kurzbefehle (`reminders`); Tokens verwalten kann
+  nur eine App-Sitzung. App-Sitzungen gelten nicht für `/mcp`, Tokens nicht für die App-Routen. OAuth: nur
+  `authorization_code` mit PKCE S256, exakte Redirect-URIs (nur `https` oder Loopback), Codes einmalig (5 min),
+  Refresh-Tokens rotieren; die Zustimmungsseite verlangt das `APP_PASSWORD` (gleiches Fehlversuch-Limit wie die
+  Anmeldung), ist gegen CSRF (Cookie + Origin) und Einbetten geschützt. Claude sieht **nur Projektdaten** – nicht
+  Planer-Dokument, Kalender oder Apple-Zugangsdaten. Falsche Tokens kosten keine Schreibvorgänge (nur eine
+  Leseanfrage); erraten lassen sich 256-Bit-Tokens nicht.
 - Deine **Planer-Daten** und die gelesenen Kalendertermine liegen in deiner D1-Datenbank bei Cloudflare
   (verschlüsselt auf dem Datenträger). Nur Anfragen mit gültigem Token dürfen sie lesen; Browser-Anfragen sind
   nur von den in `ALLOWED_ORIGINS` eingetragenen Adressen erlaubt.
@@ -391,6 +431,8 @@ ihrem Zeitpunkt raus (im Mittel also pünktlich).
 - **Push-Mitteilungen abschalten:** in der App das Gerät „Entfernen“ oder die Secrets `VAPID_*` löschen (dann
   sendet der Server nichts mehr). Gespeichert sind je Gerät nur die Push-Adresse, deren Schlüssel, ein Name und der
   User-Agent.
+- **Claude-/Kurzbefehl-Zugriff sperren:** in der App unter Tokens widerrufen (wirkt sofort, auch für claude.ai);
+  per Terminal `npx wrangler d1 execute allplan --remote --command "UPDATE api_tokens SET revoked_at = 1, refresh_hash = NULL"`.
 - **Alle App-Sitzungen beenden:** `APP_PASSWORD` neu setzen genügt nicht, weil vorhandene Tokens weiter gelten.
   Stattdessen: `npx wrangler d1 execute allplan --remote --command "DELETE FROM sessions"`.
 - **Alles entfernen:** `npx wrangler delete` (Worker) und `npx wrangler d1 delete allplan` (Datenbank).
@@ -402,7 +444,8 @@ ihrem Zeitpunkt raus (im Mittel also pünktlich).
 
 ```bash
 npm test            # vitest (ICS, RRULE, XML, Diff, Rückrichtung, Auth, Versionierung, Ablauf gegen nachgebautes iCloud,
-                    #   inkrementeller Abgleich inkl. Benchmark – Zeiten erscheinen in der Ausgabe)
+                    #   inkrementeller Abgleich inkl. Benchmark – Zeiten erscheinen in der Ausgabe; Projekte/Delta/
+                    #   Zusammenführen, Tokens/Scopes/Rate-Limit, MCP, OAuth inkl. PKCE/Redirects, Erinnerungen)
 npm run typecheck   # tsc für src/ und test/
 npx wrangler dev    # lokal; Secrets dafür in server/.dev.vars (nicht einchecken!)
 npm run migrate:local
@@ -430,6 +473,11 @@ Schreiben, Farbe auf beiden Geräten), Umzug nach „Privat“ ohne Doppel und o
 Modus „automatisch“; Web Push gegen einen nachgebauten Push-Dienst auf 127.0.0.1:8792 (Testnachricht
 verschlüsselt und mit gültigem VAPID-JWT, Geräteliste und Testknopf in der App, Gerät entfernen, 410 → gelöscht,
 Antippen-Link öffnet Tag und Block, Worker ohne VAPID → „Server nicht eingerichtet“).
+Modus „automatisch“; zuletzt Projekte/Tokens/MCP (initialize, tools/list, tools/call), Erinnerungen-Abgleich und
+der komplette OAuth-Ablauf (Registrierung, Zustimmung, Code + PKCE, Refresh) gegen das lokale D1 von wrangler.
+
+MCP lokal ausprobieren: `npx @modelcontextprotocol/inspector` mit URL `http://127.0.0.1:8787/mcp` und Header
+`Authorization: Bearer ap_…`, oder `claude mcp add --transport http allplan-dev http://127.0.0.1:8787/mcp --header "Authorization: Bearer ap_…"`.
 
 **Von Hand**, in vier Terminals:
 
@@ -480,7 +528,13 @@ Aufbau:
 | `src/push/send.ts` | Abonnements (D1), Versand, Cron-Schritt mit Zwischenspeicher |
 | `src/push/api.ts` | Routen `/api/push/…` |
 | `scripts/vapid-keys.mjs` | erzeugt lokal ein VAPID-Schlüsselpaar |
-| `migrations/` | D1-Schema (`0003`: Tabelle `docs`, bisheriger Datenstand → `planner`; `0004`: Spalte `apple_blocks.calendar`, bestehende Zeilen = „AllPlan“; `0005`: Tabellen `push_subscriptions` und `push_sent`) |
+| `src/projects/model.ts` | Projekte/Aufgaben: Felder, Prüfung, Zeile ↔ API |
+| `src/projects/store.ts` | feldweises Zusammenführen, Transaktion mit Versionsprüfung, Delta, Protokoll, Aufräumen |
+| `src/tokens.ts` | API-Tokens, Scopes, Rate-Limit (Zähler in `api_tokens`) |
+| `src/oauth.ts` | OAuth 2.1: Metadaten, DCR, Zustimmungsseite, Token, Refresh, Widerruf |
+| `src/mcp/server.ts`, `src/mcp/tools.ts` | MCP (JSON-RPC über HTTP) und die Werkzeuge |
+| `src/reminders.ts` | Apple-Erinnerungen-Abgleich für Kurzbefehle |
+| `migrations/` | D1-Schema (`0003`: Tabelle `docs`, bisheriger Datenstand → `planner`; `0004`: Spalte `apple_blocks.calendar`, bestehende Zeilen = „AllPlan“; `0005`: Tabellen `push_subscriptions` und `push_sent`; `0006`: Projekte, Protokoll, Tokens, OAuth) |
 | `test/e2e/` | Ende-zu-Ende-Test: Nachbau als HTTP-Server, Start-Skript, Playwright-Ablauf |
 
 Die Tests verwenden als D1-Ersatz echtes SQLite (`node:sqlite`) mit denselben Migrationen und einen

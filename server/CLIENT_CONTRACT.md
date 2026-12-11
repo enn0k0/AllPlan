@@ -11,8 +11,9 @@ Basis-URL: die Worker-URL, z. B. `https://allplan-api.<dein-name>.workers.dev`. 
 - **Fehler** haben immer die Form `{ "error": "Text auf Deutsch" }` (bei 409 zusätzlich `version` und `data`).
 - Statuscodes: `400` ungültige Eingabe, `401` nicht angemeldet/Token abgelaufen, `403` Ursprung nicht erlaubt,
   `404` unbekannte Route, `405` falsche Methode, `409` Versionskonflikt, `413` zu groß, `429` zu viele
-  Fehlversuche, `500` Serverfehler.
-- Alle Routen außer `POST /api/login` und `GET /api/push/key` verlangen `Authorization: Bearer <token>`.
+  Fehlversuche bzw. Rate-Limit (mit `Retry-After`), `500` Serverfehler.
+- Alle Routen unter `/api/` außer `POST /api/login` und `GET /api/push/key` verlangen `Authorization: Bearer <token>` (App-Sitzung);
+  Ausnahme `POST /api/reminders/sync` (API-Token mit Scope `reminders`). `/mcp` und `/oauth/*` siehe unten.
 - Zeiten sind **Minuten ab Mitternacht** in der Server-Zeitzone `TIMEZONE` (Standard `Europe/Berlin`),
   Daten sind `YYYY-MM-DD`, Wochentage `0 = Montag` – wie im bestehenden Datenmodell.
 
@@ -468,6 +469,234 @@ interface PushMessage {
 Der Service Worker (`public/push-sw.js`) zeigt sie an; Antippen öffnet `<App>/?day=<date>&block=<id>` (bzw.
 `&event=<id>`) oder schickt einer schon offenen App `{ type: "allplan-open", date, block, event }`.
 
+## Projekte (Projektmanager à la Trello/Notion, einfach)
+
+Projekte und Aufgaben liegen **nicht** im Dokument `planner`, sondern als einzelne Zeilen (Migration `0006`), damit
+Claude (MCP) und Kurzbefehle einzelne Aufgaben ändern können, ohne das ganze Dokument zu überschreiben. Die App
+gleicht sie per **Delta** ab und schreibt per **Batch** mit **feldweisem Zusammenführen**.
+
+> **Backup/Export:** Der Export/Import der App muss Projekte und Aufgaben mit umfassen (Client-Aufgabe): exportieren
+> = Ergebnis von `GET /api/projects/changes?since=0` (alle Seiten); importieren = `POST /api/projects/batch` mit
+> `base: 0` je Zeile (neue IDs nicht nötig, bestehende Zeilen werden feldweise überschrieben).
+
+### Datenmodell
+
+**Projekt**
+
+| Feld | Typ | Regeln / Bedeutung |
+| --- | --- | --- |
+| `id` | Text | vom Client vergeben, `^[A-Za-z0-9_-]{1,64}$` (z. B. `crypto.randomUUID()`) |
+| `name` | Text | 1–200 Zeichen, Pflicht beim Anlegen |
+| `color` | Text \| null | `#rrggbb` |
+| `columns` | Liste | 1–20 × `{ id, name, done }`; `id` `^[A-Za-z0-9_-]{1,32}$`, `name` 1–60; **genau eine** Spalte `done: true`. Standard: `ideas` „Ideen“, `todo` „To do“, `doing` „In Arbeit“, `done` „Erledigt“ (done) |
+| `goalId` | Text \| null | optionale Verknüpfung mit einem Ziel (`planner.goals[].id`); der Server prüft sie nicht |
+| `weeklyMinutes` | Zahl \| null | Wochenziel in Minuten (0–10080) |
+| `remindersList` | Text \| null | verknüpfte Liste in Apple Erinnerungen (Name, 1–200); eindeutig (ohne Groß/klein) unter nicht gelöschten Projekten |
+| `archived` | bool | |
+| `sort` | Zahl | Reihenfolge der Projekte (aufsteigend) |
+
+**Aufgabe** (auch Unteraufgabe)
+
+| Feld | Typ | Regeln / Bedeutung |
+| --- | --- | --- |
+| `id` | Text | wie oben |
+| `projectId` | Text | Pflicht beim Anlegen; Projekt muss existieren (nicht gelöscht) |
+| `parentId` | Text \| null | Unteraufgabe: übergeordnete Aufgabe im **selben** Projekt; **nur eine Ebene** (die übergeordnete hat selbst kein `parentId`, eine Aufgabe mit Unteraufgaben kann keine Unteraufgabe werden) |
+| `title` | Text | 1–500, Pflicht beim Anlegen (wird getrimmt) |
+| `status` | Text | Spalten-ID des Projekts; fehlt sie beim Anlegen → Standardspalte (`todo`, sonst erste nicht erledigte) |
+| `priority` | 0–3 | 0 keine, 1 niedrig, 2 mittel, 3 hoch |
+| `due` | Text \| null | `YYYY-MM-DD` |
+| `dueTime` | Zahl \| null | Minuten ab Mitternacht (0–1439, Server-Zeitzone); ohne `due` automatisch `null` |
+| `estimate` | Zahl \| null | geschätzte Dauer in Minuten (0–100000) |
+| `noSchedule` | bool | `true` = nicht automatisch einplanen |
+| `tags` | Text[] | ≤ 20 × 1–40 Zeichen, Doppelte entfernt |
+| `notes` | Text | Markdown, ≤ 20 000 Bytes (UTF-8), wird nicht getrimmt |
+| `checklist` | Liste | ≤ 100 × `{ id, text (1–300), done }`, IDs eindeutig |
+| `places` | Objekt | `{ preferred: Ort-ID[], excluded: Ort-ID[] }` je ≤ 20; Orte gehören dem Client (Server prüft nur das Format) |
+| `sort` | Zahl | Reihenfolge innerhalb von Projekt/Spalte bzw. unter Geschwistern |
+| `reminder` | `{ id, list }` \| null | **nur lesen**: verknüpfte Apple-Erinnerung (setzt nur der Erinnerungen-Abgleich) |
+
+Jede Zeile hat zusätzlich `version` (globale Änderungsnummer der letzten Änderung), `deleted`, `createdAt`,
+`updatedAt` (ISO). Gelöschte Zeilen sind **Grabsteine** und enthalten nur `id`, `deleted: true`, `version`,
+`updatedAt` (Aufgaben auch `projectId`). Steuerzeichen (außer Tab/Zeilenumbruch) werden in Texten abgelehnt.
+
+Grenzen: 200 Projekte, 2000 Aufgaben je Projekt, 200 Operationen und 512 KB je Batch.
+
+### `GET /api/projects/changes?since=<seq>&limit=<n>`
+
+Liefert alle Projekte und Aufgaben, die sich seit `since` geändert haben (Standard `since=0`, `limit` 1–1000,
+Standard 500):
+
+```json
+{ "next": 57, "more": false, "reset": false, "serverTime": "2026-12-11T09:00:00.000Z",
+  "projects": [ { "id": "p1", "name": "Haushalt", "columns": [ … ], "version": 12, "deleted": false, … } ],
+  "items":    [ { "id": "a1", "projectId": "p1", "title": "…", "version": 57, … }, { "id": "x", "projectId": "p1", "deleted": true, "version": 40, "updatedAt": "…" } ] }
+```
+
+- Den Wert `next` speichern und bei der nächsten Anfrage als `since` schicken. `more: true` → sofort weiter abfragen.
+- `since=0` (Erstabgleich) liefert nur lebende Zeilen; danach kommen auch Grabsteine.
+- Wird ein Projekt gelöscht, werden alle seine Aufgaben mit **derselben** Version zu Grabsteinen; eine Seite
+  trennt Zeilen gleicher Version nie (eine Seite kann deshalb größer als `limit` sein).
+- `reset: true`: `since` war älter als die Aufbewahrung der Grabsteine (180 Tage) → lokalen Stand **vollständig**
+  durch die Antwort ersetzen (alle Seiten).
+- Nebenläufigkeit: Versionen werden in der Schreib-Transaktion vergeben; ein Leser sieht nie eine Version, deren
+  Zeilen noch fehlen. Mehrfach geliefert werden kann eine Zeile, verloren geht keine.
+
+### `POST /api/projects/batch`
+
+```json
+{ "ops": [
+  { "type": "project", "id": "p1", "base": 0, "set": { "name": "Haushalt" } },
+  { "type": "item", "id": "a1", "base": 0, "set": { "projectId": "p1", "title": "Fenster putzen", "estimate": 60 } },
+  { "type": "item", "id": "a2", "base": 41, "at": 1765443600000, "set": { "status": "done" } },
+  { "type": "item", "id": "a3", "base": 41, "delete": true }
+] }
+```
+
+- `base`: Version der Zeile, auf der die Änderung beruht (beim Anlegen oder unbekannt `0`).
+- `at`: Zeitpunkt der Änderung beim Client in ms (für Offline-Änderungen wichtig; Standard = Ankunft, Werte in der
+  Zukunft werden auf „jetzt“ begrenzt).
+- `set`: **nur die geänderten Felder** (jedes Feld wird geprüft, unbekannte/serverseitige Felder → `400`).
+- `delete: true` statt `set`: Grabstein. Projekt löschen löscht alle Aufgaben mit; Aufgabe löschen löscht ihre
+  Unteraufgaben mit. Erneutes Löschen ist ok.
+- Operationen werden der Reihe nach angewendet (Projekt anlegen und im selben Batch Aufgaben darin anlegen geht)
+  und gemeinsam in **einer** Transaktion gespeichert.
+
+**Zusammenführen (je Feld):** Ein Feld aus `set` wird übernommen, wenn es sich auf dem Server seit `base` nicht
+geändert hat. Hat es sich geändert (gleichzeitige Änderung auf einem anderen Gerät, durch Claude oder durch
+Erinnerungen), gewinnt die **jüngere** Änderung: `at` des Clients gegen den Zeitpunkt der Server-Änderung (bei
+Gleichstand bleibt der Serverwert). Nicht geschickte Felder bleiben unberührt. Es gibt also **keinen 409** – das
+Ergebnis steht in der Antwort.
+
+**Folgeänderungen des Servers:** Projektwechsel einer Aufgabe nimmt ihre Unteraufgaben mit; passt die Spalte
+nicht zum neuen Projekt (und wurde `status` nicht mitgeschickt), kommt die Aufgabe in die Standardspalte.
+Entfernte Spalten: Aufgaben dort wandern in die Standardspalte. `dueTime` ohne `due` wird `null`.
+
+Antwort:
+
+```json
+{ "seq": 61, "results": [
+  { "type": "project", "id": "p1", "ok": true,  "row": { …aktuelle Zeile… } },
+  { "type": "item",    "id": "a2", "ok": false, "error": "Unbekannte Spalte: fertig", "row": { …aktuelle Serverzeile oder null… } }
+] }
+```
+
+- `400` nur bei kaputter Struktur (dann wurde **nichts** gespeichert; der Fehlertext beginnt mit `ops[i]:`).
+- Regelverstöße einer einzelnen Operation (Projekt fehlt/gelöscht, Spalte unbekannt, zweite Ebene, Grenzen,
+  Erinnerungsliste doppelt, Zeile gelöscht …) → `ok: false` nur für diese Operation, sie hinterlässt nichts; die
+  übrigen gelten. Der Client übernimmt `row` (Serverstand) und verwirft seine Änderung.
+- Der Client übernimmt bei `ok: true` die zurückgegebene `row` (inkl. neuer `version`) als neuen Stand.
+
+**Empfohlener Client-Ablauf:** lokale Änderungen je Zeile als `{ base, at, set }` sammeln (mehrere Änderungen
+desselben Felds überschreiben sich, `base` bleibt die zuletzt vom Server bekannte Version) → bei Verbindung
+`POST /api/projects/batch` (in Blöcken ≤ 200) → danach `GET /api/projects/changes?since=<next>` bis `more: false`.
+Für die Sortierung reicht ein Zahlenwert zwischen den Nachbarn (z. B. Mittelwert).
+
+### `GET /api/projects/log?before=<seq>&limit=<n>&id=<zeilen-id>`
+
+Änderungsprotokoll (neueste zuerst, `limit` ≤ 200, 90 Tage aufbewahrt) – für „Verlauf“ und „Rückgängig“:
+
+```json
+{ "entries": [ { "seq": 61, "entity": "item", "id": "a2", "source": "claude", "actor": "tok_…", "at": "…",
+  "diff": { "op": "update", "fields": { "status": ["todo", "done"] } } } ] }
+```
+
+`source`: `app` | `claude` | `shortcut`; `actor`: ID des Tokens (bei Claude/Kurzbefehl). `diff.op`: `create`,
+`update`, `delete`; `fields`: `[alt, neu]` (lange Texte gekürzt). Rückgängig = Batch mit den alten Werten.
+
+## API-Tokens (Claude, Kurzbefehle)
+
+Nur mit App-Sitzung (nie mit einem Token selbst). Tokens beginnen mit `ap_`, Server speichert nur den SHA-256.
+
+| Route | Body / Antwort |
+| --- | --- |
+| `GET /api/tokens` | `{ tokens: [TokenInfo], scopes: [...], mcpUrl, remindersUrl }` |
+| `POST /api/tokens` | `{ name: "Claude Code", scopes: ["projects:read","projects:write"] }` → `201 { token: "ap_…", …TokenInfo }` – **Klartext nur dieses eine Mal** anzeigen (Kopieren-Knopf) |
+| `POST /api/tokens/:id/revoke` | sofort ungültig (auch OAuth-Verbindungen inkl. Refresh-Token) → `{ ok: true }`, sonst `404` |
+| `POST /api/tokens/:id/delete` | widerrufenes Token aus der Liste entfernen → `{ ok: true }`, sonst `404` |
+
+`TokenInfo`: `{ id, name, kind: "api"|"oauth", scopes, prefix (erste Zeichen zum Wiedererkennen), clientId,
+createdAt, lastUsedAt, revokedAt, expiresAt }`. OAuth-Verbindungen (claude.ai) erscheinen automatisch mit
+`kind: "oauth"` und dem Namen des Clients. Scopes: `projects:read` (lesen über MCP), `projects:write`
+(ändern über MCP), `reminders` (nur `POST /api/reminders/sync`). Höchstens 50 aktive Tokens.
+Vorschlag für die UI: zwei Vorlagen „Claude (MCP)“ = `projects:read`+`projects:write` und „Kurzbefehl
+Erinnerungen“ = `reminders`; `mcpUrl`/`remindersUrl` zum Kopieren anzeigen.
+
+## MCP-Server (`/mcp`) für Claude
+
+Streamable HTTP (JSON-RPC 2.0), Protokollversionen `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`.
+Antworten immer als `application/json` (kein SSE; `GET`/`DELETE /mcp` → `405`), zustandslos (keine
+`Mcp-Session-Id`). Notifications → `202`. Auth: `Authorization: Bearer <API-Token oder OAuth-Access-Token>` mit
+Scope `projects:read`; Schreib-Werkzeuge brauchen zusätzlich `projects:write`. Fehlt/ungültig → `401` mit
+`WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource/mcp"`; falscher Scope →
+`403 insufficient_scope`. Rate-Limit je Token: 60 Anfragen/Minute, 2000/Tag → `429` mit `Retry-After`.
+Browser-Ursprünge: nur `ALLOWED_ORIGINS`, `https://claude.ai`, `https://claude.com` (sonst `403`).
+
+Werkzeuge: `list_projects`, `list_tasks` (Filter `project`, `status`, `dueBefore`, `text`, `includeDone`,
+`includeSubtasks`, `limit`), `get_task`, `create_task`, `add_subtask`, `update_task` (inkl. `appendNotes`),
+`move_task` (`status` | `done`, `project`, `parentId`, `position`), `search`, `get_schedule_info`
+(Wochenziel, offene Aufgaben, Summe der Schätzungen, Aufgaben ohne Schätzung, überfällig, fällig in 7 Tagen –
+Zeitblöcke kennt der Server nicht). Projekte/Spalten dürfen per ID oder Name angegeben werden. Änderungen
+laufen über dieselbe Zusammenführung wie die App und stehen im Protokoll mit `source: "claude"`.
+
+## OAuth 2.1 (claude.ai „Custom Connector“)
+
+| Route | Zweck |
+| --- | --- |
+| `GET /.well-known/oauth-protected-resource[/mcp]` | RFC 9728: `resource` = `<origin>/mcp`, `authorization_servers` = `[<origin>]` |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 Metadaten |
+| `POST /oauth/register` | RFC 7591 dynamische Registrierung: `redirect_uris` (1–5, nur `https://…` oder `http://127.0.0.1|localhost|[::1]…`), `client_name`, `token_endpoint_auth_method` (`none` Standard, `client_secret_post`/`_basic` → Secret). Begrenzung: 10/h je IP, 50 gesamt (unbenutzte nach 1 Tag gelöscht) |
+| `GET /oauth/authorize` | Zustimmungsseite (HTML): Client-Name, Ziel-Host, Scopes, Passwortfeld (`APP_PASSWORD`) |
+| `POST /oauth/authorize` | Formular; CSRF-Cookie + Origin-Prüfung; Fehlversuch-Limit wie `/api/login` (10/h je IP, gemeinsamer Zähler) |
+| `POST /oauth/token` | `authorization_code` (+ `code_verifier`, PKCE **S256 Pflicht**, `redirect_uri` exakt) und `refresh_token` (rotierend; altes wird ungültig) |
+| `POST /oauth/revoke` | RFC 7009 |
+
+Access-Token `apo_…` gilt 1 Stunde, Refresh-Token `apr_…` 60 Tage; Scopes nur `projects:read projects:write`
+(nie `reminders`). Codes gelten 5 Minuten und nur einmal. Diese Routen antworten mit
+`Access-Control-Allow-Origin: *` (keine Cookies); die Zustimmungsseite verbietet Einbetten (`frame-ancestors
+'none'`) und Skripte.
+
+## Apple Erinnerungen (`POST /api/reminders/sync`)
+
+Für einen iOS-Kurzbefehl (Anleitung: [docs/shortcuts.md](../docs/shortcuts.md)). Auth: API-Token mit Scope
+`reminders`; Rate-Limit 30/Minute, 1000/Tag. Body ≤ 512 KB, ≤ 500 Erinnerungen.
+
+```json
+{ "reminders": [ { "id": "…", "title": "Milch", "list": "Einkauf", "due": "2026-12-12T09:00:00+01:00",
+                   "notes": "", "priority": 1, "completed": false, "modified": "2026-12-11T08:00:00Z" } ],
+  "created": [ { "itemId": "…", "reminderId": "…" } ],
+  "config": { "createProjects": true } }
+```
+
+- `due`: `""` (keine), `YYYY-MM-DD` oder ISO 8601 (mit `Z`/`+01:00` → Server-Zeitzone; 00:00 = ganztägig);
+  unlesbar → Fälligkeit bleibt unverändert. `priority`: Apple 0–9 oder `none|low|medium|high`/`niedrig|mittel|hoch`.
+  `completed`: bool oder `true/false/ja/nein/1/0`. `modified` optional.
+- Liste → Projekt mit `remindersList` gleichen Namens; unbekannt → neues Projekt (außer `createProjects: false`).
+- Antwort (flach für Kurzbefehle):
+
+```json
+{ "ok": true,
+  "complete": { "<reminderId>": "1" }, "reopen": { "<reminderId>": "1" },
+  "update": { "<reminderId>": { "title": "…", "due": "…", "notes": "…", "list": "…", "priority": 1, "priorityText": "high" } },
+  "create": [ { "itemId": "…", "title": "…", "list": "…", "due": "…", "notes": "…", "priority": 0, "priorityText": "none" } ],
+  "editCount": 2, "createCount": 1,
+  "counts": { "received": 4, "imported": 1, "changedInAllPlan": 2, "linked": 0, "offered": 1, "projectsCreated": 0 },
+  "warnings": [], "summary": "4 Erinnerungen · 1 neu in AllPlan · …" }
+```
+
+`editCount` = Einträge in complete+reopen+update, `createCount` = Länge von `create` (für „Wenn > 0“ im
+Kurzbefehl). Toleriert: `reminders`/`created` als einzelnes Objekt statt Liste oder als `""`.
+
+Regeln: Zuordnung über die Erinnerungs-ID (keine Doppel). Drei-Wege-Vergleich je Feld (Titel, Notizen,
+Priorität, Fälligkeit, erledigt, Liste) gegen den zuletzt abgeglichenen Stand: nur eine Seite geändert → diese
+gewinnt; beide → jüngere Änderung (`modified` gegen Feldzeitpunkt in AllPlan; ohne `modified` gewinnt die
+Erinnerung). Erledigt: eine Änderung gewinnt gegen keine Änderung, beim ersten Verknüpfen gewinnt „erledigt“;
+erledigt in Erinnerungen → Aufgabe in die `done`-Spalte, wieder geöffnet → Standardspalte. Erledigte, nie
+verknüpfte Erinnerungen werden nicht importiert. In AllPlan gelöschte Aufgabe → Erinnerung wird abgehakt (nie
+gelöscht). Gelöschte Erinnerungen erkennt der Server nicht. `create` enthält offene Hauptaufgaben verknüpfter
+Projekte ohne Erinnerung (≤ 50, erneut erst nach 10 Minuten); fehlt die Rückmeldung `created`, wird eine später
+auftauchende Erinnerung gleichen Titels in derselben Liste verknüpft statt doppelt importiert.
+
 ## Stand im Client
 
 Der Client (`src/sync.ts`, `src/Account.tsx`, `src/merge.ts`) setzt diesen Vertrag um: Anmeldung, benannte
@@ -476,3 +705,12 @@ gesperrten Blöcken (📌), Apple-Einstellungen (`enabled`, `mode`, `read`; `set
 Auswahl „Apple-Kalender“ an Zielen, Aufgaben und Terminen samt Kalenderfarben (`src/appleCalendars.tsx`),
 Web Push (`src/push.ts`, `src/notify.ts`, `src/Notifications.tsx`, `public/push-sw.js`).
 Ende-zu-Ende geprüft mit `npm run e2e` in `server/` (siehe README, „Lokal testen“).
+
+**Noch offen im Client:** Oberfläche für Projekte (Board/Liste, Delta-Abgleich über `/api/projects/changes` und
+`/api/projects/batch`), Token-Verwaltung (`/api/tokens`) und Projekte im Backup/Export. Die Server-Seite ist
+fertig und getestet (vitest + E2E-Schritt „Projekte/MCP/OAuth/Erinnerungen“).
+Die Anleitungen (README „Claude/KI-Zugriff“, docs/shortcuts.md) verwenden diese Bezeichnungen, bitte so in der
+Oberfläche übernehmen (oder die Anleitungen anpassen): Einstellungen → **Zugriffs-Tokens** → **Neues Token**
+(Name, Berechtigungen **Projekte lesen** = `projects:read`, **Projekte bearbeiten** = `projects:write`,
+**Apple Erinnerungen** = `reminders`) → **Erstellen**; je Eintrag **Widerrufen**. Beim Projekt das Feld
+**Erinnerungsliste** (`remindersList`).

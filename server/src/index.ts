@@ -11,6 +11,15 @@ import { isValidTimeZone } from './time';
 import { SERVER_OWNED_KEYS } from './types';
 import { pushRoutes } from './push/api';
 import { FetchFn, pushFetch, runPush, vapidFromEnv } from './push/send';
+import { applyOps, delta, DELTA_LIMIT, parseOps, purgeOld, readLog } from './projects/store';
+import { LIMITS, ValidationError } from './projects/model';
+import {
+  activeTokenCount, authenticateToken, AuthFailure, createApiToken, deleteToken, LIMIT_MCP, LIMIT_REMINDERS, listTokens, MAX_ACTIVE_TOKENS,
+  parseScopes, revokeToken, SCOPES,
+} from './tokens';
+import * as oauth from './oauth';
+import { handleMcpBody, MAX_MCP_BYTES, parseErrorBody, SUPPORTED_VERSIONS } from './mcp/server';
+import { MAX_BODY as MAX_REMINDERS_BODY, parseSyncInput, SyncInputError, syncReminders } from './reminders';
 
 export interface Env {
   DB: Db;
@@ -47,12 +56,26 @@ interface Ctx {
 
 type Handler = (c: Ctx) => Promise<Response>;
 
+/**
+ * CORS-/Ursprungsregel je Route:
+ *  - app:    nur ALLOWED_ORIGINS (fremde Browser-Ursprünge → 403); Anfragen ohne Origin (z. B. Kurzbefehle) erlaubt
+ *  - public: öffentliche OAuth-Metadaten/-Endpunkte, `Access-Control-Allow-Origin: *` (ohne Cookies/Credentials)
+ *  - mcp:    ohne Origin (Server-zu-Server, CLI) erlaubt; mit Origin nur ALLOWED_ORIGINS oder claude.ai/claude.com
+ *            (Schutz vor DNS-Rebinding laut MCP-Spezifikation)
+ *  - self:   OAuth-Zustimmungsseite: ohne Origin oder nur der eigene Ursprung (Formular auf der eigenen Seite)
+ */
+type CorsPolicy = 'app' | 'public' | 'mcp' | 'self';
+
 interface Route {
   method: string;
   path: string;
   auth: boolean;
+  cors?: CorsPolicy;
   handler: Handler;
 }
+
+/** Browser-Ursprünge, die /mcp zusätzlich zu ALLOWED_ORIGINS aufrufen dürfen. */
+export const MCP_ORIGINS = ['https://claude.ai', 'https://claude.com'];
 
 export const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers } });
@@ -98,6 +121,15 @@ function matchPath(pattern: string, path: string): Record<string, string> | null
   }
   return params;
 }
+
+const intParam = (url: URL, name: string, def: number, min: number, max: number) => {
+  const raw = url.searchParams.get(name);
+  if (raw === null || raw === '') return def;
+  if (!/^\d{1,15}$/.test(raw)) throw new HttpError(400, `${name} muss eine ganze Zahl sein.`);
+  const n = Number(raw);
+  if (n < min || n > max) throw new HttpError(400, `${name} muss zwischen ${min} und ${max} liegen.`);
+  return n;
+};
 
 const parseBudget = (env: Env) => {
   const n = parseInt(env.PARSE_BUDGET ?? '', 10);
@@ -295,21 +327,190 @@ export function createApp(opts: { http?: HttpFn; now?: () => number; push?: Fetc
     },
     // Web Push: /api/push/key (öffentlich), subscriptions, subscribe, unsubscribe, test
     ...pushRoutes({ readJson, now, fetch: () => pushHttp }),
+
+    // ------------------------------------------------------------------------------------ Projekte
+    {
+      method: 'GET', path: '/api/projects/changes', auth: true,
+      handler: async ({ env, url }) => {
+        const since = intParam(url, 'since', 0, 0, Number.MAX_SAFE_INTEGER);
+        const limit = intParam(url, 'limit', DELTA_LIMIT, 1, 1000);
+        return json({ ...(await delta(env.DB, since, limit)), serverTime: new Date(now()).toISOString() });
+      },
+    },
+    {
+      method: 'POST', path: '/api/projects/batch', auth: true,
+      handler: async ({ req, env }) => {
+        const body = await readJson(req, LIMITS.batchBytes);
+        let ops;
+        try { ops = parseOps(body); } catch (e) { if (e instanceof ValidationError) return fail(400, e.message); throw e; }
+        const r = await applyOps(env.DB, ops, { source: 'app', actor: null, now: now() });
+        return json({ seq: r.seq, results: r.results });
+      },
+    },
+    {
+      method: 'GET', path: '/api/projects/log', auth: true,
+      handler: async ({ env, url }) => {
+        const id = url.searchParams.get('id') ?? undefined;
+        if (id !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return fail(400, 'id ist ungültig.');
+        const entries = await readLog(env.DB, {
+          before: intParam(url, 'before', 0, 0, Number.MAX_SAFE_INTEGER) || undefined,
+          limit: intParam(url, 'limit', 50, 1, 200),
+          id,
+        });
+        return json({ entries });
+      },
+    },
+
+    // -------------------------------------------------------------------------------------- Tokens
+    {
+      method: 'GET', path: '/api/tokens', auth: true,
+      handler: async ({ env, url }) => json({
+        tokens: await listTokens(env.DB),
+        scopes: SCOPES,
+        mcpUrl: `${url.origin}/mcp`,
+        remindersUrl: `${url.origin}/api/reminders/sync`,
+      }),
+    },
+    {
+      method: 'POST', path: '/api/tokens', auth: true,
+      handler: async ({ req, env }) => {
+        const body = (await readJson(req)) as { name?: unknown; scopes?: unknown } | null;
+        const name = typeof body?.name === 'string' ? body.name.trim() : '';
+        if (!name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name)) return fail(400, 'name muss 1–80 Zeichen lang sein.');
+        const scopes = parseScopes(body?.scopes);
+        if (!scopes) return fail(400, `scopes muss eine nicht leere Liste aus ${SCOPES.join(', ')} sein.`);
+        if ((await activeTokenCount(env.DB, now())) >= MAX_ACTIVE_TOKENS) return fail(400, `Höchstens ${MAX_ACTIVE_TOKENS} aktive Tokens – bitte alte widerrufen.`);
+        const r = await createApiToken(env.DB, name, scopes, now(), env.APP_PASSWORD);
+        return json({ token: r.token, ...r.info }, 201);
+      },
+    },
+    {
+      method: 'POST', path: '/api/tokens/:id/revoke', auth: true,
+      handler: async ({ env, params }) =>
+        (await revokeToken(env.DB, params.id, now())) ? json({ ok: true }) : fail(404, 'Token nicht gefunden oder schon widerrufen.'),
+    },
+    {
+      method: 'POST', path: '/api/tokens/:id/delete', auth: true,
+      handler: async ({ env, params }) =>
+        (await deleteToken(env.DB, params.id)) ? json({ ok: true }) : fail(404, 'Nur widerrufene Tokens können gelöscht werden.'),
+    },
+
+    // ---------------------------------------------------------------------- Apple Erinnerungen
+    {
+      method: 'POST', path: '/api/reminders/sync', auth: false,
+      handler: async ({ req, env }) => {
+        const a = await authenticateToken(env.DB, bearer(req), 'reminders', LIMIT_REMINDERS, now());
+        if (!a.ok) return tokenFailure(a);
+        const body = await readJson(req, MAX_REMINDERS_BODY);
+        let input;
+        try { input = parseSyncInput(body, timezone(env)); } catch (e) { if (e instanceof SyncInputError) return fail(400, e.message); throw e; }
+        return json(await syncReminders(env.DB, input, { now: now(), tz: timezone(env), tokenId: a.principal.tokenId }));
+      },
+    },
+
+    // ----------------------------------------------------------------------------------------- MCP
+    { method: 'POST', path: '/mcp', auth: false, cors: 'mcp', handler: c => mcpPost(c) },
+    { method: 'GET', path: '/mcp', auth: false, cors: 'mcp', handler: async () => json({ error: 'Nur POST (kein SSE-Stream).' }, 405, { Allow: 'POST' }) },
+    { method: 'DELETE', path: '/mcp', auth: false, cors: 'mcp', handler: async () => json({ error: 'Keine Sitzungen.' }, 405, { Allow: 'POST' }) },
+
+    // --------------------------------------------------------------------------------------- OAuth
+    { method: 'GET', path: '/.well-known/oauth-protected-resource', auth: false, cors: 'public', handler: async ({ url }) => json(oauth.protectedResourceMetadata(url.origin)) },
+    { method: 'GET', path: '/.well-known/oauth-protected-resource/mcp', auth: false, cors: 'public', handler: async ({ url }) => json(oauth.protectedResourceMetadata(url.origin)) },
+    { method: 'GET', path: '/.well-known/oauth-authorization-server', auth: false, cors: 'public', handler: async ({ url }) => json(oauth.authorizationServerMetadata(url.origin)) },
+    { method: 'GET', path: '/.well-known/oauth-authorization-server/mcp', auth: false, cors: 'public', handler: async ({ url }) => json(oauth.authorizationServerMetadata(url.origin)) },
+    {
+      method: 'POST', path: '/oauth/register', auth: false, cors: 'public',
+      handler: async ({ req, env }) => oauth.register(env.DB, await readJson(req, 8192), rateLimitKey(req.headers.get('CF-Connecting-IP')), now()),
+    },
+    { method: 'GET', path: '/oauth/authorize', auth: false, cors: 'self', handler: ({ req, env, url }) => oauth.authorizeGet(req, env, url) },
+    { method: 'POST', path: '/oauth/authorize', auth: false, cors: 'self', handler: ({ req, env, url }) => oauth.authorizePost(req, env, url, now()) },
+    { method: 'POST', path: '/oauth/token', auth: false, cors: 'public', handler: ({ req, env, url }) => oauth.token(req, env, url, now()) },
+    { method: 'POST', path: '/oauth/revoke', auth: false, cors: 'public', handler: ({ req, env }) => oauth.revoke(req, env, now()) },
   ];
+
+  /** 401/403/429 für Token-Routen (mit Retry-After bzw. WWW-Authenticate für MCP). */
+  function tokenFailure(a: AuthFailure, url?: URL): Response {
+    const headers: Record<string, string> = {};
+    if (a.retryAfter) headers['Retry-After'] = String(a.retryAfter);
+    if (url && (a.status === 401 || a.status === 403)) {
+      const meta = `resource_metadata="${url.origin}/.well-known/oauth-protected-resource/mcp"`;
+      headers['WWW-Authenticate'] = a.status === 403
+        ? `Bearer error="insufficient_scope", scope="projects:read", ${meta}`
+        : `Bearer ${a.invalidToken ? 'error="invalid_token", ' : ''}${meta}`;
+    }
+    return json({ error: a.error }, a.status, headers);
+  }
+
+  async function mcpPost({ req, env, url }: Ctx): Promise<Response> {
+    const a = await authenticateToken(env.DB, bearer(req), 'projects:read', LIMIT_MCP, now());
+    if (!a.ok) return tokenFailure(a, url);
+    const version = req.headers.get('MCP-Protocol-Version');
+    if (version && !SUPPORTED_VERSIONS.includes(version)) return fail(400, `Nicht unterstützte MCP-Protokollversion. Unterstützt: ${SUPPORTED_VERSIONS.join(', ')}`);
+    if (!(req.headers.get('Content-Type') ?? '').toLowerCase().startsWith('application/json')) return fail(415, 'Content-Type muss application/json sein.');
+    let body: unknown;
+    try {
+      body = await readJson(req, MAX_MCP_BYTES);
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 400) return json(parseErrorBody(), 400);
+      throw e;
+    }
+    const out = await handleMcpBody(body, {
+      headerVersion: version,
+      ctx: { db: env.DB, now: now(), tz: timezone(env), tokenId: a.principal.tokenId, scopes: a.principal.scopes },
+    });
+    return out === null ? new Response(null, { status: 202 }) : json(out);
+  }
 
   // ----------------------------------------------------------------------------------------- CORS
 
-  function corsHeaders(req: Request, env: Env): Record<string, string> {
+  const appOrigins = (env: Env) => (env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
+
+  /** CORS-Kopfzeilen und ob ein (Browser-)Ursprung die Route benutzen darf. */
+  function cors(policy: CorsPolicy, req: Request, env: Env, url: URL): { allowed: boolean; headers: Record<string, string> } {
     const origin = req.headers.get('Origin');
-    const allowed = (env.ALLOWED_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
-    if (!origin || !allowed.includes(origin)) return {};
-    return {
-      'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-      'Access-Control-Max-Age': '86400',
-      Vary: 'Origin',
-    };
+    switch (policy) {
+      case 'public':
+        return {
+          allowed: true,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type, MCP-Protocol-Version',
+            'Access-Control-Max-Age': '86400',
+          },
+        };
+      case 'self':
+        return { allowed: !origin || origin === url.origin, headers: {} };
+      case 'mcp': {
+        if (!origin) return { allowed: true, headers: {} };
+        if (!appOrigins(env).includes(origin) && !MCP_ORIGINS.includes(origin)) return { allowed: false, headers: {} };
+        return {
+          allowed: true,
+          headers: {
+            'Access-Control-Allow-Origin': origin,
+            'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID',
+            'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id, MCP-Protocol-Version',
+            'Access-Control-Max-Age': '86400',
+            Vary: 'Origin',
+          },
+        };
+      }
+      default: {
+        if (!origin) return { allowed: true, headers: {} };
+        if (!appOrigins(env).includes(origin)) return { allowed: false, headers: {} };
+        return {
+          allowed: true,
+          headers: {
+            'Access-Control-Allow-Origin': origin,
+            'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+            'Access-Control-Max-Age': '86400',
+            Vary: 'Origin',
+          },
+        };
+      }
+    }
   }
 
   function withHeaders(res: Response, extra: Record<string, string>): Response {
@@ -321,19 +522,17 @@ export function createApp(opts: { http?: HttpFn; now?: () => number; push?: Fetc
 
   async function handle(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    const origin = req.headers.get('Origin');
-    const cors = corsHeaders(req, env);
-    if (req.method === 'OPTIONS') {
-      return new Response(null, { status: origin && !cors['Access-Control-Allow-Origin'] ? 403 : 204, headers: cors });
-    }
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+    const matches = routes.map(r => ({ r, params: matchPath(r.path, path) })).filter(m => m.params);
+    const hit = matches.find(m => m.r.method === req.method);
+    const policy: CorsPolicy = (hit ?? matches[0])?.r.cors ?? 'app';
+    const cr = cors(policy, req, env, url);
+    if (req.method === 'OPTIONS') return new Response(null, { status: cr.allowed ? 204 : 403, headers: cr.headers });
     // Browser-Anfragen von fremden Ursprüngen gar nicht erst bearbeiten
-    if (origin && !cors['Access-Control-Allow-Origin']) return withHeaders(fail(403, 'Ursprung nicht erlaubt.'), {});
+    if (!cr.allowed) return withHeaders(fail(403, 'Ursprung nicht erlaubt.'), {});
 
     let res: Response;
     try {
-      const path = url.pathname.replace(/\/+$/, '') || '/';
-      const matches = routes.map(r => ({ r, params: matchPath(r.path, path) })).filter(m => m.params);
-      const hit = matches.find(m => m.r.method === req.method);
       if (!matches.length) res = fail(404, 'Nicht gefunden.');
       else if (!hit) res = fail(405, 'Methode nicht erlaubt.');
       else {
@@ -355,7 +554,7 @@ export function createApp(opts: { http?: HttpFn; now?: () => number; push?: Fetc
         res = fail(500, 'Interner Fehler.');
       }
     }
-    return withHeaders(res, cors);
+    return withHeaders(res, cr.headers);
   }
 
   return {
@@ -365,6 +564,15 @@ export function createApp(opts: { http?: HttpFn; now?: () => number; push?: Fetc
      * ab – nur, wenn Apple eingerichtet, eingeschaltet und auf „automatisch“ gestellt ist.
      */
     scheduled: async (_event: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }) => {
+      // Aufräumen (Protokoll > 90 Tage, Grabsteine > 180 Tage, abgelaufene OAuth-Codes/-Verbindungen)
+      ctx.waitUntil((async () => {
+        try {
+          await purgeOld(env.DB, now());
+          await oauth.purgeOAuth(env.DB, now());
+        } catch (e) {
+          console.error('purge', e instanceof Error ? e.message : 'error');
+        }
+      })());
       ctx.waitUntil((async () => {
         // Zuerst Web Push (zeitkritisch, wenige Anfragen); deren Unteranfragen gehen vom Budget des Apple-Abgleichs ab
         let used = 0;
