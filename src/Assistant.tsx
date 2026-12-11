@@ -5,17 +5,18 @@ import { formatAmount, reviewGoals, suggestions } from './review';
 import { effectiveTarget, goalProgress, Issue } from './scheduler';
 import { sampleData } from './store';
 import { fmtDuration, minToHm, Now, weekStartOf } from './time';
-import { Data } from './types';
+import { Data, Place } from './types';
 import { displayColor } from './theme';
 
 type Update = (fn: (d: Data) => Data) => void;
 
 const EXAMPLES = ['Zahnarzt Do 14 Uhr 1h', 'jeden Mo und Mi 18-19 Uhr Chor', 'Sport 3x pro Woche abends 60min', 'Bericht bis Fr 2h wichtig'];
 
-function QuickAdd({ now, update }: { now: Now; update: Update }) {
+function QuickAdd({ now, update, places }: { now: Now; update: Update; places: Place[] }) {
   const [text, setText] = useState('');
   const [added, setAdded] = useState<string | null>(null);
-  const result = useMemo(() => parseQuick(text, now), [text, now]);
+  // Bekannte Orte: „Uni morgen 13–18“ wird zum Zeitfenster
+  const result = useMemo(() => parseQuick(text, now, places), [text, now, places]);
   const submit = () => {
     if (!result) return;
     update(d => applyQuick(d, result));
@@ -128,7 +129,7 @@ export function Assistant({ data, ws, now, issues, update, notify, onNotify }: {
 
   return (
     <div className="panel">
-      <QuickAdd now={now} update={update} />
+      <QuickAdd now={now} update={update} places={data.places ?? []} />
 
       {empty ? (
         <div className="card">

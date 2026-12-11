@@ -1,6 +1,7 @@
 import { ReactNode } from 'react';
 import { ALARM_OPTIONS, alarmLabel, alarmsText } from './extras';
-import { CalendarExtras } from './types';
+import { CalendarExtras, Place } from './types';
+import { PlaceField } from './PlacesUI';
 
 /**
  * Mehrfachauswahl für Erinnerungen. undefined = nicht gesetzt (Beschriftung `unsetLabel`, z. B. „Standard“),
@@ -27,9 +28,11 @@ const F = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 /** Kurzfassung für die Kopfzeile des eingeklappten Abschnitts. */
-function summary(x: CalendarExtras) {
+function summary(x: CalendarExtras, places?: Place[]) {
   const parts: string[] = [];
-  if (x.location?.trim()) parts.push(`📍 ${x.location.trim()}`);
+  const p = x.placeId ? places?.find(y => y.id === x.placeId) : undefined;
+  if (p) parts.push(`📍 ${p.name}`);
+  else if (x.location?.trim()) parts.push(`📍 ${x.location.trim()}`);
   if (x.notes?.trim()) parts.push('Notiz');
   if (x.url?.trim()) parts.push('Link');
   if (x.alarms !== undefined) parts.push(`🔔 ${alarmsText(x.alarms)}`);
@@ -40,12 +43,18 @@ function summary(x: CalendarExtras) {
  * Einklappbarer Abschnitt „Details“ (Ort, Notiz, Link, Erinnerungen) für Termine, Ziele und Aufgaben.
  * Leere Texte werden beim Speichern entfernt (cleanExtras); Erinnerungen „Standard“ = settings.defaultAlarms.
  */
-export function DetailsSection({ value, onChange, apple = true }: { value: CalendarExtras; onChange: (p: CalendarExtras) => void; apple?: boolean }) {
-  const s = summary(value);
+export function DetailsSection({ value, onChange, apple = true, places }: {
+  value: CalendarExtras; onChange: (p: CalendarExtras) => void; apple?: boolean;
+  /** Orte zur Auswahl (Ort-Chips statt nur freiem Text) */
+  places?: Place[];
+}) {
+  const s = summary(value, places);
   return (
     <details className="extras">
       <summary>Details{s && <span className="muted small"> · {s}</span>}</summary>
-      <F label="Ort"><input value={value.location ?? ''} onChange={e => onChange({ location: e.target.value })} placeholder="z. B. Fitnessstudio" /></F>
+      {places
+        ? <PlaceField places={places} value={value} onChange={onChange} />
+        : <F label="Ort"><input value={value.location ?? ''} onChange={e => onChange({ location: e.target.value })} placeholder="z. B. Fitnessstudio" /></F>}
       <F label="Notiz"><textarea rows={3} value={value.notes ?? ''} onChange={e => onChange({ notes: e.target.value })} /></F>
       <F label="Link"><input type="url" inputMode="url" value={value.url ?? ''} onChange={e => onChange({ url: e.target.value })} placeholder="https://…" /></F>
       <F label="Erinnerungen (vorher)"><AlarmPicker value={value.alarms} onChange={alarms => onChange({ alarms })} unsetLabel="Standard" /></F>

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { titleOf } from './scheduler';
-import { resolveExtras, sourceOf } from './extras';
+import { blockLocation, resolveExtras, sourceOf } from './extras';
 import { BlockExtrasForm } from './Details';
 import { addDays, nowInfo } from './time';
 import { reschedulable, rescheduleBlock } from './blockMove';
@@ -31,7 +31,8 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
   const [draft, setDraft] = useState<CalendarExtras>(() => Object.fromEntries(FIELDS.map(f => [f, block[f]])));
   const dirty = FIELDS.some(f => JSON.stringify(draft[f]) !== JSON.stringify(block[f]));
   const src = sourceOf(data, block);
-  const inherited: CalendarExtras = { location: src?.location, notes: src?.notes, url: src?.url, alarms: src?.alarms ?? data.settings.defaultAlarms };
+  // geerbter Ort: Zeitfenster bzw. Ort der Quelle (ohne Block-Überschreibung)
+  const inherited: CalendarExtras = { location: blockLocation(data, { ...block, location: undefined }).location, notes: src?.notes, url: src?.url, alarms: src?.alarms ?? data.settings.defaultAlarms };
   const movable = reschedulable(block);
   const planned = block.status === 'planned';
   const [editing, setEditing] = useState(false);
@@ -49,6 +50,9 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
     onClose();
   };
   const eff = resolveExtras(data, { ...block, ...draft });
+  // Verknüpfter Ort: Name (und Adresse) anzeigen
+  const at = blockLocation(data, { ...block, ...draft });
+  if (at.place) eff.location = at.place.address?.trim() ? `${at.place.name} · ${at.place.address.trim()}` : at.place.name;
   const cal = assignedCalendar(data, src?.appleCalendar);
   const color = itemColor(data, { kind: 'block', b: block });
 

@@ -10,6 +10,8 @@ import { AppleCalendarField } from './appleCalendars';
 import type { AppleCalendarInfo } from './types';
 import { displayColor, paletteOf } from './theme';
 import { AppearanceSettings } from './Appearance';
+import { cleanPrefs, eventTitle, isWindow, placeById, windowColor } from './places';
+import { PlacePrefsField, PlaceSelect } from './PlacesUI';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -48,7 +50,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
   const save = () => {
     if (!g.title.trim() || (!daily && g.target <= 0) || !g.days.length || badRange) return;
     const clean: Goal = {
-      ...cleanExtras(g),
+      ...cleanPrefs(cleanExtras(g)),
       title: g.title.trim(),
       maxPerDay: g.kind === 'hours' && g.maxPerDay ? g.maxPerDay : undefined,
       maxBlock: g.kind === 'hours' && g.maxBlock && g.maxBlock >= g.sessionMinutes ? g.maxBlock : undefined,
@@ -114,6 +116,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
         {!daily && <Field label="Bevorzugte Tage (optional)"><DayPicker value={g.preferredDays ?? []} onChange={preferredDays => set({ preferredDays })} /></Field>}
         {check('Nie an aufeinanderfolgenden Tagen', g.noConsecutive, noConsecutive => set({ noConsecutive }))}
         {!daily && check('Verpasstes der Vorwoche übertragen', g.carryOver, carryOver => set({ carryOver }))}
+        <PlacePrefsField places={data.places ?? []} value={g} onChange={set} />
         <Field label="Farbe">
           <div className="colors">{(shown => [...(palette.includes(shown) ? [] : [shown]), ...palette])(displayColor(data.settings, g.color)).map(c => (
             <button type="button" key={c} style={{ background: c }} className={c === displayColor(data.settings, g.color) ? 'on' : ''}
@@ -121,7 +124,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
           ))}</div>
         </Field>
         <AppleCalendarField calendars={appleCals} value={g.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
-        <DetailsSection key={g.id} value={g} onChange={set} />
+        <DetailsSection key={g.id} value={g} onChange={set} places={data.places ?? []} />
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
           {editing && <>
@@ -148,15 +151,22 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
   const weekly = !ev.date;
   const multi = !weekly && isMultiDay(ev);
   const badTime = multi ? !validRange({ date: ev.date!, start: ev.start, end: ev.end, endDate: ev.endDate }) : ev.end <= ev.start;
+  const places = data.places ?? [];
+  const win = isWindow(ev);
+  const winPlace = win ? placeById(data, ev.placeId) : undefined;
+  const setKind = (k: string) => set(k === 'window'
+    ? { kind: 'window', placeId: placeById(data, ev.placeId)?.id ?? places[0]?.id, travelBefore: undefined, travelAfter: undefined }
+    : { kind: undefined, placeId: undefined });
   const save = () => {
-    if (!ev.title.trim() || badTime || (weekly && !ev.weekdays?.length)) return;
+    if ((win ? !winPlace : !ev.title.trim()) || badTime || (weekly && !ev.weekdays?.length)) return;
+    const title = win ? winPlace!.name : ev.title.trim();
     update(d => {
       // Ausnahmen immer vom aktuellen Stand nehmen (sie können sich seit dem Öffnen des Formulars geändert haben)
       const cur = d.events.find(x => x.id === ev.id);
       const clean: FixedEvent = weekly
         ? { ...ev, date: undefined, endDate: undefined, skipDates: cur?.skipDates, overrides: cur?.overrides }
         : withRange({ ...ev, weekdays: undefined, skipDates: undefined, overrides: undefined }, { date: ev.date!, start: ev.start, end: ev.end, endDate: ev.endDate });
-      return { ...d, events: upsert(d.events, { ...cleanExtras(clean), title: ev.title.trim() }) };
+      return { ...d, events: upsert(d.events, { ...cleanExtras(clean), title }) };
     });
     setEv(blank());
   };
@@ -168,15 +178,27 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
       <ul className="list">
         {sorted.map(x => (
           <li key={x.id} onClick={() => setEv(x)} className={(x.id === ev.id ? 'sel ' : '') + (x.date && (lastDay(x) ?? x.date) < today ? 'old' : '')}>
-            <i style={{ background: 'var(--event)' }} />
-            <span>{x.title}</span>
-            <span className="muted">{x.date ? fmtDay(x.date) : (x.weekdays ?? []).map(w => WEEKDAYS[w]).join(' ')} {minToHm(x.start)}–{isMultiDay(x) ? `${fmtDay(x.endDate!)} ` : ''}{minToHm(x.end)}{x.travelBefore || x.travelAfter ? ` · Fahrt ${(x.travelBefore ?? 0) + (x.travelAfter ?? 0)} min` : ''}{(n => (n ? ` · ${n} ${n === 1 ? 'Ausnahme' : 'Ausnahmen'}` : ''))(exceptionsOf(x).length)}</span>
+            {isWindow(x) ? <i style={{ background: windowColor(data, x) }} /> : <i style={{ background: 'var(--event)' }} />}
+            <span>{isWindow(x) ? `📍 ${eventTitle(data, x)}` : x.title}</span>
+            <span className="muted">{x.date ? fmtDay(x.date) : (x.weekdays ?? []).map(w => WEEKDAYS[w]).join(' ')} {minToHm(x.start)}–{isMultiDay(x) ? `${fmtDay(x.endDate!)} ` : ''}{minToHm(x.end)}{isWindow(x) ? ' · Zeitfenster' : ''}{x.travelBefore || x.travelAfter ? ` · Fahrt ${(x.travelBefore ?? 0) + (x.travelAfter ?? 0)} min` : ''}{(n => (n ? ` · ${n} ${n === 1 ? 'Ausnahme' : 'Ausnahmen'}` : ''))(exceptionsOf(x).length)}</span>
           </li>
         ))}
       </ul>
       <form className="form" onSubmit={e => { e.preventDefault(); save(); }}>
-        <h3>{editing ? 'Termin bearbeiten' : 'Neuer fester Termin'}</h3>
-        <Field label="Titel"><input value={ev.title} onChange={e => set({ title: e.target.value })} placeholder="z. B. Arbeit, Arzt" /></Field>
+        <h3>{editing ? (win ? 'Zeitfenster bearbeiten' : 'Termin bearbeiten') : (win ? 'Neues Zeitfenster an einem Ort' : 'Neuer fester Termin')}</h3>
+        {(places.length > 0 || win) && (
+          <Field label="Art">
+            <select value={win ? 'window' : 'event'} onChange={e => setKind(e.target.value)}>
+              <option value="event">Fester Termin</option>
+              <option value="window" disabled={!places.length}>Zeitfenster an einem Ort</option>
+            </select>
+          </Field>
+        )}
+        {win
+          ? <PlaceSelect places={places} value={winPlace?.id} onChange={placeId => set({ placeId })} />
+          : <Field label="Titel"><input value={ev.title} onChange={e => set({ title: e.target.value })} placeholder="z. B. Arbeit, Arzt" /></Field>}
+        {win && <p className="muted small">Ein Zeitfenster blockiert nichts: Der Assistent plant dort zuerst Ziele und Aufgaben, die diesen Ort bevorzugen,
+          dann solche ohne Ort – nur so viel, wie sie brauchen. Feste Termine im Fenster blockieren weiterhin.</p>}
         <div className="grid2">
           <Field label="Wiederholung">
             <select value={weekly ? 'w' : 'o'} onChange={e => set(e.target.value === 'w' ? { date: undefined, endDate: undefined, weekdays: ev.weekdays ?? [0, 1, 2, 3, 4] } : { date: today })}>
@@ -188,12 +210,12 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
           {!weekly && <Field label="Endet am (mehrtägig)"><input type="date" min={ev.date} value={ev.endDate && ev.endDate > ev.date! ? ev.endDate : ev.date} onChange={e => set({ endDate: e.target.value && e.target.value > ev.date! ? e.target.value : undefined })} /></Field>}
           <Field label="Von"><input type="time" value={minToHm(ev.start)} onChange={e => e.target.value && set({ start: hmToMin(e.target.value) })} /></Field>
           <Field label="Bis"><input type="time" value={minToHm(ev.end)} onChange={e => e.target.value && set({ end: hmToMin(e.target.value) })} /></Field>
-          <Field label="Anfahrt (min)"><input type="number" min={0} step={5} value={ev.travelBefore ?? 0} onChange={e => set({ travelBefore: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
-          <Field label="Rückweg (min)"><input type="number" min={0} step={5} value={ev.travelAfter ?? 0} onChange={e => set({ travelAfter: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
+          {!win && <Field label="Anfahrt (min)"><input type="number" min={0} step={5} value={ev.travelBefore ?? 0} onChange={e => set({ travelBefore: Math.max(0, Number(e.target.value)) || undefined })} /></Field>}
+          {!win && <Field label="Rückweg (min)"><input type="number" min={0} step={5} value={ev.travelAfter ?? 0} onChange={e => set({ travelAfter: Math.max(0, Number(e.target.value)) || undefined })} /></Field>}
         </div>
         {weekly && <Field label="Tage"><DayPicker value={ev.weekdays ?? []} onChange={weekdays => set({ weekdays })} /></Field>}
         <AppleCalendarField calendars={appleCals} value={ev.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
-        <DetailsSection key={ev.id} value={ev} onChange={set} apple={false} />
+        {!win && <DetailsSection key={ev.id} value={ev} onChange={set} apple={false} places={places} />}
         {badTime && <p className="err">Ende muss nach dem Beginn liegen.</p>}
         {editing && weekly && exc.length > 0 && <>
           <h3>Ausnahmen ({exc.length})</h3>
@@ -229,7 +251,7 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
   const save = () => {
     if (!t.title.trim() || t.minutes <= 0) return;
     const clean: Task = {
-      ...cleanExtras(t),
+      ...cleanPrefs(cleanExtras(t)),
       title: t.title.trim(),
       deadline: t.deadline || undefined,
       chunkMinutes: t.chunkMinutes && t.chunkMinutes !== 120 ? Math.max(15, Math.round(t.chunkMinutes)) : undefined,
@@ -273,8 +295,9 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
           <input type="checkbox" checked={t.spread !== false} onChange={e => set({ spread: e.target.checked })} />Verteilen über mehrere Tage
         </label>
+        <PlacePrefsField places={data.places ?? []} value={t} onChange={set} />
         <AppleCalendarField calendars={appleCals} value={t.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
-        <DetailsSection key={t.id} value={t} onChange={set} />
+        <DetailsSection key={t.id} value={t} onChange={set} places={data.places ?? []} />
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
           {editing && <>

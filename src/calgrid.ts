@@ -1,7 +1,9 @@
 /**
  * Datumsraster und Tageszusammenfassungen für Monats- und Jahresansicht (reine Funktionen, ohne React).
  */
-import { activeEvents, absenceOn, externalOn, titleOf } from './scheduler';
+import { activeEvents, absenceOn, externalOn, titleOf, windowsOn } from './scheduler';
+import { placeById } from './places';
+import { safeHex } from './appleCalendars';
 import { itemColor } from './DayColumn';
 import { EntryIconInfo, entryIcons, recurringExternal } from './entryIcon';
 import { addDays, pad, parseISODate, weekStartOf } from './time';
@@ -68,6 +70,8 @@ export interface DaySummary {
   absence?: Absence;
   /** Verschiedene Farben der Einträge in Reihenfolge des Auftretens (für Punkte). */
   colors: string[];
+  /** Zeitfenster an Orten (nur dezent angezeigt; keine Einträge). */
+  windows: { key: string; name: string; color: string; start: number; end: number }[];
 }
 
 
@@ -115,7 +119,11 @@ export function makeSummarizer(data: Data): (date: string) => DaySummary {
     entries.sort((a, b) => Number(!!b.allDay) - Number(!!a.allDay) || a.start - b.start || a.end - b.end);
     const colors: string[] = [];
     for (const e of entries) if (!colors.includes(e.color)) colors.push(e.color);
-    const s: DaySummary = { date, entries, absence: absenceOn(data, date), colors };
+    const windows = windowsOn(data, date).map(w => {
+      const p = placeById(data, w.placeId)!;
+      return { key: w.id, name: p.name, color: safeHex(p.color) ?? 'var(--event)', start: w.start, end: w.end };
+    });
+    const s: DaySummary = { date, entries, absence: absenceOn(data, date), colors, windows };
     cache.set(date, s);
     return s;
   };

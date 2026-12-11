@@ -40,6 +40,12 @@ export const MonthView = memo(function MonthView({ month, today, summarize, onPi
                 aria-label={`${parseISODate(d).getDate()}.${parseISODate(d).getMonth() + 1}.: ${s.entries.length} Einträge${s.absence ? `, ${urlaubLabel(s.absence)}` : ''}`}>
                 <span className="mnum">{parseISODate(d).getDate()}</span>
                 {s.absence && <span className="mabs" title={urlaubLabel(s.absence)}>🏖 {s.absence.title}</span>}
+                {s.windows?.length > 0 && (
+                  <span className="mwins" aria-hidden>
+                    {s.windows.map(w => <i key={w.key} className="mwin" style={{ ['--c' as string]: w.color } as CSSProperties}
+                      title={`Zeitfenster ${w.name} ${minToHm(w.start)}–${minToHm(w.end)}`} />)}
+                  </span>
+                )}
                 <span className="mlist">
                   {shown.map(e => (
                     <span key={e.key} className={`mev k-${e.kind}` + (e.allDay ? ' allday' : '') + (e.status ? ` ${e.status}` : '')}

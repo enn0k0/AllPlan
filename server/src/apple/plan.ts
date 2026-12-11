@@ -5,7 +5,7 @@
  */
 import type { Block, CalendarExtras, Data, Source } from '../types';
 import { addDays, dayNumber, parseIso, toDateMin, wallToUtc, weekdayOf, weekStartOf } from '../time';
-import { blockTitle, blockToIcs, blockUid, effectiveExtras, eventExtras, eventToIcs, eventUid, sourceOf } from '../ics/generate';
+import { blockTitle, blockToIcs, blockUid, effectiveExtras, eventExtras, eventTitle, eventToIcs, eventUid, isWindowEvent, placeOf, sourceOf } from '../ics/generate';
 import { alarmMinutesOf, eventInfo, eventTimes } from '../ics/events';
 import { findComponents, parseIcs } from '../ics/parse';
 import { foreignLines } from '../ics/generate';
@@ -187,14 +187,28 @@ const validTimes = (o: unknown): o is { start: number; end: number } => {
 };
 
 /**
+ * Wird dieses Zeitfenster an einem Ort nach Apple übertragen? Nur wenn sein Ort existiert und die Einstellung
+ * des Orts (`appleWindows: 'on' | 'off'`) bzw. sonst `settings.appleWindows === true` es erlaubt. Standard: nein.
+ */
+export function windowToApple(data: Data, e: Source): boolean {
+  const p = placeOf(data, e.placeId);
+  if (!p) return false;
+  if (p.appleWindows === 'on') return true;
+  if (p.appleWindows === 'off') return false;
+  return data.settings?.appleWindows === true;
+}
+
+/**
  * Vorkommen der festen Termine im Schreibfenster – wie `eventsOn` in der App: einmalig am Datum, wöchentlich an
  * den Wochentagen (0 = Mo) ohne `skipDates`, mit Uhrzeit aus `overrides`. Abwesenheiten spielen keine Rolle.
+ * Zeitfenster an Orten (`kind: 'window'`) nur, wenn `windowToApple` es erlaubt (sonst werden vorhandene gelöscht).
  */
 export function eventOccurrences(data: Data, today: string): EventOccurrence[] {
   const w = writeWindow(today);
   const out: EventOccurrence[] = [];
   for (const e of Array.isArray(data.events) ? data.events : []) {
     if (!isWritableEvent(e)) continue;
+    if (isWindowEvent(e) && !windowToApple(data, e)) continue;
     if (typeof e.date === 'string') {
       // Mehrtägig: ein einziges Kalenderobjekt (Schlüssel = Beginntag), sobald der Termin das Fenster berührt
       const last = multiDayEnd(e);
@@ -220,8 +234,8 @@ export function eventOccurrences(data: Data, today: string): EventOccurrence[] {
 /** Fingerabdruck aller Eingaben von `eventToIcs` (wie `blockInput`). */
 export function eventInput(data: Data, o: EventOccurrence, tz: string, extras: string[] | undefined): string {
   // endDate nur bei mehrtägigen Terminen: Fingerabdrücke eintägiger Termine bleiben gleich (kein Neuschreiben)
-  return quickHash(JSON.stringify([GENERATOR_VERSION, 'ev', tz, o.event.id, o.event.title, o.date, o.start, o.end, eventExtras(data, o.event), extras ?? [],
-    ...(o.endDate ? [o.endDate] : [])]));
+  return quickHash(JSON.stringify([GENERATOR_VERSION, 'ev', tz, o.event.id, eventTitle(data, o.event), o.date, o.start, o.end, eventExtras(data, o.event), extras ?? [],
+    ...(o.endDate ? [o.endDate] : []), ...(isWindowEvent(o.event) ? ['window'] : [])]));
 }
 
 /**

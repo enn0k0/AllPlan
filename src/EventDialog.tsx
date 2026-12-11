@@ -10,6 +10,7 @@ import { CalendarRow } from './BlockDialog';
 import { ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, RangeEditor, RangeText, TimeEditor, TimeRow } from './PopupParts';
 import { DayRange, isMultiDay, validRange, withRange } from './multiday';
 import { Span } from './wheel';
+import { eventTitle, isWindow, itemPlace, placeById, windowColor } from './places';
 
 interface Props {
   data: Data;
@@ -43,6 +44,7 @@ export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) 
   const same = (a: DayRange, b: DayRange) => a.date === b.date && a.start === b.start && a.end === b.end && (a.endDate ?? a.date) === (b.endDate ?? b.date);
   const moved = weekly ? to !== date || span.start !== occ.start || span.end !== occ.end : !same(range, full) && validRange(range);
   const cal = assignedCalendar(data, ev.appleCalendar);
+  const win = isWindow(ev) && !!placeById(data, ev.placeId);
   const cancelEdit = () => { setEditing(false); setTo(date); setSpan({ start: occ.start, end: occ.end }); setRange(full); };
   const save = () => apply(d => weekly
     ? moveOccurrence(d, ev.id, date, to, span.start, span.end)
@@ -50,15 +52,17 @@ export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) 
 
   return (
     <div className="pop-body event-dialog">
-      <PopupHead color={itemColor(data, { kind: 'event', ev })} icons={entryIcons({ kind: 'event', ev })} title={ev.title} />
+      <PopupHead color={win ? windowColor(data, ev) : itemColor(data, { kind: 'event', ev })} icons={win ? [] : entryIcons({ kind: 'event', ev })}
+        title={win ? `📍 ${eventTitle(data, ev)}` : ev.title} />
       <Meta>
+        {win && <MetaRow icon={MetaIcons.place} label="Zeitfenster">Zeitfenster an einem Ort<span className="pm-sub">blockiert nichts – hier plant der Assistent bevorzugt</span></MetaRow>}
         <MetaRow icon={MetaIcons.date} label="Datum">{fmtLongDay(weekly ? date : full.date)}</MetaRow>
         <TimeRow span={{ start: occ.start, end: occ.end }} editable open={editing} onToggle={() => (editing ? cancelEdit() : setEditing(true))}
           text={weekly ? undefined : <RangeText r={full} />}
           extra={changed ? <span className="pm-sub pm-exc">Ausnahme · Serie {minToHm(ev.start)} – {minToHm(ev.end)}</span> : undefined} />
         {weekly && <MetaRow icon={MetaIcons.repeat} label="Wiederholung">{repeatText(ev)}</MetaRow>}
         {cal && <CalendarRow name={cal.name} color={safeHex(cal.color)} />}
-        <ExtrasRows x={ev} />
+        <ExtrasRows x={{ ...ev, location: itemPlace(data, ev).location }} />
       </Meta>
       {editing && !weekly && (
         <RangeEditor value={range} onChange={setRange}>

@@ -1,4 +1,5 @@
-import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, Task, WINDOWS } from './types';
+import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, ID, PlacePrefs, Task, WINDOWS } from './types';
+import { isWindow, placeById, prefsOf } from './places';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
 import { segmentOn } from './multiday';
 
@@ -71,11 +72,22 @@ export const externalAsEvent = (x: ExternalEvent): CalEvent => ({
  * Mit `{ external: false }` nur die eigenen festen Termine.
  */
 export function activeEvents(data: Pick<Data, 'events' | 'absences' | 'external'>, date: string, opts: { external?: boolean } = {}): CalEvent[] {
-  const evs: CalEvent[] = eventsOn(date, data.events);
+  // Zeitfenster an Orten belegen keine Zeit (siehe windowsOn)
+  const evs: CalEvent[] = eventsOn(date, data.events).filter(e => !isWindow(e));
   const away = (data.absences ?? []).filter(a => a.from <= date && date <= a.to);
   const own = away.some(a => a.skipRecurring !== false) ? evs.filter(e => !!e.date) : evs;
   if (opts.external === false || away.length || !data.external?.length) return own;
   return [...own, ...externalOn(data, date, false).map(externalAsEvent)].sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Zeitfenster an Orten an diesem Tag (FixedEvents mit kind 'window', nach Beginn sortiert): wie eventsOn, wöchentliche
+ * entfallen an Abwesenheitstagen wie wöchentliche Termine. Nur Fenster, deren Ort (noch) existiert.
+ */
+export function windowsOn(data: Pick<Data, 'events' | 'absences' | 'places'>, date: string): FixedEvent[] {
+  const ws = eventsOn(date, data.events).filter(e => isWindow(e) && !!placeById(data, e.placeId));
+  const away = (data.absences ?? []).filter(a => a.from <= date && date <= a.to);
+  return away.some(a => a.skipRecurring !== false) ? ws.filter(e => !!e.date) : ws;
 }
 
 /** Zeitspanne eines Termins inklusive Anfahrt und Rückweg (ohne Puffer). */
@@ -187,14 +199,41 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     load[d] = kept.filter(b => b.date === d && counts(b)).reduce((s, b) => s + minutes(b), 0);
   }
 
-  /** Frühester Start für dur Minuten an Tag d innerhalb von win (weich) und hard (hart). */
+  // --- Orte & Zeitfenster ---
+  // Zeitfenster (FixedEvents mit kind 'window') belegen keine Zeit; sie steuern nur, WO in der freien Zeit geplant wird.
+  // `zone` gilt für das gerade eingeplante Ziel bzw. die Aufgabe (siehe placeAll unten):
+  //  - avoid: Fenster ausgeschlossener Orte sind für diesen Eintrag tabu (hart, nur innerhalb dieser Fenster),
+  //  - only: nur innerhalb der Fenster dieser Orte (1. Durchgang für bevorzugte Orte),
+  //  - prefer: innerhalb eines Tages zuerst in (nicht ausgeschlossenen) Fenstern, dann außerhalb (weich).
+  const winOn: Record<string, { start: number; end: number; place: ID }[]> = {};
+  for (const d of days) winOn[d] = windowsOn(data, d).map(w => ({ start: w.start, end: w.end, place: w.placeId! }));
+  const anyWindow = days.some(d => winOn[d].length > 0);
+  interface Zone { avoid?: Set<ID>; only?: Set<ID>; prefer?: boolean }
+  let zone: Zone = {};
+  /** Freie Intervalle an Tag d für die aktuelle zone: Liste von Kandidatenlisten in Vorrangreihenfolge. */
+  const zoneIvs = (d: string): Iv[][] => {
+    const wins = winOn[d];
+    if (!wins.length) return zone.only ? [] : [free[d]];
+    let ivs = free[d];
+    if (zone.avoid?.size) for (const w of wins) if (zone.avoid.has(w.place)) ivs = subtract(ivs, w.start, w.end);
+    if (zone.only) return [intersect(ivs, wins.filter(w => zone.only!.has(w.place)).map((w): Iv => [w.start, w.end]))];
+    if (zone.prefer) {
+      const inside = intersect(ivs, wins.filter(w => !zone.avoid?.has(w.place)).map((w): Iv => [w.start, w.end]));
+      if (inside.length) return [inside, ivs];
+    }
+    return [ivs];
+  };
+
+  /** Frühester Start für dur Minuten an Tag d innerhalb von win (weich) und hard (hart), Orte nach `zone`. */
   const slot = (d: string, dur: number, win: Iv | null, hard: Iv | null = null): number | null => {
     if (load[d] + dur > st.maxPerDay) return null;
-    const ivs = hard ? free[d].map(([a, b]): Iv => [Math.max(a, hard[0]), Math.min(b, hard[1])]).filter(([a, b]) => b > a) : free[d];
-    for (const [a0, b0] of ivs) {
-      const a = ceil15(win ? Math.max(a0, win[0]) : a0);
-      const b = win ? Math.min(b0, win[1]) : b0;
-      if (b - a >= dur) return a;
+    for (const list of zoneIvs(d)) {
+      const ivs = hard ? list.map(([a, b]): Iv => [Math.max(a, hard[0]), Math.min(b, hard[1])]).filter(([a, b]) => b > a) : list;
+      for (const [a0, b0] of ivs) {
+        const a = ceil15(win ? Math.max(a0, win[0]) : a0);
+        const b = win ? Math.min(b0, win[1]) : b0;
+        if (b - a >= dur) return a;
+      }
     }
     return null;
   };
@@ -205,9 +244,12 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     for (let L = hi; L >= lo; L = L % 15 ? L - (L % 15) : L - 15) if (slot(d, L, win, hard) !== null) return L;
     return null;
   };
+  /** In diesem Lauf neu gelegte Minuten je Aufgabe (für den zweiten Durchgang, siehe placeAll). */
+  const placedNew: Record<string, number> = {};
   const put = (d: string, start: number, dur: number, source: Block['source']) => {
     free[d] = subtract(free[d], start - buf, start + dur + buf);
     load[d] += dur;
+    if (source.type === 'task') placedNew[source.id] = (placedNew[source.id] ?? 0) + dur;
     out.push({ id: '', weekStart: ws, date: d, start, end: start + dur, source, status: 'planned' }); // id: siehe assignIds
 
   };
@@ -251,7 +293,9 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     return sizes;
   };
 
-  const placeTask = ({ t, rest }: { t: Task; rest: number }) => {
+  const placeTask = ({ t, rest: total }: { t: Task; rest: number }) => {
+    const rest = total - (placedNew[t.id] ?? 0);
+    if (rest <= 0) return;
     const src: Block['source'] = { type: 'task', id: t.id };
     const sizes = taskChunks(t, rest);
     const overdue = !!t.deadline && t.deadline < now.date;
@@ -309,11 +353,12 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     const dl = t.deadline && cand.includes(t.deadline) ? t.deadline : null;
     if (dl) {
       // Probelauf ohne den Deadline-Tag; passt nicht alles, wird zurückgesetzt und mit ihm geplant.
-      const snapFree = { ...free }, snapLoad = { ...load }, len = out.length;
+      const snapFree = { ...free }, snapLoad = { ...load }, len = out.length, snapNew = placedNew[t.id];
       if (run(cand.filter(d => d !== dl)) === rest) return;
       Object.assign(free, snapFree);
       Object.assign(load, snapLoad);
       out.length = len;
+      placedNew[t.id] = snapNew;
     }
     run(cand);
   };
@@ -442,12 +487,56 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
 
   const urgent = jobs.filter(j => j.t.deadline && j.t.deadline <= weekEnd);
   const later = jobs.filter(j => !(j.t.deadline && j.t.deadline <= weekEnd));
-  urgent.forEach(placeTask);
-  // Tägliche Routinen zuerst: sie sind an feste Tage gebunden und kurz.
-  [...goals.filter(g => g.kind === 'daily'), ...goals.filter(g => g.kind !== 'daily')].forEach(placeGoal);
-  later.forEach(placeTask);
+  // Reihenfolge: dringende Aufgaben, tägliche Routinen (an feste Tage gebunden und kurz), andere Ziele, übrige Aufgaben.
+  const order: { prefs: PlacePrefs; run: () => void }[] = [
+    ...urgent.map(j => ({ prefs: j.t as PlacePrefs, run: () => placeTask(j) })),
+    ...[...goals.filter(g => g.kind === 'daily'), ...goals.filter(g => g.kind !== 'daily')].map(g => ({ prefs: g as PlacePrefs, run: () => placeGoal(g) })),
+    ...later.map(j => ({ prefs: j.t as PlacePrefs, run: () => placeTask(j) })),
+  ];
+  // Zwei Durchgänge (generisch für alles mit PlacePrefs):
+  //  1. Alles mit bevorzugten Orten zuerst NUR in die Zeitfenster dieser Orte – so viel, wie es braucht.
+  //  2. Alles (der Rest der Bevorzugten wie Einträge ohne Ort) wie bisher in die freie Zeit; innerhalb eines Tages
+  //     zuerst in Zeitfenster (nicht ausgeschlossener Orte), Fenster ausgeschlossener Orte nie.
+  // Mehr als nötig wird nicht geplant – der Rest eines Fensters bleibt frei.
+  for (const phase of anyWindow ? (['only', 'rest'] as const) : (['rest'] as const))
+    for (const it of order) {
+      const { preferred, excluded } = prefsOf(data, it.prefs);
+      if (phase === 'only' && !preferred.length) continue;
+      zone = { avoid: new Set(excluded), only: phase === 'only' ? new Set(preferred) : undefined, prefer: phase === 'rest' };
+      it.run();
+    }
+  zone = {};
   assignIds(out, discarded);
+  // Geplante Blöcke, die ganz in einem Zeitfenster liegen, bekommen dessen Ort (Anzeige und LOCATION in Apple).
+  for (let i = 0; i < out.length; i++) {
+    const b = out[i];
+    if (b.status !== 'planned') continue;
+    const w = (winOn[b.date] ?? windowsOn(data, b.date).map(x => ({ start: x.start, end: x.end, place: x.placeId! })))
+      .find(x => x.start <= b.start && b.end <= x.end);
+    if (w ? b.placeId !== w.place : b.placeId !== undefined) {
+      const c = { ...b };
+      if (w) c.placeId = w.place; else delete c.placeId;
+      out[i] = c;
+    }
+  }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+}
+
+/** Schnittmenge freier Intervalle mit (ggf. überlappenden) Fenstern. */
+export function intersect(ivs: Iv[], wins: Iv[]): Iv[] {
+  const merged: Iv[] = [];
+  for (const w of [...wins].sort((a, b) => a[0] - b[0])) {
+    const last = merged[merged.length - 1];
+    if (last && w[0] <= last[1]) last[1] = Math.max(last[1], w[1]);
+    else merged.push([w[0], w[1]]);
+  }
+  const out: Iv[] = [];
+  for (const [a, b] of ivs)
+    for (const [c, e] of merged) {
+      const s = Math.max(a, c), t = Math.min(b, e);
+      if (t > s) out.push([s, t]);
+    }
+  return out;
 }
 
 const byTime = (a: Block, b: Block) => a.date.localeCompare(b.date) || a.start - b.start;
@@ -574,9 +663,68 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
       issues.push({ level: 'error', text: `Aufgabe „${t.title}“ passt nicht vollständig vor die Deadline (${fmtDay(t.deadline)}).` });
   }
 
+  if (ws >= weekStartOf(now.date)) issues.push(...placeHints(data, ws, now));
+
   for (const b of wb)
     if (b.status === 'missed')
       issues.push({ level: 'info', text: `Verpasst: „${titleOf(data, b)}“ ${fmtDay(b.date)} ${minToHm(b.start)} – wird, wenn möglich, neu eingeplant.` });
 
   return issues;
+}
+
+/**
+ * Freie Minuten in den Zeitfenstern eines Orts an Tag d ab Minute `from`: Fenster minus feste Termine (mit Fahrtzeit)
+ * und geplante/erledigte Blöcke.
+ */
+export function windowFree(data: Data, d: string, placeId: ID, from = 0): number {
+  let ivs: Iv[] = windowsOn(data, d).filter(w => w.placeId === placeId).map((w): Iv => [Math.max(w.start, from), w.end]).filter(([a, b]) => b > a);
+  ivs = intersect([[0, 24 * 60]], ivs); // überlappende Fenster nur einmal zählen
+  for (const e of activeEvents(data, d)) { const sp = eventSpan(e); ivs = subtract(ivs, sp.start, sp.end); }
+  for (const b of data.blocks) if (b.date === d && counts(b)) ivs = subtract(ivs, b.start, b.end);
+  return ivs.reduce((n, [a, b]) => n + b - a, 0);
+}
+
+/**
+ * Hinweise zu Orten & Zeitfenstern (Woche ws, ab jetzt):
+ *  - je Ort mit Zeitfenstern: freie Zeit darin heute bzw. in der restlichen Woche,
+ *  - Ziele/Aufgaben mit bevorzugten Orten, die (auch) außerhalb geplant sind: weil die Fenster voll sind bzw.
+ *    weil es diese Woche kein passendes Fenster mehr gibt.
+ */
+export function placeHints(data: Data, ws: string, now: Now): Issue[] {
+  const out: Issue[] = [];
+  const places = data.places ?? [];
+  if (!places.length) return out;
+  const rest = weekDays(ws).filter(d => d >= now.date);
+  const from = (d: string) => (d === now.date ? now.min : 0);
+  /** Gibt es ab jetzt noch ein Fenster dieses Orts in der Woche (egal ob voll)? */
+  const hasWindow = (id: ID) => rest.some(d => windowsOn(data, d).some(w => w.placeId === id && w.end > from(d)));
+  for (const p of places) {
+    if (!hasWindow(p.id)) continue;
+    const today = rest.includes(now.date) ? windowFree(data, now.date, p.id, now.min) : 0;
+    const week = rest.reduce((n, d) => n + windowFree(data, d, p.id, from(d)), 0);
+    const todayHas = rest.includes(now.date) && windowsOn(data, now.date).some(w => w.placeId === p.id && w.end > now.min);
+    const text = week <= 0
+      ? `📍 ${p.name}: Die Zeitfenster sind diese Woche voll.`
+      : todayHas
+        ? `📍 ${p.name}: heute noch ${fmtDuration(today)} frei im Zeitfenster, diese Woche noch ${fmtDuration(week)}.`
+        : `📍 ${p.name}: diese Woche noch ${fmtDuration(week)} frei in Zeitfenstern.`;
+    out.push({ level: 'info', text });
+  }
+  const items: { kind: 'goal' | 'task'; x: Goal | Task }[] = [
+    ...data.goals.map(x => ({ kind: 'goal' as const, x })),
+    ...data.tasks.filter(t => !t.done).map(x => ({ kind: 'task' as const, x })),
+  ];
+  for (const { kind, x } of items) {
+    const { preferred } = prefsOf(data, x);
+    if (!preferred.length) continue;
+    const outside = data.blocks.filter(b => b.weekStart === ws && isOf(b, kind, x.id) && b.status === 'planned' && b.date >= now.date
+      && !(b.placeId && preferred.includes(b.placeId)));
+    if (!outside.length) continue;
+    const names = preferred.map(id => placeById(data, id)!.name).join(', ');
+    const n = outside.length === 1 ? '1 Block' : `${outside.length} Blöcke`;
+    out.push(preferred.some(hasWindow)
+      ? { level: 'info', text: `„${x.title}“: ${n} außerhalb des bevorzugten Orts geplant, weil die Zeitfenster dort voll sind (${names}).` }
+      : { level: 'info', text: `„${x.title}“: kein passendes Zeitfenster mehr diese Woche (${names}) – ${n} anderswo geplant.` });
+  }
+  return out;
 }

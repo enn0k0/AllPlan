@@ -20,6 +20,7 @@ import { EventDialog } from './EventDialog';
 import { EventsPanel, GoalsPanel, SettingsPanel, TasksPanel } from './Panels';
 import { Assistant } from './Assistant';
 import { AbsencesPanel } from './Absences';
+import { PlacesPanel } from './PlacesUI';
 import { useUndo } from './undo';
 import { AccountPanel, SyncBadge, usePlannerSync, useSyncState } from './Account';
 import { assignableCalendars } from './appleCalendars';
@@ -33,8 +34,8 @@ import { channelOf, DeepLink, parseDeepLink, stripDeepLink } from './notify';
 import { readLocalPush, refreshSubscription } from './push';
 
 /** Reiter im Sheet „Verwalten“ (Symbol mit Liste in der Kopfzeile) */
-type Tab = 'assistant' | 'goals' | 'tasks' | 'events' | 'absences';
-const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['tasks', 'Aufgaben'], ['events', 'Termine'], ['absences', 'Urlaub']];
+type Tab = 'assistant' | 'goals' | 'tasks' | 'events' | 'places' | 'absences';
+const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['tasks', 'Aufgaben'], ['events', 'Termine'], ['places', 'Orte'], ['absences', 'Urlaub']];
 /** Geöffnetes Sheet: Verwalten (mit Reiter) oder Einstellungen */
 type Open = { kind: 'manage'; tab: Tab; editEvent?: string } | { kind: 'settings' } | null;
 
@@ -212,7 +213,7 @@ export default function App() {
           <button className="icon-btn" aria-label="Neuer Eintrag" title="Neuer Eintrag"
             onClick={() => { const start = nextFullHour(nowInfo().min); setCreate({ date: day, start, end: start + 60 }); }}><PlusIcon /></button>
           <button className={'icon-btn' + (warn ? ' has-dot' : '')} aria-label={warn ? 'Verwalten (Hinweise vorhanden)' : 'Verwalten'}
-            title="Ziele, Aufgaben, Termine, Urlaub, Hinweise" onClick={() => openManage(warn ? 'assistant' : lastTab.current)}>
+            title="Ziele, Aufgaben, Termine, Orte, Urlaub, Hinweise" onClick={() => openManage(warn ? 'assistant' : lastTab.current)}>
             <ManageIcon />{warn && <span className="dot" aria-hidden />}
           </button>
           <button className="icon-btn" aria-label="Einstellungen" title="Einstellungen" onClick={() => setSheet({ kind: 'settings' })}><GearIcon /></button>
@@ -256,12 +257,13 @@ export default function App() {
           {sheet.tab === 'goals' && <GoalsPanel data={data} update={update} appleCals={appleCals} />}
           {sheet.tab === 'tasks' && <TasksPanel data={data} update={update} appleCals={appleCals} />}
           {sheet.tab === 'events' && <EventsPanel key={sheet.editEvent ?? ''} data={data} update={update} today={now.date} appleCals={appleCals} editId={sheet.editEvent} />}
+          {sheet.tab === 'places' && <PlacesPanel data={data} update={update} />}
           {sheet.tab === 'absences' && <AbsencesPanel data={data} update={update} today={now.date} />}
         </Sheet>
       )}
       {sheet?.kind === 'settings' && (
         <Sheet title="Einstellungen" onClose={closeSheet}>
-          <AccountPanel client={sync} />
+          <AccountPanel client={sync} data={data} update={update} />
           <NotificationsPanel data={data} update={update} client={sync} />
           <SettingsPanel data={data} update={update} />
         </Sheet>

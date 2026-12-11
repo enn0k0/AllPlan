@@ -1,6 +1,7 @@
 import { useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
-import { absenceOn, activeEvents, externalOn, titleOf } from './scheduler';
-import { resolveExtras } from './extras';
+import { absenceOn, activeEvents, externalOn, titleOf, windowsOn } from './scheduler';
+import { blockLocation } from './extras';
+import { eventTitle, itemPlace, placeById } from './places';
 import { reschedulable } from './blockMove';
 import { minToHm, Now, weekdayOf, WEEKDAYS } from './time';
 import { DayRange, isMultiDay, rangeSegment, segmentEdges } from './multiday';
@@ -146,6 +147,9 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
     ...data.blocks.filter(b => b.date === d && b.weekStart === ws).map(b => ({ key: b.id, kind: 'block' as const, b, start: b.start, end: b.end, lane: 0, lanes: 1 })),
   ];
 
+  // Zeitfenster an Orten: farbiger Hintergrundstreifen mit Namen (blockieren nichts, liegen unter den Einträgen)
+  const wins = windowsOn(data, d);
+
   // Vorschau beim Ziehen bzw. Aufziehen: Abschnitt an diesem Tag (mehrtägig: an jedem berührten Tag)
   const dragSeg = drag && rangeSegment(drag, d);
   const createSeg = creating && rangeSegment(creating, d);
@@ -154,6 +158,19 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
     <div ref={colRef} className={'day' + (d < now.date ? ' past' : '') + (absenceOn(data, d) ? ' absent' : '')} data-date={d}
       onPointerDown={e => { if (e.target === e.currentTarget) onEmptyDown?.(e, d); }}
       onClick={e => { if (e.target === e.currentTarget) onEmptyClick(d, e.clientY); }}>
+      {wins.map(w => {
+        const p = placeById(data, w.placeId)!;
+        const top = y(Math.max(w.start, lo)), bottom = y(Math.min(w.end, hi));
+        if (bottom <= top) return null;
+        return (
+          <div key={`win:${w.id}`} className="place-window" data-window={w.id} style={{ top, height: bottom - top, ['--c' as string]: safeHex(p.color) ?? 'var(--event)' }}
+            title={`Zeitfenster ${p.name} ${minToHm(w.start)}–${minToHm(w.end)}`}>
+            <button type="button" className="place-window-label" onClick={e => onItemClick({ kind: 'event', id: w.id, date: d }, e.currentTarget.getBoundingClientRect())}>
+              📍 {p.name}
+            </button>
+          </div>
+        );
+      })}
       {layout(items).map(it => {
         const style: CSSProperties = {
           top: y(it.start), height: Math.max(16, y(it.end) - y(it.start) - 2),
@@ -189,7 +206,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
               style={{ ...style, ['--c' as string]: itemColor(data, it) }} title={`${it.ev.title} ${span}`}
               onPointerDown={e => onItemDown(e, it, d, 'move')}
               {...tap(it.key, a => onItemClick({ kind: 'event', id: it.ev.id, date: d }, a))}>
-              <b>{iconsOf(it)}{!edge.first && '… '}{it.ev.title}</b>{!short && <span>{span}</span>}{loc(it.ev.location)}
+              <b>{iconsOf(it)}{!edge.first && '… '}{eventTitle(data, it.ev)}</b>{!short && <span>{span}</span>}{loc((x => x.place?.name ?? x.location)(itemPlace(data, it.ev)))}
               {edge.last && handle}
             </button>
           );
@@ -201,7 +218,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
             style={{ ...style, ['--c' as string]: itemColor(data, it) }}
             onPointerDown={movable ? e => onItemDown(e, it, d, 'move') : undefined}
             {...tap(it.key, a => onItemClick({ kind: 'block', id: b.id }, a))}>
-            <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc(resolveExtras(data, b).location)}
+            <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc((x => x.place?.name ?? x.location)(blockLocation(data, b)))}
             {movable && handle}
           </button>
         );

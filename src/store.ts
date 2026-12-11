@@ -3,6 +3,7 @@ import { addDays, nowInfo, uid } from './time';
 import { archiveOld } from './archive';
 import { normalizeAppearance } from './theme';
 import { normalizeNotify } from './notify';
+import { linkLocations, normalizePlaces } from './places';
 
 const KEY = 'allplan:v1';
 
@@ -18,7 +19,7 @@ const KEY = 'allplan:v1';
  * Geplante Erweiterungen wie „Belohnungen“ oder „Finanzen“ sind EIGENE Dokumente (eigener Schlüssel bzw. eigenes
  * Server-Dokument mit eigener Version), nicht Teil von Data – dafür ist hier keine Migration nötig.
  */
-export const CURRENT_VERSION = 2;
+export const CURRENT_VERSION = 3;
 
 type Raw = Record<string, unknown>;
 
@@ -26,16 +27,30 @@ type Raw = Record<string, unknown>;
 const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
   // v1 → v2: Verlauf (history), Apple-Termine (external), Zusatzfelder (optional, nichts zu tun)
   1: d => ({ ...d, version: 2, history: Array.isArray(d.history) ? d.history : [], external: Array.isArray(d.external) ? d.external : [] }),
+  // v2 → v3: Orte. Gleiche freie Ortstexte werden zu Orten zusammengefasst und per placeId verknüpft (places.ts).
+  2: d => ({
+    ...linkLocations({ places: normalizePlaces(d.places), events: arr(d.events), goals: arr(d.goals), tasks: arr(d.tasks) }),
+    ...omit(d, ['events', 'goals', 'tasks', 'places']),
+    version: 3,
+  }),
 };
+
+function omit(d: Raw, keys: string[]): Raw {
+  const o = { ...d };
+  for (const k of keys) delete o[k];
+  return o;
+}
 
 export const defaultSettings: Settings = {
   dayStart: 7 * 60, dayEnd: 22 * 60, buffer: 15, maxPerDay: 300, defaultAlarms: [10], freeDays: [], highlightApple: false,
   // Darstellung (theme.ts): System folgen, Profil „Ozean“, gespeicherte Ziel-Farben unverändert
   theme: 'auto', colorProfile: 'ozean', customProfiles: [], remapColors: false,
+  // Zeitfenster an Orten nicht nach Apple übertragen (siehe Place.appleWindows)
+  appleWindows: false,
 };
 
 export const emptyData = (): Data => ({
-  version: CURRENT_VERSION, events: [], goals: [], tasks: [], blocks: [], absences: [], history: [], external: [],
+  version: CURRENT_VERSION, events: [], places: [], goals: [], tasks: [], blocks: [], absences: [], history: [], external: [],
   settings: { ...defaultSettings, freeDays: [], defaultAlarms: [...defaultSettings.defaultAlarms], customProfiles: [] },
 });
 
@@ -87,6 +102,7 @@ export function normalize(d: Partial<Data>): Data {
   const settings = { ...defaultSettings, ...(rest as Partial<Settings>), defaultAlarms: standardAlarms(raw) };
   if (!Array.isArray(settings.freeDays)) settings.freeDays = [];
   settings.highlightApple = settings.highlightApple === true;
+  settings.appleWindows = settings.appleWindows === true;
   // Erscheinungsbild und Farbprofile: nur gültige Werte, Farben nur „#RRGGBB“ (sie landen in CSS)
   const look = normalizeAppearance(raw);
   Object.assign(settings, look);
@@ -97,7 +113,7 @@ export function normalize(d: Partial<Data>): Data {
   else delete settings.notify;
   return {
     ...e, ...d, version: CURRENT_VERSION, settings,
-    events: arr(d.events), goals: arr(d.goals), tasks: arr(d.tasks), blocks: arr(d.blocks),
+    events: arr(d.events), places: normalizePlaces(d.places), goals: arr(d.goals), tasks: arr(d.tasks), blocks: arr(d.blocks),
     absences: arr(d.absences), history: arr(d.history), external: arr(d.external),
   };
 }
