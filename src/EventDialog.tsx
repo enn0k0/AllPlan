@@ -7,7 +7,8 @@ import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons } from './entryIcon';
 import { itemColor } from './DayColumn';
 import { CalendarRow } from './BlockDialog';
-import { ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, TimeEditor, TimeRow } from './PopupParts';
+import { ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, RangeEditor, RangeText, TimeEditor, TimeRow } from './PopupParts';
+import { DayRange, isMultiDay, validRange, withRange } from './multiday';
 import { Span } from './wheel';
 
 interface Props {
@@ -30,32 +31,44 @@ export const repeatText = (ev: FixedEvent) => `Jede Woche ${[...(ev.weekdays ?? 
  */
 export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) {
   const weekly = !ev.date;
-  // Uhrzeit dieses Vorkommens (ggf. mit Override)
-  const occ = eventsOn(date, data.events).find(e => e.id === ev.id) ?? ev;
+  // Uhrzeit dieses Vorkommens (ggf. mit Override); einmalige Termine: der ganze (ggf. mehrtägige) Zeitraum
+  const occ = weekly ? eventsOn(date, data.events).find(e => e.id === ev.id) ?? ev : ev;
+  const full: DayRange = { date: ev.date ?? date, start: ev.start, end: ev.end, endDate: isMultiDay(ev) ? ev.endDate : undefined };
   const [editing, setEditing] = useState(false);
   const [to, setTo] = useState(date);
   const [span, setSpan] = useState<Span>({ start: occ.start, end: occ.end });
+  const [range, setRange] = useState<DayRange>(full);
   const changed = weekly && hasException(ev, date);
   const apply = (fn: (d: Data) => Data) => { update(fn); onClose(); };
-  const moved = to !== date || span.start !== occ.start || span.end !== occ.end;
+  const same = (a: DayRange, b: DayRange) => a.date === b.date && a.start === b.start && a.end === b.end && (a.endDate ?? a.date) === (b.endDate ?? b.date);
+  const moved = weekly ? to !== date || span.start !== occ.start || span.end !== occ.end : !same(range, full) && validRange(range);
   const cal = assignedCalendar(data, ev.appleCalendar);
-  const cancelEdit = () => { setEditing(false); setTo(date); setSpan({ start: occ.start, end: occ.end }); };
+  const cancelEdit = () => { setEditing(false); setTo(date); setSpan({ start: occ.start, end: occ.end }); setRange(full); };
   const save = () => apply(d => weekly
     ? moveOccurrence(d, ev.id, date, to, span.start, span.end)
-    : { ...d, events: d.events.map(x => (x.id === ev.id ? { ...x, date: to, start: span.start, end: span.end } : x)) });
+    : { ...d, events: d.events.map(x => (x.id === ev.id ? withRange(x, range) : x)) });
 
   return (
     <div className="pop-body event-dialog">
       <PopupHead color={itemColor(data, { kind: 'event', ev })} icons={entryIcons({ kind: 'event', ev })} title={ev.title} />
       <Meta>
-        <MetaRow icon={MetaIcons.date} label="Datum">{fmtLongDay(date)}</MetaRow>
+        <MetaRow icon={MetaIcons.date} label="Datum">{fmtLongDay(weekly ? date : full.date)}</MetaRow>
         <TimeRow span={{ start: occ.start, end: occ.end }} editable open={editing} onToggle={() => (editing ? cancelEdit() : setEditing(true))}
+          text={weekly ? undefined : <RangeText r={full} />}
           extra={changed ? <span className="pm-sub pm-exc">Ausnahme · Serie {minToHm(ev.start)} – {minToHm(ev.end)}</span> : undefined} />
         {weekly && <MetaRow icon={MetaIcons.repeat} label="Wiederholung">{repeatText(ev)}</MetaRow>}
         {cal && <CalendarRow name={cal.name} color={safeHex(cal.color)} />}
         <ExtrasRows x={ev} />
       </Meta>
-      {editing && (
+      {editing && !weekly && (
+        <RangeEditor value={range} onChange={setRange}>
+          <div className="pop-actions">
+            <button className="primary" disabled={!moved} onClick={save}>Übernehmen</button>
+            <button onClick={cancelEdit}>Abbrechen</button>
+          </div>
+        </RangeEditor>
+      )}
+      {editing && weekly && (
         <TimeEditor date={to} onDate={setTo} span={span} onSpan={setSpan}>
           {weekly && <p className="pop-hint">{to !== date
             ? `Nur dieser Termin: am ${fmtDay(date)} abgesagt und am ${fmtDay(to)} einmalig eingetragen.`

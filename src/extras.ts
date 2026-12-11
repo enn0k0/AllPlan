@@ -56,7 +56,8 @@ export function dueReminders(data: Data, now: Now, seen: Set<string>): Reminder[
   const fallback = data.settings.defaultAlarms ?? [];
   for (const [offset, date] of [[0, now.date], [1440, addDays(now.date, 1)]] as const) {
     const items = [
-      ...activeEvents(data, date).map(e => ({
+      // mehrtägige Termine: nur am ersten Tag (Folgetage beginnen nur scheinbar um 0:00)
+      ...activeEvents(data, date).filter(e => !e.date || e.date === date).map(e => ({
         id: `e${e.id}${date}`, title: e.title, start: e.start,
         alarms: e.alarms ?? fallback,
       })),

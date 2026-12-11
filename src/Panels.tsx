@@ -1,3 +1,4 @@
+import { isMultiDay, lastDay, validRange, withRange } from './multiday';
 import { ReactNode, useState } from 'react';
 import { emptyData, migrate } from './store';
 import { cleanExtras } from './extras';
@@ -145,14 +146,16 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
   const set = (p: Partial<FixedEvent>) => setEv({ ...ev, ...p });
   const editing = data.events.some(x => x.id === ev.id);
   const weekly = !ev.date;
+  const multi = !weekly && isMultiDay(ev);
+  const badTime = multi ? !validRange({ date: ev.date!, start: ev.start, end: ev.end, endDate: ev.endDate }) : ev.end <= ev.start;
   const save = () => {
-    if (!ev.title.trim() || ev.end <= ev.start || (weekly && !ev.weekdays?.length)) return;
+    if (!ev.title.trim() || badTime || (weekly && !ev.weekdays?.length)) return;
     update(d => {
       // Ausnahmen immer vom aktuellen Stand nehmen (sie können sich seit dem Öffnen des Formulars geändert haben)
       const cur = d.events.find(x => x.id === ev.id);
       const clean: FixedEvent = weekly
-        ? { ...ev, date: undefined, skipDates: cur?.skipDates, overrides: cur?.overrides }
-        : { ...ev, weekdays: undefined, skipDates: undefined, overrides: undefined };
+        ? { ...ev, date: undefined, endDate: undefined, skipDates: cur?.skipDates, overrides: cur?.overrides }
+        : withRange({ ...ev, weekdays: undefined, skipDates: undefined, overrides: undefined }, { date: ev.date!, start: ev.start, end: ev.end, endDate: ev.endDate });
       return { ...d, events: upsert(d.events, { ...cleanExtras(clean), title: ev.title.trim() }) };
     });
     setEv(blank());
@@ -164,10 +167,10 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
     <div className="panel">
       <ul className="list">
         {sorted.map(x => (
-          <li key={x.id} onClick={() => setEv(x)} className={(x.id === ev.id ? 'sel ' : '') + (x.date && x.date < today ? 'old' : '')}>
+          <li key={x.id} onClick={() => setEv(x)} className={(x.id === ev.id ? 'sel ' : '') + (x.date && (lastDay(x) ?? x.date) < today ? 'old' : '')}>
             <i style={{ background: 'var(--event)' }} />
             <span>{x.title}</span>
-            <span className="muted">{x.date ? fmtDay(x.date) : (x.weekdays ?? []).map(w => WEEKDAYS[w]).join(' ')} {minToHm(x.start)}–{minToHm(x.end)}{x.travelBefore || x.travelAfter ? ` · Fahrt ${(x.travelBefore ?? 0) + (x.travelAfter ?? 0)} min` : ''}{(n => (n ? ` · ${n} ${n === 1 ? 'Ausnahme' : 'Ausnahmen'}` : ''))(exceptionsOf(x).length)}</span>
+            <span className="muted">{x.date ? fmtDay(x.date) : (x.weekdays ?? []).map(w => WEEKDAYS[w]).join(' ')} {minToHm(x.start)}–{isMultiDay(x) ? `${fmtDay(x.endDate!)} ` : ''}{minToHm(x.end)}{x.travelBefore || x.travelAfter ? ` · Fahrt ${(x.travelBefore ?? 0) + (x.travelAfter ?? 0)} min` : ''}{(n => (n ? ` · ${n} ${n === 1 ? 'Ausnahme' : 'Ausnahmen'}` : ''))(exceptionsOf(x).length)}</span>
           </li>
         ))}
       </ul>
@@ -176,12 +179,13 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
         <Field label="Titel"><input value={ev.title} onChange={e => set({ title: e.target.value })} placeholder="z. B. Arbeit, Arzt" /></Field>
         <div className="grid2">
           <Field label="Wiederholung">
-            <select value={weekly ? 'w' : 'o'} onChange={e => set(e.target.value === 'w' ? { date: undefined, weekdays: ev.weekdays ?? [0, 1, 2, 3, 4] } : { date: today })}>
+            <select value={weekly ? 'w' : 'o'} onChange={e => set(e.target.value === 'w' ? { date: undefined, endDate: undefined, weekdays: ev.weekdays ?? [0, 1, 2, 3, 4] } : { date: today })}>
               <option value="o">einmalig</option>
               <option value="w">wöchentlich</option>
             </select>
           </Field>
-          {!weekly && <Field label="Datum"><input type="date" value={ev.date} onChange={e => set({ date: e.target.value })} /></Field>}
+          {!weekly && <Field label="Datum"><input type="date" value={ev.date} onChange={e => e.target.value && set({ date: e.target.value, endDate: ev.endDate && ev.endDate > e.target.value ? ev.endDate : undefined })} /></Field>}
+          {!weekly && <Field label="Endet am (mehrtägig)"><input type="date" min={ev.date} value={ev.endDate && ev.endDate > ev.date! ? ev.endDate : ev.date} onChange={e => set({ endDate: e.target.value && e.target.value > ev.date! ? e.target.value : undefined })} /></Field>}
           <Field label="Von"><input type="time" value={minToHm(ev.start)} onChange={e => e.target.value && set({ start: hmToMin(e.target.value) })} /></Field>
           <Field label="Bis"><input type="time" value={minToHm(ev.end)} onChange={e => e.target.value && set({ end: hmToMin(e.target.value) })} /></Field>
           <Field label="Anfahrt (min)"><input type="number" min={0} step={5} value={ev.travelBefore ?? 0} onChange={e => set({ travelBefore: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
@@ -190,7 +194,7 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
         {weekly && <Field label="Tage"><DayPicker value={ev.weekdays ?? []} onChange={weekdays => set({ weekdays })} /></Field>}
         <AppleCalendarField calendars={appleCals} value={ev.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
         <DetailsSection key={ev.id} value={ev} onChange={set} apple={false} />
-        {ev.end <= ev.start && <p className="err">Ende muss nach dem Beginn liegen.</p>}
+        {badTime && <p className="err">Ende muss nach dem Beginn liegen.</p>}
         {editing && weekly && exc.length > 0 && <>
           <h3>Ausnahmen ({exc.length})</h3>
           <ul className="exc">

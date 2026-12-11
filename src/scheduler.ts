@@ -1,5 +1,6 @@
 import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, Task, WINDOWS } from './types';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
+import { segmentOn } from './multiday';
 
 type Iv = [number, number];
 
@@ -17,12 +18,19 @@ function occurrence(e: FixedEvent, date: string): FixedEvent {
   return o ? { ...e, start: o.start, end: o.end } : e;
 }
 
+/**
+ * Termine an diesem Tag (nach Beginn sortiert). Mehrtägige einmalige Termine liefern ihren Tagesabschnitt
+ * (Kopie mit gleicher id und Original-date/endDate, start/end des Tages, siehe segmentOn in multiday.ts) – so
+ * belegen sie in Planung und Überschneidungsprüfung jeden ihrer Tage.
+ */
 export function eventsOn(date: string, events: FixedEvent[]) {
   const wd = weekdayOf(date);
-  return events
-    .filter(e => (e.date ? e.date === date : !!e.weekdays?.includes(wd) && !e.skipDates?.includes(date)))
-    .map(e => occurrence(e, date))
-    .sort((a, b) => a.start - b.start);
+  const out: FixedEvent[] = [];
+  for (const e of events) {
+    if (e.date) { const seg = segmentOn(e, date); if (seg) out.push(seg); }
+    else if (e.weekdays?.includes(wd) && !e.skipDates?.includes(date)) out.push(occurrence(e, date));
+  }
+  return out.sort((a, b) => a.start - b.start);
 }
 
 /** Die (zuerst eingetragene) Abwesenheit, in die der Tag fällt. */

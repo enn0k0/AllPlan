@@ -33,13 +33,18 @@ export interface AppleCalendarInfo {
   allplan?: boolean;
 }
 
-/** Fester Termin. Zeiten in Minuten ab Mitternacht. Entweder einmalig (date) oder wöchentlich (weekdays, 0 = Mo). */
+/**
+ * Fester Termin. Zeiten in Minuten ab Mitternacht. Entweder einmalig (date) oder wöchentlich (weekdays, 0 = Mo).
+ * Einmalige Termine können mehrtägig sein (endDate, siehe multiday.ts): start gilt am Tag date, end am Tag endDate.
+ */
 export interface FixedEvent extends CalendarExtras, AppleTarget {
   id: ID;
   title: string;
   start: number;
   end: number;
   date?: string;
+  /** Nur einmalig: letzter Tag eines mehrtägigen Termins ('YYYY-MM-DD', nach date). Fehlt = endet am Tag date. */
+  endDate?: string;
   weekdays?: number[];
   /** Anfahrt vor dem Termin (min); gilt bei der Planung als belegt. */
   travelBefore?: number;

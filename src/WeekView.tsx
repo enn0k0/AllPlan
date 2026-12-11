@@ -6,7 +6,8 @@ import { addDays, minToHm, Now, nowInfo, parseISODate, weekdayOf, weekStartOf, W
 import { Data } from './types';
 import { moveOccurrence, resetOccurrence } from './exceptions';
 import { rescheduleBlock } from './blockMove';
-import { dragRange, Range, tapRange } from './gridCreate';
+import { dragRange, tapRange } from './gridCreate';
+import { absMin, DayRange, dragRangeDays, fromAbs, isMultiDay, moveRange, resizeRangeEnd, withRange } from './multiday';
 import { paneProps, reducedMotion } from './swipe';
 import { panes } from './carousel';
 import { EntryIcon, entryIcons } from './entryIcon';
@@ -14,8 +15,11 @@ import { TODAY_PAD } from './today';
 
 export type { Selection } from './DayColumn';
 
-/** Angeklickte (oder aufgezogene) freie Stelle im Kalender; ohne `end` gilt die Standarddauer */
-export interface CreateAt { date: string; start: number; end?: number }
+/**
+ * Angeklickte (oder aufgezogene) freie Stelle im Kalender; ohne `end` gilt die Standarddauer.
+ * `endDate`: in der Wochenansicht über mehrere Tage aufgezogen (end gilt an diesem Tag).
+ */
+export interface CreateAt { date: string; start: number; end?: number; endDate?: string }
 
 /** Bewegung (px), ab der ein lange gedrückter Finger als Ziehen gilt (vorher: Vorschau mit 1 Stunde) */
 const CREATE_MOVE_PX = 8;
@@ -56,7 +60,7 @@ interface ColumnsProps {
   lo: number;
   hi: number;
   drag: Drag | null;
-  creating: (Range & { date: string }) | null;
+  creating: DayRange | null;
   h: ColumnHandlers;
 }
 
@@ -147,7 +151,8 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
     return best;
   };
 
-  const unchanged = ({ date, start, end, from }: Drag) => date === from.date && start === from.start && end === from.end;
+  const unchanged = ({ date, start, end, endDate, from }: Drag) =>
+    date === from.date && start === from.start && end === from.end && (endDate ?? date) === (from.endDate ?? from.date);
   /** scope: bei wöchentlichen Terminen nur dieses Vorkommen ('one') oder die ganze Serie ('series', nur Uhrzeit). */
   const commit = (dr: Drag, scope: 'one' | 'series' = 'series') => {
     const { date, start, end, from } = dr;
@@ -155,7 +160,7 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
     if (dr.kind === 'block') {
       update(d => rescheduleBlock(d, dr.id, { date, start, end }, nowInfo()));
     } else if (!dr.series) {
-      update(d => ({ ...d, events: d.events.map(e => (e.id === dr.id ? { ...e, date, start, end } : e)) }));
+      update(d => ({ ...d, events: d.events.map(e => (e.id === dr.id ? withRange(e, { date, start, end, endDate: dr.endDate }) : e)) }));
     } else if (scope === 'one') {
       update(d => moveOccurrence(d, dr.id, from.date, date, start, end));
     } else {
@@ -173,18 +178,35 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
   const onItemDown = (e: ReactPointerEvent, it: Item, date: string, mode: DragMode) => {
     if (it.kind === 'external') return; // Apple-Termine sind nicht ziehbar
     const series = it.kind === 'event' && !it.ev.date;
+    // Einmaliger Termin: ganzer Zeitraum (auch mehrtägig), nicht nur der Abschnitt dieses Tages
+    // (it.ev ist bei mehrtägigen Terminen nur der Abschnitt dieses Tages)
+    const once = it.kind === 'event' && !!it.ev.date ? data.events.find(x => x.id === it.ev.id) ?? it.ev : null;
+    const full: DayRange = once ? { date: once.date!, start: once.start, end: once.end, endDate: isMultiDay(once) ? once.endDate : undefined }
+      : { date, start: it.start, end: it.end };
     const base: Drag = {
       key: it.key, kind: it.kind, id: it.kind === 'event' ? it.ev.id : it.b.id, mode, series,
       title: it.kind === 'event' ? it.ev.title : titleOf(data, it.b),
       color: itemColor(data, it),
-      from: { date, start: it.start, end: it.end }, date, start: it.start, end: it.end,
+      from: { ...full }, ...full,
     };
     const grab = minuteAt(date, e.clientY) - it.start;
     const dur = it.end - it.start;
+    // Über Tagesgrenzen: einmalige Termine in der Wochenansicht (bzw. schon mehrtägige auch in der Tagesansicht)
+    const cross = !!once && (!single || isMultiDay(once));
+    // Griffstelle relativ zum Beginn des ganzen Termins (fortlaufende Minuten)
+    const grabAbs = absMin(full.date, { date, min: minuteAt(date, e.clientY) }) - full.start;
     startGesture(e, {
       onStart: () => setDrag(base),
       onMove: (x, yy) => {
         lastPt.current = { x, y: yy };
+        if (cross) {
+          const target = single ? date : colAt(x, date);
+          const r = mode === 'resize'
+            ? resizeRangeEnd(full, { date: target, min: clamp(snap15(minuteAt(target, yy)), 0, hi) })
+            : moveRange(full, fromAbs(target, snap15(minuteAt(target, yy) - grabAbs)));
+          setDrag({ ...base, ...r, endDate: r.endDate });
+          return;
+        }
         if (mode === 'resize') {
           const end = clamp(snap15(minuteAt(date, yy)), it.start + 15, hi);
           setDrag({ ...base, end });
@@ -205,25 +227,29 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
   };
 
   // Drücken und Ziehen auf freier Fläche: Eintrag mit Länge anlegen (Maus sofort, Touch nach langem Drücken)
-  const [creating, setCreatingState] = useState<(Range & { date: string }) | null>(null);
-  const creatingRef = useRef<(Range & { date: string }) | null>(null);
-  const setCreating = (c: (Range & { date: string }) | null) => { creatingRef.current = c; setCreatingState(c); };
+  const [creating, setCreatingState] = useState<DayRange | null>(null);
+  const creatingRef = useRef<DayRange | null>(null);
+  const setCreating = (c: DayRange | null) => { creatingRef.current = c; setCreatingState(c); };
   const onEmptyDown = (e: ReactPointerEvent, date: string) => {
     const anchor = minuteAt(date, e.clientY);
-    const y0 = e.clientY;
+    const x0 = e.clientX, y0 = e.clientY;
     // Maus: Ziehen beginnt erst mit Bewegung. Touch: nach dem langen Drücken zunächst 1 Stunde, bis der Finger zieht.
     let moved = e.pointerType === 'mouse';
     startGesture(e, {
       onStart: () => setCreating({ date, ...dragRange(anchor, anchor, moved) }),
-      onMove: (_x, yy) => {
-        if (!moved && Math.abs(yy - y0) > CREATE_MOVE_PX) moved = true;
-        setCreating({ date, ...dragRange(anchor, minuteAt(date, yy), moved) });
+      onMove: (x, yy) => {
+        if (!moved && Math.hypot(x - x0, yy - y0) > CREATE_MOVE_PX) moved = true;
+        // Wochenansicht: über mehrere Tage aufziehen (z. B. Mo 14:00 bis Di 10:00); Tagesansicht: nur dieser Tag
+        const cur = single ? date : colAt(x, date);
+        setCreating(!moved ? { date, ...dragRange(anchor, anchor, false) }
+          : cur === date ? { date, ...dragRange(anchor, minuteAt(date, yy)) }
+          : dragRangeDays({ date, min: anchor }, { date: cur, min: minuteAt(cur, yy) }));
       },
       onEnd: ok => {
         const c = creatingRef.current;
         suppressUntil.current = performance.now() + 500;
         setCreating(null);
-        if (ok && c) onCreate({ date: c.date, start: c.start, end: c.end });
+        if (ok && c) onCreate(c.endDate ? { date: c.date, start: c.start, end: c.end, endDate: c.endDate } : { date: c.date, start: c.start, end: c.end });
       },
     });
   };

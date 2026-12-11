@@ -2,7 +2,8 @@ import { useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent
 import { absenceOn, activeEvents, externalOn, titleOf } from './scheduler';
 import { resolveExtras } from './extras';
 import { reschedulable } from './blockMove';
-import { minToHm, Now } from './time';
+import { minToHm, Now, weekdayOf, WEEKDAYS } from './time';
+import { DayRange, isMultiDay, rangeSegment, segmentEdges } from './multiday';
 import { displayColor } from './theme';
 import { Block, Data, ExternalEvent, FixedEvent, TASK_COLOR } from './types';
 import { EntryIcon, entryIcons, recurringExternal } from './entryIcon';
@@ -28,10 +29,12 @@ export interface Drag {
   series: boolean;
   title: string;
   color: string;
-  from: { date: string; start: number; end: number };
+  from: { date: string; start: number; end: number; endDate?: string };
   date: string;
   start: number;
   end: number;
+  /** Mehrtägiger Termin: letzter Tag (end gilt dort); Vorschau erscheint als Abschnitt je Tag */
+  endDate?: string;
 }
 
 export const H = 44; // Pixel pro Stunde
@@ -119,9 +122,15 @@ interface Props {
   onEmptyClick: (date: string, clientY: number) => void;
   /** Drücken auf freier Fläche (Ziehen = Eintrag mit Länge anlegen) */
   onEmptyDown?: (e: ReactPointerEvent, date: string) => void;
-  /** Vorschau beim Anlegen per Ziehen */
-  creating?: { date: string; start: number; end: number } | null;
+  /** Vorschau beim Anlegen per Ziehen (endDate: über mehrere Tage aufgezogen) */
+  creating?: DayRange | null;
 }
+
+/** „10:00–11:00“ bzw. mehrtägig „Mo 14:00 – Di 10:00“ */
+const rangeText = (r: DayRange) =>
+  r.endDate && r.endDate > r.date
+    ? `${WEEKDAYS[weekdayOf(r.date)]} ${minToHm(r.start)} – ${WEEKDAYS[weekdayOf(r.endDate)]} ${minToHm(r.end)}`
+    : `${minToHm(r.start)}–${minToHm(r.end)}`;
 
 /** Eine Tagesspalte des Kalenders – gemeinsam genutzt von Wochen- und Tagesansicht. */
 export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItemDown, onItemClick, onEmptyClick, onEmptyDown, creating }: Props) {
@@ -136,6 +145,10 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
     ...externalOn(data, d, false).map(x => ({ key: `ext:${x.id}`, kind: 'external' as const, x, start: x.start, end: Math.max(x.end, x.start + 15), lane: 0, lanes: 1 })),
     ...data.blocks.filter(b => b.date === d && b.weekStart === ws).map(b => ({ key: b.id, kind: 'block' as const, b, start: b.start, end: b.end, lane: 0, lanes: 1 })),
   ];
+
+  // Vorschau beim Ziehen bzw. Aufziehen: Abschnitt an diesem Tag (mehrtägig: an jedem berührten Tag)
+  const dragSeg = drag && rangeSegment(drag, d);
+  const createSeg = creating && rangeSegment(creating, d);
 
   return (
     <div ref={colRef} className={'day' + (d < now.date ? ' past' : '') + (absenceOn(data, d) ? ' absent' : '')} data-date={d}
@@ -164,15 +177,23 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
             </button>
           );
         }
-        if (it.kind === 'event')
+        if (it.kind === 'event') {
+          // Mehrtägiger Termin: ein Abschnitt je Tag, verbunden über die Tagesgrenzen; Längen-Griff nur am letzten Tag
+          // it.ev ist der Abschnitt dieses Tages; Beginn/Ende des ganzen Termins stehen im Original
+          const full = it.ev.date ? data.events.find(x => x.id === it.ev.id) ?? it.ev : it.ev;
+          const multi = isMultiDay(full);
+          const edge = segmentEdges(full, d);
+          const span = multi ? rangeText({ date: full.date!, start: full.start, endDate: full.endDate, end: full.end }) : time;
           return (
-            <button key={it.key} className={'item event draggable' + dragging} style={{ ...style, ['--c' as string]: itemColor(data, it) }} title={`${it.ev.title} ${time}`}
+            <button key={it.key} className={'item event draggable' + (edge.first ? '' : ' cont-before') + (edge.last ? '' : ' cont-after') + dragging}
+              style={{ ...style, ['--c' as string]: itemColor(data, it) }} title={`${it.ev.title} ${span}`}
               onPointerDown={e => onItemDown(e, it, d, 'move')}
               {...tap(it.key, a => onItemClick({ kind: 'event', id: it.ev.id, date: d }, a))}>
-              <b>{iconsOf(it)}{it.ev.title}</b>{!short && <span>{time}</span>}{loc(it.ev.location)}
-              {handle}
+              <b>{iconsOf(it)}{!edge.first && '… '}{it.ev.title}</b>{!short && <span>{span}</span>}{loc(it.ev.location)}
+              {edge.last && handle}
             </button>
           );
+        }
         const b = it.b;
         const movable = reschedulable(b);
         return (
@@ -185,18 +206,18 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           </button>
         );
       })}
-      {drag && drag.date === d && (
-        <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '')}
-          style={{ top: y(drag.start), height: Math.max(16, y(drag.end) - y(drag.start) - 2), ['--c' as string]: drag.color }}>
+      {dragSeg && drag && (
+        <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '') + (dragSeg.first ? '' : ' cont-before') + (dragSeg.last ? '' : ' cont-after')}
+          style={{ top: y(dragSeg.start), height: Math.max(16, y(dragSeg.end) - y(dragSeg.start) - 2), ['--c' as string]: drag.color }}>
           <b>{drag.title}</b>
-          <span className="ghost-time">{minToHm(drag.start)}–{minToHm(drag.end)}{drag.series ? ' · wöchentlich' : ''}</span>
+          <span className="ghost-time">{rangeText(drag)}{drag.series ? ' · wöchentlich' : ''}</span>
         </div>
       )}
-      {creating && creating.date === d && (
-        <div className="item ghost create" aria-hidden
-          style={{ top: y(creating.start), height: Math.max(16, y(creating.end) - y(creating.start) - 2) }}>
+      {createSeg && creating && (
+        <div className={'item ghost create' + (createSeg.first ? '' : ' cont-before') + (createSeg.last ? '' : ' cont-after')} aria-hidden
+          style={{ top: y(createSeg.start), height: Math.max(16, y(createSeg.end) - y(createSeg.start) - 2) }}>
           <b>Neuer Eintrag</b>
-          <span className="ghost-time">{minToHm(creating.start)}–{minToHm(creating.end)}</span>
+          <span className="ghost-time">{rangeText(creating)}</span>
         </div>
       )}
       {d === now.date && now.min >= lo && now.min <= hi && <div className="nowline" style={{ top: y(now.min) }} />}

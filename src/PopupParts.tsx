@@ -8,7 +8,8 @@ import { alarmsText } from './extras';
 import { safeUrl } from './Details';
 import { addDays, fmtDuration, minToHm, parseISODate } from './time';
 import { CalendarExtras } from './types';
-import { TimeRangeWheel } from './TimeWheel';
+import { TimeRangeWheel, TimeWheel } from './TimeWheel';
+import { DayRange, rangeMinutes, withEndDate, withStartDate } from './multiday';
 import { Span } from './wheel';
 import { ChevronLeft, ChevronRight } from './icons';
 
@@ -104,16 +105,65 @@ export function TimeEditor({ date, onDate, minDate, maxDate, span, onSpan, child
 }
 
 /** Zeile „Zeit“, die beim Antippen die Drehräder öffnet (nur bei bearbeitbaren Einträgen). */
-export function TimeRow({ span, editable, open, onToggle, extra }: { span: Span; editable: boolean; open: boolean; onToggle: () => void; extra?: ReactNode }) {
+export function TimeRow({ span, editable, open, onToggle, extra, text }: {
+  span: Span; editable: boolean; open: boolean; onToggle: () => void; extra?: ReactNode;
+  /** statt „Beginn – Ende“ (z. B. RangeText bei mehrtägigen Terminen) */
+  text?: ReactNode;
+}) {
+  const shown = text ?? <TimeText {...span} />;
   return (
     <MetaRow icon={MetaIcons.time} label="Zeit">
       {editable ? (
         <button type="button" className={'pm-timebtn' + (open ? ' on' : '')} aria-expanded={open} onClick={onToggle}
           title="Uhrzeit ändern">
-          <TimeText {...span} />{MetaIcons.edit}
+          {shown}{MetaIcons.edit}
         </button>
-      ) : <TimeText {...span} />}
+      ) : shown}
       {extra}
     </MetaRow>
   );
+}
+
+/**
+ * Zeitraum eines festen Termins bearbeiten: Beginn-Datum, „Endet am“ (mehrtägig möglich) und Uhrzeiten.
+ * Eintägig: die gewohnten gekoppelten Drehräder (Ende bleibt nach dem Beginn). Mehrtägig: Beginn und Ende
+ * unabhängig, das Ende gilt am Endtag. Beginn-Datum ändern verschiebt den ganzen Termin (Dauer bleibt).
+ */
+export function RangeEditor({ value, onChange, children, endDateLabel = 'Endet am' }: {
+  value: DayRange; onChange: (r: DayRange) => void; children?: ReactNode; endDateLabel?: string;
+}) {
+  const last = value.endDate && value.endDate > value.date ? value.endDate : value.date;
+  const multi = last > value.date;
+  return (
+    <div className="pop-edit range-edit">
+      <DateStepper value={value.date} onChange={d => onChange(withStartDate(value, d))} />
+      <div className="range-end-date">
+        <span className="trange-label">{endDateLabel}</span>
+        <DateStepper value={last} min={value.date} onChange={d => onChange(withEndDate(value, d))} />
+      </div>
+      {multi ? (
+        <div className="trange">
+          <div className="trange-col">
+            <span className="trange-label">Beginn</span>
+            <TimeWheel label="Beginn" value={value.start} onChange={start => onChange({ ...value, start: Math.min(start, 24 * 60 - 5) })} />
+          </div>
+          <span className="trange-dash" aria-hidden>–</span>
+          <div className="trange-col">
+            <span className="trange-label">Ende</span>
+            <TimeWheel label="Ende" allow24 value={value.end} onChange={end => onChange({ ...value, end })} />
+          </div>
+          <p className="trange-dur" aria-live="polite">Dauer {fmtDuration(rangeMinutes(value))}</p>
+        </div>
+      ) : (
+        <TimeRangeWheel value={value} onChange={sp => onChange({ date: value.date, start: sp.start, end: sp.end })} />
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** „Mo, 14.12. 14:00 – Di, 15.12. 10:00“ bzw. eintägig wie TimeText. */
+export function RangeText({ r }: { r: DayRange }) {
+  if (!(r.endDate && r.endDate > r.date)) return <TimeText start={r.start} end={r.end} />;
+  return <><span className="pm-time">{minToHm(r.start)} – {fmtLongDay(r.endDate)}, {minToHm(r.end)}</span><span className="pm-sub">{fmtDuration(rangeMinutes(r))}</span></>;
 }

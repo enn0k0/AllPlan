@@ -714,3 +714,13 @@ input.color-in.dot { width: 34px; height: 34px; padding: 2px; border-radius: 50%
 @media (prefers-reduced-motion: reduce) {
   .wstrip-day b, .dh.today b { transition: none; }
 }
+
+/* ==== Mehrtägige Termine (multiday.ts) – Anfang ==== */
+/* Abschnitte eines mehrtägigen Termins: an den Tagesgrenzen eckig und ohne Abstand, damit sie verbunden wirken */
+.item.cont-before { border-top-left-radius: 0; border-top-right-radius: 0; }
+.item.cont-after { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.item.cont-before b { font-weight: 500; }
+/* Popup: „Endet am“ über den Drehrädern */
+.range-edit .range-end-date { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
+.range-edit .range-end-date .dstep { margin-bottom: 8px; }
+/* ==== Mehrtägige Termine – Ende ==== */
