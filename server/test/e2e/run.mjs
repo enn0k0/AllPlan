@@ -1,7 +1,8 @@
 /**
  * Startet alles für den Ende-zu-Ende-Test mit frischen Datenbanken und führt e2e.cjs aus:
  *   1. nachgebautes iCloud (fakeICloudServer.ts) auf 8790/8791
- *   2. Worker mit Apple-Zugang zum Nachbau auf 8787, Worker ohne Apple-Secrets auf 8788
+ *   2. Worker mit Apple-Zugang zum Nachbau (und VAPID-Schlüsseln für Web Push) auf 8787, Worker ohne Apple- und
+ *      VAPID-Secrets auf 8788
  *      (eigene lokale D1-Datenbanken unter .wrangler/e2e/, Migrationen werden angewendet)
  *   3. App: `npm run build` (außer E2E_SKIP_BUILD=1) und `vite preview` auf 4173
  *   4. Playwright-Ablauf (e2e.cjs); Screenshots nach $SHOTS, falls gesetzt
@@ -9,6 +10,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
+import { webcrypto } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -64,8 +66,13 @@ try {
   run('npx', ['esbuild', 'test/e2e/fakeICloudServer.ts', '--bundle', '--platform=node', '--format=esm', `--outfile=${join(STATE, 'fake-icloud.mjs')}`, '--log-level=warning'], SERVER);
   start('fake-icloud', 'node', [join(STATE, 'fake-icloud.mjs')], SERVER);
   console.log('• Worker …');
+  // Web Push: frisches VAPID-Schlüsselpaar nur für diesen Lauf; Push-Adressen auf 127.0.0.1 (Nachbau in e2e.cjs) erlauben
+  const pair = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const vapidPub = Buffer.from(await webcrypto.subtle.exportKey('raw', pair.publicKey)).toString('base64url');
+  const vapidPriv = (await webcrypto.subtle.exportKey('jwk', pair.privateKey)).d;
   worker('main', 8787, 9231, [`APP_PASSWORD:${PW}`, 'APPLE_ID:nutzer@icloud.com', 'APPLE_APP_PASSWORD:abcd-efgh-ijkl-mnop',
-    `APPLE_CALDAV_URL:http://127.0.0.1:${FAKE_PORT}/`]);
+    `APPLE_CALDAV_URL:http://127.0.0.1:${FAKE_PORT}/`, `VAPID_PUBLIC_KEY:${vapidPub}`, `VAPID_PRIVATE_KEY:${vapidPriv}`,
+    'VAPID_SUBJECT:mailto:e2e@example.org', 'PUSH_ALLOW_LOOPBACK:1']);
   worker('noapple', 8788, 9232, [`APP_PASSWORD:${PW}`, 'APPLE_ID:', 'APPLE_APP_PASSWORD:', 'APPLE_CALDAV_URL:']);
   if (!process.env.E2E_SKIP_BUILD) { console.log('• App bauen …'); run('npm', ['run', 'build'], ROOT); }
   start('preview', 'npx', ['vite', 'preview', '--port', '4173', '--strictPort', '--host', 'localhost'], ROOT);

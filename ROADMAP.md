@@ -50,7 +50,9 @@ Geplante Technik: Cloudflare Workers + D1 (für eine Person voraussichtlich kost
   iCloud-Kalender (Standard „AllPlan“, Ausweichen bei fehlenden Rechten), ziehen bei Änderung um und erscheinen in
   AllPlan in dessen Farbe; feste Termine werden nach Apple geschrieben (nur AllPlan → Apple); AllPlan ändert nur
   eigene Termine
-- ⬜ Push-Erinnerungen auch bei geschlossener App
+- 🚧 Push-Mitteilungen auch bei geschlossener App (Web Push, fertig und gegen einen nachgebauten Push-Dienst getestet –
+  Test mit echten Geräten/VAPID-Secrets steht aus): Erinnerungen, verpasste Blöcke, Morgen-Briefing, Wochenbilanz,
+  Ruhezeit, Geräteliste; Kanal „Erinnerungen über: Push / Apple-Kalender / beides“
 - ✅ Installierbare App (PWA): Home-Bildschirm, offline, Update-Hinweis
 
 ## Phase 3 – Erweiterungen ⬜

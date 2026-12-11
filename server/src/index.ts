@@ -9,6 +9,8 @@ import { AppleSettings, DEFAULT_BUDGET, K, loadAppleSettings, runAppleSync, Stor
 import { DEFAULT_PARSE_BUDGET } from './apple/read';
 import { isValidTimeZone } from './time';
 import { SERVER_OWNED_KEYS } from './types';
+import { pushRoutes } from './push/api';
+import { FetchFn, pushFetch, runPush, vapidFromEnv } from './push/send';
 
 export interface Env {
   DB: Db;
@@ -26,6 +28,12 @@ export interface Env {
    * gestarteter Nachbau, siehe server/test/e2e/). In Produktion nicht setzen.
    */
   APPLE_CALDAV_URL?: string;
+  /** Web Push (Secrets): öffentlicher/privater VAPID-Schlüssel (base64url) und Kontakt („mailto:…“). */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+  /** NUR für lokale Tests: Push-Adressen auf localhost erlauben (siehe push/api.ts). In Produktion nicht setzen. */
+  PUSH_ALLOW_LOOPBACK?: string;
 }
 
 interface Ctx {
@@ -136,9 +144,10 @@ async function readJson(req: Request, limit = 16_384): Promise<unknown> {
 
 // ------------------------------------------------------------------------------------------- Routen
 
-export function createApp(opts: { http?: HttpFn; now?: () => number } = {}) {
+export function createApp(opts: { http?: HttpFn; now?: () => number; push?: FetchFn } = {}) {
   const http = opts.http ?? workerHttp;
   const now = opts.now ?? (() => Date.now());
+  const pushHttp = opts.push ?? pushFetch;
 
   const syncDeps = (env: Env) => ({
     db: env.DB, http, tz: timezone(env), appleId: env.APPLE_ID, applePassword: env.APPLE_APP_PASSWORD,
@@ -284,6 +293,8 @@ export function createApp(opts: { http?: HttpFn; now?: () => number } = {}) {
         return json(await runAppleSync(syncDeps(env)));
       },
     },
+    // Web Push: /api/push/key (öffentlich), subscriptions, subscribe, unsubscribe, test
+    ...pushRoutes({ readJson, now, fetch: () => pushHttp }),
   ];
 
   // ----------------------------------------------------------------------------------------- CORS
@@ -349,13 +360,25 @@ export function createApp(opts: { http?: HttpFn; now?: () => number } = {}) {
 
   return {
     fetch: (req: Request, env: Env) => handle(req, env),
-    /** Cron: gleicht nur ab, wenn Apple eingerichtet, eingeschaltet und auf „automatisch“ gestellt ist. */
+    /**
+     * Cron: sendet fällige Push-Mitteilungen (wenn eingerichtet und Geräte angemeldet) und gleicht danach mit Apple
+     * ab – nur, wenn Apple eingerichtet, eingeschaltet und auf „automatisch“ gestellt ist.
+     */
     scheduled: async (_event: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }) => {
       ctx.waitUntil((async () => {
+        // Zuerst Web Push (zeitkritisch, wenige Anfragen); deren Unteranfragen gehen vom Budget des Apple-Abgleichs ab
+        let used = 0;
+        try {
+          const r = await runPush({ db: env.DB, tz: timezone(env), now: now(), keys: vapidFromEnv(env), fetch: pushHttp });
+          used = r.requests;
+        } catch (e) {
+          console.error('Push', e);
+        }
         if (!appleConfigured(env)) return;
         const s = await loadAppleSettings(env.DB);
         if (!s.enabled || s.mode !== 'auto') return;
-        await runAppleSync(syncDeps(env));
+        const deps = syncDeps(env);
+        await runAppleSync({ ...deps, budget: Math.max(4, deps.budget - used) });
       })());
     },
   };

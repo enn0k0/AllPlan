@@ -724,3 +724,18 @@ input.color-in.dot { width: 34px; height: 34px; padding: 2px; border-radius: 50%
 .range-edit .range-end-date { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
 .range-edit .range-end-date .dstep { margin-bottom: 8px; }
 /* ==== Mehrtägige Termine – Ende ==== */
+/* ===== Benachrichtigungen (Web Push, Einstellungen → „Benachrichtigungen“, src/Notifications.tsx) ===== */
+.notify { border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 4px; }
+.notify p { margin: 0 0 10px; overflow-wrap: anywhere; }
+.notify .acc-msg.err { color: var(--danger); }
+.notify .acc-msg.warn { color: var(--warn); }
+.notify code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+.notify .field { margin-top: 12px; }
+.notify-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 8px; }
+.notify-line .acc-check { margin-bottom: 0; }
+.notify-line input[type="time"] { width: auto; min-width: 0; max-width: 8.5em; }
+.notify-devices { list-style: none; margin: 0 0 8px; padding: 0; }
+.notify-devices li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.notify-devices li > span { min-width: 0; overflow-wrap: anywhere; }
+.notify-devices button { flex: none; }
+/* ===== Ende Benachrichtigungen ===== */

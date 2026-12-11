@@ -2,6 +2,7 @@ import { Data, Settings } from './types';
 import { addDays, nowInfo, uid } from './time';
 import { archiveOld } from './archive';
 import { normalizeAppearance } from './theme';
+import { normalizeNotify } from './notify';
 
 const KEY = 'allplan:v1';
 
@@ -90,6 +91,10 @@ export function normalize(d: Partial<Data>): Data {
   const look = normalizeAppearance(raw);
   Object.assign(settings, look);
   if (!look.accent) delete settings.accent;
+  // Push-Mitteilungen: nur gültige Werte; fehlt = Standard (siehe notify.ts)
+  const notify = normalizeNotify(raw.notify);
+  if (notify) settings.notify = notify;
+  else delete settings.notify;
   return {
     ...e, ...d, version: CURRENT_VERSION, settings,
     events: arr(d.events), goals: arr(d.goals), tasks: arr(d.tasks), blocks: arr(d.blocks),

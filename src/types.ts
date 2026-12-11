@@ -141,6 +141,27 @@ export interface Settings {
   customProfiles?: ColorProfile[];
   /** Gespeicherte Ziel-Farben aus einer Profil-Palette in der Palette des aktiven Profils anzeigen. */
   remapColors?: boolean;
+  /** Push-Mitteilungen (Web Push über den Server, siehe notify.ts und server/CLIENT_CONTRACT.md). Fehlt = Standard. */
+  notify?: NotifySettings;
+}
+
+/** „Erinnerungen über“: nur Push, nur Apple Kalender (VALARM) oder beides. */
+export type ReminderChannel = 'push' | 'apple' | 'both';
+
+/** Einstellungen für Push-Mitteilungen (gelten für alle Geräte; welche Geräte Push bekommen, verwaltet der Server). */
+export interface NotifySettings {
+  /** Standard 'apple' (bei „nur Push“ schreibt der Server keine VALARMs nach Apple). Vorlaufzeit: Standard-Erinnerung bzw. Erinnerungen des Eintrags. */
+  channel?: ReminderChannel;
+  /** „Block verpasst – neu planen?“ (Standard an). */
+  missed?: boolean;
+  /** Morgen-Briefing (Standard aus) um briefingAt (Minuten ab Mitternacht, Europe/Berlin bzw. Zeitzone des Servers). */
+  briefing?: boolean;
+  briefingAt?: number;
+  /** Wochenbilanz der Ziele, sonntags 18:00 (Standard aus). */
+  weekly?: boolean;
+  /** Ruhezeit (Minuten ab Mitternacht, darf über Mitternacht gehen); beide fehlen = keine. */
+  quietFrom?: number;
+  quietTo?: number;
 }
 
 export type ThemeMode = 'auto' | 'light' | 'dark';
