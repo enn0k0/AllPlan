@@ -652,6 +652,88 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     } finally { await ctx.close(); }
   });
 
+  await step('Projekte/MCP/OAuth/Erinnerungen: Server-API gegen echtes D1 (wrangler)', async () => {
+    const tok = async (name, scopes) => {
+      const r = await api(WORKER, 'POST', '/api/tokens', { name, scopes }, TOKEN);
+      assert(r.status === 201 && /^ap_/.test(r.json.token), `Token: ${r.status} ${JSON.stringify(r.json)}`);
+      return r.json.token;
+    };
+    const mcpToken = await tok('Claude Code (E2E)', ['projects:read', 'projects:write']);
+    const remToken = await tok('Kurzbefehl (E2E)', ['reminders']);
+    // App: Projekt + Aufgabe per Batch
+    const b = await api(WORKER, 'POST', '/api/projects/batch', { ops: [
+      { type: 'project', id: 'e2e-p', base: 0, set: { name: 'E2E-Projekt', remindersList: 'E2E-Liste' } },
+      { type: 'item', id: 'e2e-a', base: 0, set: { projectId: 'e2e-p', title: 'Aus der App', estimate: 30 } },
+    ] }, TOKEN);
+    assert(b.status === 200 && b.json.results.every(r => r.ok), `Batch: ${JSON.stringify(b.json)}`);
+    // MCP (Streamable HTTP, JSON-Antworten)
+    let rpcId = 0;
+    const mcp = async (method, params, token = mcpToken, version = '2025-11-25') => {
+      const r = await fetch(`${WORKER}/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}`, 'MCP-Protocol-Version': version },
+        body: JSON.stringify(method.startsWith('notifications/') ? { jsonrpc: '2.0', method } : { jsonrpc: '2.0', id: ++rpcId, method, params }),
+      });
+      const text = await r.text();
+      return { status: r.status, json: text ? JSON.parse(text) : null, headers: r.headers };
+    };
+    const init = await mcp('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } });
+    assert(init.status === 200 && init.json.result.protocolVersion === '2025-11-25', `initialize: ${JSON.stringify(init.json)}`);
+    assert((await mcp('notifications/initialized')).status === 202, 'notifications/initialized ≠ 202');
+    const tools = await mcp('tools/list', {});
+    assert(tools.json.result.tools.length === 9, 'tools/list');
+    const created = await mcp('tools/call', { name: 'create_task', arguments: { project: 'E2E-Projekt', title: 'Von Claude', estimateMinutes: 45, priority: 'high' } });
+    assert(created.json.result.isError === false, `create_task: ${JSON.stringify(created.json)}`);
+    const listed = await mcp('tools/call', { name: 'list_tasks', arguments: { project: 'e2e-p' } });
+    assert(listed.json.result.structuredContent.tasks.length === 2, `list_tasks: ${listed.json.result.content[0].text}`);
+    const denied = await mcp('ping', {}, remToken);
+    assert(denied.status === 403, `Erinnerungen-Token an /mcp: ${denied.status}`);
+    const anon = await fetch(`${WORKER}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert(anon.status === 401 && (anon.headers.get('www-authenticate') || '').includes('resource_metadata'), 'ohne Token kein 401 mit resource_metadata');
+    // Erinnerungen (Kurzbefehl)
+    const rs = async body => api(WORKER, 'POST', '/api/reminders/sync', body, remToken);
+    const s1 = await rs({ reminders: [{ id: 'rem-1', title: 'Aus Erinnerungen', list: 'E2E-Liste', due: '2026-12-24T09:00:00+01:00', priority: 1, completed: false }] });
+    assert(s1.status === 200 && s1.json.counts.imported === 1, `sync 1: ${JSON.stringify(s1.json)}`);
+    const claudeId = JSON.parse(created.json.result.content[0].text).created.id;
+    const offered = s1.json.create.map(c => c.itemId).sort().join(',');
+    assert(offered === ['e2e-a', claudeId].sort().join(','), `create: ${offered}`);
+    const s2 = await rs({ created: s1.json.create.map((c, i) => ({ itemId: c.itemId, reminderId: `rem-new-${i}` })) });
+    assert(s2.json.counts.linked === s1.json.create.length, `created: ${JSON.stringify(s2.json)}`);
+    // OAuth 2.1 (claude.ai Connector): Registrierung → Zustimmung → Code + PKCE → Token → MCP
+    const crypto = require('node:crypto');
+    const b64 = buf => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const redirect = 'https://claude.ai/api/mcp/auth_callback';
+    const reg = await api(WORKER, 'POST', '/oauth/register', { redirect_uris: [redirect], client_name: 'Claude (E2E)' });
+    assert(reg.status === 201, `register: ${JSON.stringify(reg.json)}`);
+    const verifier = b64(crypto.randomBytes(48));
+    const params = new URLSearchParams({ response_type: 'code', client_id: reg.json.client_id, redirect_uri: redirect, code_challenge: b64(crypto.createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', state: 'xyz', resource: `${WORKER}/mcp` });
+    const page = await fetch(`${WORKER}/oauth/authorize?${params}`);
+    const html = await page.text();
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)[1];
+    const cookie = page.headers.get('set-cookie').split(';')[0];
+    const post = await fetch(`${WORKER}/oauth/authorize`, {
+      method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie },
+      body: new URLSearchParams({ ...Object.fromEntries(params), csrf, password: PW, decision: 'allow' }).toString(),
+    });
+    assert(post.status === 302, `authorize POST: ${post.status}`);
+    const loc = new URL(post.headers.get('location'));
+    assert(loc.searchParams.get('state') === 'xyz', 'state fehlt');
+    const tr = await fetch(`${WORKER}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: loc.searchParams.get('code'), code_verifier: verifier, client_id: reg.json.client_id, redirect_uri: redirect }).toString() });
+    const tj = await tr.json();
+    assert(tr.status === 200 && /^apo_/.test(tj.access_token), `token: ${JSON.stringify(tj)}`);
+    assert((await mcp('ping', {}, tj.access_token)).status === 200, 'MCP mit OAuth-Token');
+    const rf = await fetch(`${WORKER}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: tj.refresh_token, client_id: reg.json.client_id }).toString() });
+    assert(rf.status === 200, `refresh: ${rf.status}`);
+    // Delta + Protokoll
+    const d = await api(WORKER, 'GET', '/api/projects/changes?since=0', undefined, TOKEN);
+    assert(d.json.items.length === 3 && d.json.items.every(i => i.reminder), `Delta: ${JSON.stringify(d.json.items.map(i => [i.title, i.reminder]))}`);
+    const lg = await api(WORKER, 'GET', '/api/projects/log?limit=50', undefined, TOKEN);
+    const sources = [...new Set(lg.json.entries.map(e => e.source))].sort().join(',');
+    assert(sources === 'app,claude,shortcut', `Quellen im Protokoll: ${sources}`);
+    const list = await api(WORKER, 'GET', '/api/tokens', undefined, TOKEN);
+    return `${list.json.tokens.length} Tokens (davon ${list.json.tokens.filter(t => t.kind === 'oauth').length} OAuth), ${d.json.items.length} Aufgaben, Quellen ${sources}`;
+  });
+
   await step('CSP: Content-Security-Policy aktiv, keine Verstöße', async () => {
     const meta = await A.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
     assert(meta && meta.includes("script-src 'self'"), 'CSP-meta-Tag fehlt');
