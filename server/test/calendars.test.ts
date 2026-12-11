@@ -367,3 +367,43 @@ describe('Apple-Kalender je Ziel/Aufgabe/Termin (gegen nachgebautes iCloud)', ()
     expect(icloud.count('PUT') + icloud.count('DELETE')).toBe(0);
   });
 });
+
+describe('Mehrtägige feste Termine (endDate)', () => {
+  const ev = (p: Record<string, unknown>) => ({ id: 'trip', title: 'Reise', start: 840, end: 600, date: '2026-12-14', endDate: '2026-12-15', ...p });
+  const data = (...events: Array<Record<string, unknown>>): Data => ({ ...sampleData(), blocks: [], events: events as Data['events'] });
+
+  it('ein Kalenderobjekt mit DTSTART am Beginn- und DTEND am Endtag', async () => {
+    const occ = eventOccurrences(data(ev({})), TODAY);
+    expect(occ).toHaveLength(1);
+    expect(occ[0]).toMatchObject({ date: '2026-12-14', start: 840, end: 600, endDate: '2026-12-15' });
+    const desired = await buildDesired(data(ev({})), TODAY, TZ, new Map(), NOW, TARGETS);
+    const x = desired.find(d => d.key === eventKey('trip', '2026-12-14'))!;
+    expect(x.uid).toBe('allplan-ev-trip-20261214');
+    expect(x.ics).toContain('DTSTART;TZID=Europe/Berlin:20261214T140000');
+    expect(x.ics).toContain('DTEND;TZID=Europe/Berlin:20261215T100000');
+  });
+
+  it('Termin, der vor dem Fenster beginnt und hineinreicht, wird geschrieben', () => {
+    const occ = eventOccurrences(data(ev({ date: '2026-11-20', endDate: '2026-12-05' })), TODAY);
+    expect(occ.map(o => o.date)).toEqual(['2026-11-20']);
+    expect(eventOccurrences(data(ev({ date: '2026-11-20', endDate: '2026-12-01' })), TODAY)).toEqual([]);
+  });
+
+  it('eintägig (endDate fehlt, gleich oder früher) wie bisher; ungültige werden ignoriert', () => {
+    // endDate ≤ date: eintägig, dann muss end > start sein
+    expect(eventOccurrences(data(ev({ endDate: '2026-12-14' })), TODAY)).toEqual([]);
+    expect(eventOccurrences(data(ev({ endDate: '2026-12-13', end: 900 })), TODAY)[0]).not.toHaveProperty('endDate');
+    expect(eventOccurrences(data(ev({ endDate: '2026-12-15x' })), TODAY)).toEqual([]);
+    expect(eventOccurrences(data(ev({ endDate: '2028-12-15' })), TODAY)).toEqual([]); // länger als ein Jahr
+    expect(eventOccurrences(data(ev({ start: 1440 })), TODAY)).toEqual([]);
+  });
+
+  it('Fingerabdruck eintägiger Termine bleibt unverändert (kein Neuschreiben nach dem Update)', async () => {
+    const one = { id: 'o', title: 'Arzt', start: 600, end: 660, date: '2026-12-11' };
+    const a = await buildDesired(data(one), TODAY, TZ, new Map(), NOW, TARGETS);
+    const b = await buildDesired(data({ ...one, endDate: '2026-12-11' }), TODAY, TZ, new Map(), NOW, TARGETS);
+    expect(b[0].input).toBe(a[0].input);
+    const c = await buildDesired(data({ ...one, endDate: '2026-12-12' }), TODAY, TZ, new Map(), NOW, TARGETS);
+    expect(c[0].input).not.toBe(a[0].input);
+  });
+});

@@ -249,7 +249,7 @@ interface ExternalEvent {
 ```
 
 - Ein Termin über Mitternacht erscheint als mehrere Einträge (einer je Tag, `end: 1440` bzw. `start: 0`);
-  mehrtägige Ganztagstermine ebenso.
+  mehrtägige Ganztagstermine ebenso. Die App zeigt und plant sie so (je Tag ein Abschnitt, gleiche `uid`).
 - Serien (RRULE, inkl. EXDATE und einzeln geänderter Vorkommen) sind bereits aufgelöst.
 - Termine ohne Dauer haben `start === end`.
 - Sortiert nach `date`, dann `start`.
@@ -323,6 +323,13 @@ data.appleCalendars?: AppleCalendarInfo[];
 
 - Jedes Vorkommen im Schreibfenster wird ein eigener Termin (keine RRULE): einmalige am Datum, wöchentliche an den
   Wochentagen ohne `skipDates`, mit Uhrzeit aus `overrides`. Abwesenheiten spielen keine Rolle.
+- **Mehrtägige einmalige Termine:** optional `endDate` (`YYYY-MM-DD`, nach `date`). Dann gilt `start` am Tag `date`
+  und `end` (0–1440, darf vor `start` liegen) am Tag `endDate`, z. B.
+  `{ "date": "2026-12-14", "start": 840, "endDate": "2026-12-15", "end": 600 }` = Mo 14:00 – Di 10:00.
+  Fehlt `endDate` oder liegt es nicht nach `date`, ist der Termin eintägig (wie bisher, ältere Daten bleiben gültig).
+  Wöchentliche Termine sind immer eintägig. Geschrieben wird **ein** Kalenderobjekt (Schlüssel und UID mit dem
+  Beginntag) mit `DTSTART` am Beginn- und `DTEND` am Endtag, sobald der Termin das Schreibfenster berührt;
+  höchstens 366 Tage lang (sonst wird er nicht geschrieben).
 - `UID: allplan-ev-<eventId>-<YYYYMMDD>`, Datei `allplan-ev-<eventId>-<YYYYMMDD>.ics`, Kennzeichen
   `X-ALLPLAN-EVENT:<eventId>`; Titel, Ort, Notiz, Link, Erinnerungen vom Termin; Anfahrt/Rückweg nicht.
 - **Nur Richtung AllPlan → Apple:** Wird ein solches Vorkommen in Apple Kalender verschoben oder geändert, stellt

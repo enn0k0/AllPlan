@@ -4,7 +4,7 @@
  * in Blöcke übernehmen; feste Termine nur in Richtung AllPlan → Apple).
  */
 import type { Block, CalendarExtras, Data, Source } from '../types';
-import { addDays, toDateMin, wallToUtc, weekdayOf, weekStartOf } from '../time';
+import { addDays, dayNumber, parseIso, toDateMin, wallToUtc, weekdayOf, weekStartOf } from '../time';
 import { blockTitle, blockToIcs, blockUid, effectiveExtras, eventExtras, eventToIcs, eventUid, sourceOf } from '../ics/generate';
 import { alarmMinutesOf, eventInfo, eventTimes } from '../ics/events';
 import { findComponents, parseIcs } from '../ics/parse';
@@ -36,6 +36,8 @@ export interface EventOccurrence {
   date: string;
   start: number;
   end: number;
+  /** Mehrtägiger einmaliger Termin: letzter Tag (end gilt dort). Fehlt = endet am Tag date. */
+  endDate?: string;
 }
 
 export interface Desired {
@@ -144,20 +146,39 @@ export function blockInput(data: Data, b: Block, tz: string, extras: string[] | 
 
 const MAX_OCCURRENCES_PER_EVENT = 64;
 
+/** Längster mehrtägiger Termin, der geschrieben wird (Tage zwischen date und endDate). */
+export const MAX_EVENT_DAYS = 366;
+
+/**
+ * Letzter Tag eines mehrtägigen einmaligen Termins (`endDate` nach `date`, siehe CLIENT_CONTRACT.md), sonst undefined.
+ * Wie `isMultiDay` in der App: ein endDate, das nicht nach date liegt, wird ignoriert.
+ */
+export function multiDayEnd(e: Source): string | undefined {
+  return typeof e.date === 'string' && typeof e.endDate === 'string' && e.endDate > e.date ? e.endDate : undefined;
+}
+
 /**
  * Nur wohlgeformte feste Termine werden geschrieben (Daten vom Client → ICS-Zeilen und Dateinamen in iCloud).
- * Über Mitternacht gehende Termine gibt es in der App nicht (end ≤ 1440).
+ * Eintägig: 0 ≤ start < end ≤ 1440. Mehrtägig (nur einmalige, `endDate`): start < 1440 am Tag date, end ≤ 1440 am
+ * Tag endDate (darf vor start liegen), höchstens MAX_EVENT_DAYS Tage.
  */
 export function isWritableEvent(e: Source): boolean {
-  return (
+  if (!(
     !!e && typeof e === 'object' &&
     typeof e.id === 'string' && BLOCK_ID_RE.test(e.id) &&
     typeof e.title === 'string' &&
     Number.isInteger(e.start) && Number.isInteger(e.end) &&
-    (e.start as number) >= 0 && (e.end as number) <= 1440 && (e.end as number) > (e.start as number) &&
+    (e.start as number) >= 0 && (e.end as number) <= 1440 &&
     (typeof e.date === 'string' ? DATE_RE.test(e.date) : Array.isArray(e.weekdays))
-  );
+  )) return false;
+  const last = multiDayEnd(e);
+  if (!last) return (e.end as number) > (e.start as number);
+  if (!DATE_RE.test(last) || (e.start as number) >= 1440 || (e.end as number) < 0) return false;
+  const days = dayNumberOf(last) - dayNumberOf(e.date as string);
+  return days > 0 && days <= MAX_EVENT_DAYS;
 }
+
+const dayNumberOf = (s: string) => { const { y, m, d } = parseIso(s); return dayNumber(y, m, d); };
 
 const validTimes = (o: unknown): o is { start: number; end: number } => {
   const x = o as { start?: unknown; end?: unknown } | null;
@@ -175,7 +196,10 @@ export function eventOccurrences(data: Data, today: string): EventOccurrence[] {
   for (const e of Array.isArray(data.events) ? data.events : []) {
     if (!isWritableEvent(e)) continue;
     if (typeof e.date === 'string') {
-      if (e.date >= w.from && e.date <= w.to) out.push({ event: e, date: e.date, start: e.start as number, end: e.end as number });
+      // Mehrtägig: ein einziges Kalenderobjekt (Schlüssel = Beginntag), sobald der Termin das Fenster berührt
+      const last = multiDayEnd(e);
+      if (e.date <= w.to && (last ?? e.date) >= w.from)
+        out.push({ event: e, date: e.date, start: e.start as number, end: e.end as number, ...(last ? { endDate: last } : {}) });
       continue;
     }
     const wd = new Set((e.weekdays as unknown[]).filter((x): x is number => Number.isInteger(x)));
@@ -195,7 +219,9 @@ export function eventOccurrences(data: Data, today: string): EventOccurrence[] {
 
 /** Fingerabdruck aller Eingaben von `eventToIcs` (wie `blockInput`). */
 export function eventInput(data: Data, o: EventOccurrence, tz: string, extras: string[] | undefined): string {
-  return quickHash(JSON.stringify([GENERATOR_VERSION, 'ev', tz, o.event.id, o.event.title, o.date, o.start, o.end, eventExtras(data, o.event), extras ?? []]));
+  // endDate nur bei mehrtägigen Terminen: Fingerabdrücke eintägiger Termine bleiben gleich (kein Neuschreiben)
+  return quickHash(JSON.stringify([GENERATOR_VERSION, 'ev', tz, o.event.id, o.event.title, o.date, o.start, o.end, eventExtras(data, o.event), extras ?? [],
+    ...(o.endDate ? [o.endDate] : [])]));
 }
 
 /**

@@ -169,10 +169,10 @@ export function eventExtras(data: Data, ev: Source): CalendarExtras {
 
 /** VCALENDAR für ein Vorkommen eines festen Termins (Richtung nur AllPlan → Apple). */
 export function eventToIcs(
-  data: Data, ev: Source, occ: { date: string; start: number; end: number }, tz: string, opts: { now?: number; extras?: string[] } = {},
+  data: Data, ev: Source, occ: { date: string; start: number; end: number; endDate?: string }, tz: string, opts: { now?: number; extras?: string[] } = {},
 ): BlockIcs {
   return vcalendar(
-    { uid: eventUid(ev.id, occ.date), title: ev.title, date: occ.date, start: occ.start, end: occ.end, x: eventExtras(data, ev), marker: `X-ALLPLAN-EVENT:${escapeText(ev.id)}` },
+    { uid: eventUid(ev.id, occ.date), title: ev.title, date: occ.date, start: occ.start, end: occ.end, endDate: occ.endDate, x: eventExtras(data, ev), marker: `X-ALLPLAN-EVENT:${escapeText(ev.id)}` },
     tz, opts,
   );
 }
@@ -183,6 +183,8 @@ interface IcsInput {
   date: string;
   start: number;
   end: number;
+  /** Mehrtägig: Tag des Endes (DTEND an diesem Tag, end darf dann vor start liegen). */
+  endDate?: string;
   x: CalendarExtras;
   /** Kennzeichnung als AllPlan-Objekt, z. B. X-ALLPLAN-BLOCK:<id>. */
   marker: string;
@@ -195,7 +197,9 @@ function vcalendar(inp: IcsInput, tz: string, opts: { now?: number; extras?: str
     `UID:${inp.uid}`,
     '@@DTSTAMP@@',
     dateTimeLine('DTSTART', inp.date, inp.start, tz),
-    dateTimeLine('DTEND', inp.date, Math.max(inp.end, inp.start + 1), tz),
+    inp.endDate && inp.endDate > inp.date
+      ? dateTimeLine('DTEND', inp.endDate, inp.end, tz)
+      : dateTimeLine('DTEND', inp.date, Math.max(inp.end, inp.start + 1), tz),
     `SUMMARY:${escapeText(title)}`,
   ];
   if (x.location) ev.push(`LOCATION:${escapeText(x.location)}`);
