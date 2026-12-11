@@ -12,6 +12,8 @@ interface SyncRes {
   update: Record<string, { title: string; due: string; notes: string; list: string; priority: number }>;
   create: { itemId: string; title: string; list: string; due: string; notes: string }[];
   counts: Record<string, number>;
+  editCount: number;
+  createCount: number;
   warnings: string[];
   summary: string;
 }
@@ -71,7 +73,7 @@ describe('Erinnerungen: Zugriff und Eingaben', () => {
   it('ungültige Eingaben → 400', async () => {
     const { t, sync } = await setup();
     for (const body of [
-      [], { reminders: {} }, { reminders: [{ title: 'x', list: 'L' }] }, { reminders: [{ id: 'x' }] },
+      [], { reminders: 5 }, { reminders: [{ title: 'x', list: 'L' }] }, { reminders: [{ id: 'x' }] },
       { reminders: [{ id: 'x', list: 'L', completed: 'vielleicht' }] }, { reminders: Array(501).fill(R('x')) },
       { created: [{ itemId: 'bad id', reminderId: 'r' }] }, { reminders: [R('x', { title: 5 as unknown as string })] }, { config: [] },
     ]) {
@@ -167,6 +169,7 @@ describe('Erinnerungen: Abgleich', () => {
     await batch([{ type: 'item', id: i2.id, base: i2.version, set: { status: 'done' } }, { type: 'item', id: i3.id, base: 0, delete: true }]);
     const r = await sync({ reminders: [R('r1', { completed: true }), R('r2'), R('r3')] });
     expect(r.body.complete).toEqual({ r2: '1', r3: '1' });
+    expect(r.body.editCount).toBe(2);
     // in Erinnerungen wieder geöffnet → Aufgabe zurück in die Standardspalte
     await sync({ reminders: [R('r1', { completed: false }), R('r2', { completed: true }), R('r3', { completed: true })] });
     expect((await itemByReminder('r1')).status).toBe('todo');
@@ -246,6 +249,18 @@ describe('Erinnerungen: Abgleich', () => {
     const r = await sync({ reminders: [R('a', { list: 'Zuhause' }), R('b', { list: 'Fremd' })], config: { createProjects: false } });
     expect(r.body.counts).toMatchObject({ imported: 1, projectsCreated: 0 });
     expect((await items()).items.map(i => i.projectId)).toEqual(['p1']);
+  });
+
+  it('Kurzbefehle-Eigenheiten: einzelnes Wörterbuch statt Liste, leere Variable als ""; editCount/createCount', async () => {
+    const { sync, items } = await setup();
+    const one = await sync({ reminders: R('r1', { title: 'Einzeln', completed: 'Nein' }), created: '' });
+    expect(one.status).toBe(200);
+    expect(one.body.counts.imported).toBe(1);
+    expect((await items()).items[0].title).toBe('Einzeln');
+    const r = await sync({ reminders: R('r1', { title: 'Einzeln', completed: 'Ja' }) });
+    expect(r.body).toMatchObject({ editCount: 0, createCount: 0 });
+    const i = (await items()).items[0];
+    expect(i.status).toBe('done');
   });
 
   it('unlesbares Datum lässt die Fälligkeit unverändert', async () => {

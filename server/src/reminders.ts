@@ -132,11 +132,21 @@ export interface SyncInput {
   createProjects: boolean;
 }
 
+/**
+ * Kurzbefehle-Eigenheiten: Eine Variable mit genau einem Wörterbuch wird als Objekt statt Liste geschickt, eine
+ * leere Variable als "" oder gar nicht. Beides wird hier zu einer Liste.
+ */
+function asList(v: unknown, key: string): unknown[] {
+  if (v === undefined || v === null || v === '') return [];
+  if (Array.isArray(v)) return v;
+  if (typeof v === 'object') return [v];
+  return bad(`${key} muss eine Liste sein.`);
+}
+
 export function parseSyncInput(body: unknown, tz: string): SyncInput {
   if (!body || typeof body !== 'object' || Array.isArray(body)) bad('Body muss ein JSON-Objekt sein.');
   const b = body as Record<string, unknown>;
-  const raw = b.reminders ?? [];
-  if (!Array.isArray(raw)) bad('reminders muss eine Liste sein.');
+  const raw = asList(b.reminders, 'reminders');
   if ((raw as unknown[]).length > MAX_REMINDERS) bad(`Höchstens ${MAX_REMINDERS} Erinnerungen je Aufruf.`);
   const byId = new Map<string, InReminder>();
   (raw as unknown[]).forEach((r, i) => {
@@ -157,8 +167,8 @@ export function parseSyncInput(body: unknown, tz: string): SyncInput {
       modified: Number.isFinite(modified) ? modified : null,
     });
   });
-  const rawCreated = b.created ?? [];
-  if (!Array.isArray(rawCreated) || rawCreated.length > MAX_REMINDERS) bad('created muss eine Liste sein.');
+  const rawCreated = asList(b.created, 'created');
+  if (rawCreated.length > MAX_REMINDERS) bad(`Höchstens ${MAX_REMINDERS} Einträge in created.`);
   const created = (rawCreated as unknown[]).map((c, i) => {
     const o = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
     const itemId = typeof o.itemId === 'string' ? o.itemId.trim() : '';
@@ -181,6 +191,10 @@ export interface SyncResponse {
   update: Record<string, { title: string; due: string; notes: string; list: string; priority: number; priorityText: string }>;
   create: { itemId: string; title: string; list: string; due: string; notes: string; priority: number; priorityText: string }[];
   counts: { received: number; imported: number; changedInAllPlan: number; linked: number; offered: number; projectsCreated: number };
+  /** Anzahl der Änderungen, die der Kurzbefehl an vorhandenen Erinnerungen machen muss (complete + reopen + update) */
+  editCount: number;
+  /** Anzahl der anzulegenden Erinnerungen (= create.length) */
+  createCount: number;
   warnings: string[];
   summary: string;
 }
@@ -208,7 +222,7 @@ export async function syncReminders(db: Db, input: SyncInput, opts: { now: numbe
   const res: SyncResponse = {
     ok: true, complete: {}, reopen: {}, update: {}, create: [],
     counts: { received: input.reminders.length, imported: 0, changedInAllPlan: 0, linked: 0, offered: 0, projectsCreated: 0 },
-    warnings: [], summary: '',
+    warnings: [], summary: '', editCount: 0, createCount: 0,
   };
   const projects = await listProjects(db);
   const linkedItems = await itemsWhere(db, 'reminder_id', [...input.reminders.map(r => r.id), ...input.created.map(c => c.reminderId)]);
@@ -429,6 +443,8 @@ export async function syncReminders(db: Db, input: SyncInput, opts: { now: numbe
     });
   }
   res.counts.offered = res.create.length;
+  res.editCount = Object.keys(res.complete).length + Object.keys(res.reopen).length + Object.keys(res.update).length;
+  res.createCount = res.create.length;
   const c = res.counts;
   res.summary = `${c.received} Erinnerungen · ${c.imported} neu in AllPlan · ${Object.keys(res.update).length} zu ändern · ${Object.keys(res.complete).length} abzuhaken · ${res.create.length} anzulegen`;
   return res;

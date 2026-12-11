@@ -18,6 +18,8 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 - [Teil B: Eigenen Sync-Server einrichten](#de-teil-b)
 - [Teil C: Apple Kalender verbinden](#de-teil-c)
 - [Teil D: In der App anmelden und Geräte verbinden](#de-teil-d)
+- [Claude/KI-Zugriff (MCP)](#de-mcp)
+- [Apple Erinnerungen abgleichen](#de-erinnerungen)
 - [Welches Passwort gehört wohin](#de-passwoerter)
 - [Fehlerbehebung](#de-fehlerbehebung)
 - [Updates aus dem Original übernehmen](#de-updates)
@@ -34,6 +36,8 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 - [Part B: Set up your own sync server](#en-part-b)
 - [Part C: Connect Apple Calendar](#en-part-c)
 - [Part D: Sign in to the app and connect devices](#en-part-d)
+- [Claude/AI access (MCP)](#en-mcp)
+- [Sync with Apple Reminders](#en-reminders)
 - [Which password goes where](#en-passwords)
 - [Troubleshooting](#en-troubleshooting)
 - [Pulling in updates from the original](#en-updates)
@@ -78,6 +82,8 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 - **Erinnerungen** im Browser (solange der Tab offen ist) bzw. über Apple Kalender als iPhone-Mitteilung.
 - Daten liegen lokal im Browser; Backup per JSON-Export/-Import (Zahnrad → „Backup exportieren“).
 - Optional: **Sync** zwischen Geräten und **Apple Kalender** in beide Richtungen (eigener Server, siehe Teil B/C).
+- Optional (eigener Server): **Projekte** als Kanban-Boards, bearbeitbar auch von **Claude** ([MCP](#de-mcp)) und
+  abgeglichen mit **Apple Erinnerungen** ([Kurzbefehl](#de-erinnerungen)).
 
 [↑ nach oben](#top)
 
@@ -360,6 +366,85 @@ noch (x von y)“.
 
 ---
 
+<a id="de-mcp"></a>
+
+## Claude/KI-Zugriff (MCP)
+
+Mit eigenem Server (Teil B) kann **Claude** deine **Projekte** lesen und bearbeiten – z. B. „Leg im Projekt
+Umzug drei Aufgaben für die Küche an“ oder „Was steht im Projekt Website noch offen?“. Dafür hat der Server einen
+**MCP-Zugang** unter `https://allplan-api.<dein-name>.workers.dev/mcp`. Claude sieht nur Projekte und deren
+Aufgaben, nicht deine Termine oder Wochenziele, nicht dein Passwort.
+
+Zwei Wege, je nachdem, welches Claude du benutzt:
+
+### Weg 1: Claude Code (Terminal) – mit Token
+
+1. **Token erstellen:** AllPlan → Zahnrad (Einstellungen) → **Zugriffs-Tokens** → **Neues Token** → Name z. B.
+   „Claude Code“, Berechtigungen **Projekte lesen** und – wenn Claude auch ändern soll – **Projekte bearbeiten**
+   → **Erstellen**. Das Token (`ap_…`) wird **nur einmal** angezeigt; gleich kopieren.
+   *Ohne App-Oberfläche:* siehe [docs/shortcuts.md, Schritt 1](docs/shortcuts.md#de-token), dort mit
+   `"scopes":["projects:read","projects:write"]`.
+2. **In Claude Code eintragen** (Terminal, eine Zeile):
+
+   ```bash
+   claude mcp add --transport http allplan https://allplan-api.<dein-name>.workers.dev/mcp \
+     --header "Authorization: Bearer ap_DEIN_TOKEN"
+   ```
+
+3. Claude Code starten und `/mcp` eingeben – „allplan“ sollte als verbunden erscheinen. Dann z. B. fragen:
+   „Liste meine AllPlan-Projekte auf.“
+
+*Alternative ohne Token:* den Befehl ohne `--header` ausführen und in Claude Code bei `/mcp` → „allplan“ →
+**Authenticate** wählen; es öffnet sich die Anmeldeseite deines Servers (siehe Weg 2, Schritt 3).
+
+### Weg 2: claude.ai (Browser, Desktop- und Handy-App) – als Connector
+
+1. claude.ai öffnen → **Einstellungen** („Settings“) → **Connectors** → **Benutzerdefinierten Connector
+   hinzufügen** („Add custom connector“). *(Je nach Tarif darf das nur der Organisations-Admin.)*
+2. Name `AllPlan`, URL `https://allplan-api.<dein-name>.workers.dev/mcp` → **Hinzufügen** → **Verbinden**
+   („Connect“).
+3. Es öffnet sich die Seite **„Zugriff erlauben“** deines Servers. Sie zeigt, wer zugreifen will
+   (z. B. „Claude“) und mit welchen Rechten. Dein **`APP_PASSWORD`** eingeben → **Erlauben**. Ein Token musst du
+   hier nicht anlegen – das erledigt der Server (OAuth).
+4. Im Chat über das Werkzeug-Menü den Connector „AllPlan“ einschalten und loslegen.
+
+### Was Claude kann
+
+| Werkzeug | Zweck |
+| --- | --- |
+| `list_projects`, `list_tasks`, `get_task`, `search` | Projekte, Spalten und Aufgaben lesen und durchsuchen |
+| `create_task`, `update_task`, `move_task`, `add_subtask` | Aufgaben anlegen, ändern, verschieben/abhaken, Unteraufgaben (nur mit „Projekte bearbeiten“) |
+| `get_schedule_info` | Planungsüberblick je Projekt: Wochen-Zeitbudget, offene Aufgaben, geschätzter Restaufwand, überfällig/bald fällig |
+
+Claude **löscht nichts** (es gibt kein Lösch-Werkzeug). Alle Änderungen sind in AllPlan sofort sichtbar und im
+Änderungsprotokoll mit der Quelle „Claude“ markiert. Grenze: 60 Aufrufe pro Minute und 2000 pro Tag je Zugang.
+
+### Zugriff widerrufen
+
+AllPlan → Einstellungen → **Zugriffs-Tokens** → beim Eintrag **Widerrufen**. Das gilt sofort – auch für den
+claude.ai-Connector (er steht dort mit dem Namen, den claude.ai bei der Anmeldung angibt, z. B. „Claude“). In claude.ai den Connector zusätzlich entfernen.
+Ein neues `APP_PASSWORD` widerruft Tokens **nicht**; dafür immer diese Liste benutzen.
+
+[↑ nach oben](#top)
+
+---
+
+<a id="de-erinnerungen"></a>
+
+## Apple Erinnerungen abgleichen
+
+Projekte lassen sich mit **Apple Erinnerungen** abgleichen: Jede Erinnerungsliste wird zu einem Projekt, abgehakte
+Erinnerungen landen in „Erledigt“, neue Aufgaben aus AllPlan erscheinen als Erinnerung. Weil Apple dafür keine
+Server-Schnittstelle bietet, übernimmt ein **Kurzbefehl** auf iPhone/iPad/Mac den Abgleich (automatisch, z. B.
+stündlich oder beim Öffnen der Erinnerungen-App).
+
+Schritt-für-Schritt-Anleitung zum Bauen des Kurzbefehls: **[docs/shortcuts.md](docs/shortcuts.md)**. Du brauchst
+dafür ein Token mit der Berechtigung **Apple Erinnerungen** (Einstellungen → Zugriffs-Tokens).
+
+[↑ nach oben](#top)
+
+---
+
 <a id="de-passwoerter"></a>
 
 ## Welches Passwort gehört wohin
@@ -374,6 +459,7 @@ noch (x von y)“.
 | `APPLE_ID` | deine Apple-ID (E-Mail-Adresse) (C2) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | ja (persönlich) |
 | `APPLE_APP_PASSWORD` | app-spezifisches Passwort von account.apple.com (C1) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | **ja** |
 | Server-Adresse | `https://allplan-api.<dein-name>.workers.dev` (B8) | in der App: Zahnrad (Einstellungen) → Konto & Sync | nein |
+| Zugriffs-Token `ap_…` | Zugang für Claude (MCP) oder den Erinnerungen-Kurzbefehl, wird nur einmal angezeigt | in Claude Code bzw. im Kurzbefehl; widerrufen unter Einstellungen → Zugriffs-Tokens | **ja** |
 
 [↑ nach oben](#top)
 
@@ -475,6 +561,8 @@ through the setup step by step – no terminal needed, everything happens in the
 - **Reminders** in the browser (as long as the tab is open) or via Apple Calendar as iPhone notifications.
 - Data is stored locally in the browser; backup via JSON export/import (gear icon → „Backup exportieren“).
 - Optional: **sync** between devices and two-way **Apple Calendar** integration (your own server, see Parts B/C).
+- Optional (your own server): **projects** as Kanban boards, editable by **Claude** too ([MCP](#en-mcp)) and synced
+  with **Apple Reminders** ([Shortcut](#en-reminders)).
 
 [↑ back to top](#top)
 
@@ -758,6 +846,84 @@ The very first sync of large calendars may be spread over several runs; the app 
 
 ---
 
+<a id="en-mcp"></a>
+
+## Claude/AI access (MCP)
+
+With your own server (Part B), **Claude** can read and edit your **projects** – e.g. “Add three kitchen tasks to
+the Moving project” or “What's still open in the Website project?”. For this the server has an **MCP endpoint** at
+`https://allplan-api.<your-name>.workers.dev/mcp`. Claude only sees projects and their tasks (plus your weekly
+goals for context), not your appointments and not your password.
+
+Two ways, depending on which Claude you use:
+
+### Way 1: Claude Code (terminal) – with a token
+
+1. **Create a token:** AllPlan → gear icon („Einstellungen“) → **„Zugriffs-Tokens“** (access tokens) →
+   **„Neues Token“** (new token) → name e.g. “Claude Code”, permissions **„Projekte lesen“** (read projects) and –
+   if Claude should also make changes – **„Projekte bearbeiten“** (edit projects) → **„Erstellen“** (create). The
+   token (`ap_…`) is shown **only once**; copy it right away.
+   *Without the app UI:* see [docs/shortcuts.md, step 1](docs/shortcuts.md#en-token), using
+   `"scopes":["projects:read","projects:write"]`.
+2. **Add it to Claude Code** (terminal, one line):
+
+   ```bash
+   claude mcp add --transport http allplan https://allplan-api.<your-name>.workers.dev/mcp \
+     --header "Authorization: Bearer ap_YOUR_TOKEN"
+   ```
+
+3. Start Claude Code and type `/mcp` – “allplan” should show as connected. Then ask e.g. “List my AllPlan
+   projects.”
+
+*Alternative without a token:* run the command without `--header`, then in Claude Code choose `/mcp` → “allplan”
+→ **Authenticate**; your server's sign-in page opens (see way 2, step 3).
+
+### Way 2: claude.ai (browser, desktop and mobile app) – as a connector
+
+1. Open claude.ai → **Settings** → **Connectors** → **Add custom connector**. *(Depending on your plan, only the
+   organization admin may do this.)*
+2. Name `AllPlan`, URL `https://allplan-api.<your-name>.workers.dev/mcp` → **Add** → **Connect**.
+3. Your server's **„Zugriff erlauben“** (allow access) page opens. It shows who wants access (e.g. “Claude”) and
+   with which permissions. Enter your **`APP_PASSWORD`** → **„Erlauben“** (allow). You don't need to create a
+   token here – the server does that (OAuth).
+4. In a chat, enable the “AllPlan” connector in the tools menu and get started.
+
+### What Claude can do
+
+| Tool | Purpose |
+| --- | --- |
+| `list_projects`, `list_tasks`, `get_task`, `search` | Read and search projects, columns and tasks |
+| `create_task`, `update_task`, `move_task`, `add_subtask` | Create, change, move/complete tasks, subtasks (only with “edit projects”) |
+| `get_schedule_info` | Planning overview per project: weekly time budget, open tasks, estimated remaining effort, overdue/due soon |
+
+Claude **deletes nothing** (there is no delete tool). All changes appear in AllPlan immediately and are marked
+with the source “Claude” in the change log. Limit: 60 calls per minute and 2000 per day per access.
+
+### Revoking access
+
+AllPlan → settings → **„Zugriffs-Tokens“** → **„Widerrufen“** (revoke) next to the entry. This takes effect
+immediately – also for the claude.ai connector (listed under the name claude.ai gives when connecting, e.g. “Claude”). Also remove the connector in
+claude.ai. A new `APP_PASSWORD` does **not** revoke tokens; always use this list.
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-reminders"></a>
+
+## Sync with Apple Reminders
+
+Projects can be synced with **Apple Reminders**: each reminders list becomes a project, completed reminders go to
+„Erledigt“ (done), new tasks from AllPlan appear as reminders. Because Apple offers no server API for this, a
+**Shortcut** on iPhone/iPad/Mac does the syncing (automatically, e.g. hourly or when the Reminders app opens).
+
+Step-by-step guide to building the Shortcut: **[docs/shortcuts.md](docs/shortcuts.md#english)**. You need a token
+with the **„Apple Erinnerungen“** (Apple Reminders) permission (settings → „Zugriffs-Tokens“).
+
+[↑ back to top](#top)
+
+---
+
 <a id="en-passwords"></a>
 
 ## Which password goes where
@@ -772,6 +938,7 @@ The very first sync of large calendars may be spread over several runs; the app 
 | `APPLE_ID` | Your Apple ID (email address) (C2) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | yes (personal) |
 | `APPLE_APP_PASSWORD` | App-specific password from account.apple.com (C1) | Cloudflare → allplan-api → Variables and Secrets (**Secret**) | **yes** |
 | Server address | `https://allplan-api.<your-name>.workers.dev` (B8) | In the app: gear icon („Einstellungen“) → „Konto & Sync“ | no |
+| Access token `ap_…` | Access for Claude (MCP) or the Reminders Shortcut, shown only once | In Claude Code or the Shortcut; revoke under settings → „Zugriffs-Tokens“ | **yes** |
 
 [↑ back to top](#top)
 
