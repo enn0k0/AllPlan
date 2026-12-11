@@ -13,6 +13,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 **[🇩🇪 Deutsch](#deutsch)**
 
 - [Funktionen](#de-funktionen)
+- [Orte & Zeitfenster](#de-orte)
 - [Was du brauchst](#de-voraussetzungen)
 - [Teil A: App kopieren und online stellen](#de-teil-a)
 - [Teil B: Eigenen Sync-Server einrichten](#de-teil-b)
@@ -29,6 +30,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 **[🇬🇧 English](#english)**
 
 - [Features](#en-features)
+- [Places & time windows](#en-places)
 - [What you need](#en-requirements)
 - [Part A: Copy the app and put it online](#en-part-a)
 - [Part B: Set up your own sync server](#en-part-b)
@@ -74,10 +76,34 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
   freie Stelle antippen oder aufziehen legt einen Eintrag an, Blöcke und Termine lassen sich ziehen.
 - Blöcke **abhaken**, **verschieben** (Assistent sucht neuen Platz) oder **fixieren**.
 - **Bedienung:** Das **Listen-Symbol** oben rechts öffnet **„Verwalten“** mit den Reitern „Assistent“, „Ziele“,
-  „Aufgaben“, „Termine“ und „Urlaub“; das **Zahnrad** öffnet die **„Einstellungen“** (u. a. „Konto & Sync“).
+  „Aufgaben“, „Termine“, „Orte“ und „Urlaub“; das **Zahnrad** öffnet die **„Einstellungen“** (u. a. „Konto & Sync“).
 - **Erinnerungen** im Browser (solange der Tab offen ist) bzw. über Apple Kalender als iPhone-Mitteilung.
 - Daten liegen lokal im Browser; Backup per JSON-Export/-Import (Zahnrad → „Backup exportieren“).
 - Optional: **Sync** zwischen Geräten und **Apple Kalender** in beide Richtungen (eigener Server, siehe Teil B/C).
+
+[↑ nach oben](#top)
+
+---
+
+<a id="de-orte"></a>
+
+## Orte & Zeitfenster
+- **Orte** (Verwalten → „Orte“): Name, Farbe, optional Adresse – z. B. „Uni“, „Coworking“, „Zuhause“. An Zielen,
+  Aufgaben und Terminen wählst du den Ort unter „Details“ per Chip (freier Text geht weiterhin). Nach Apple Kalender
+  geht die Adresse des Orts (sonst sein Name). Bisherige Ortstexte werden beim ersten Start automatisch zu Orten
+  zusammengefasst (gleiche Schreibweise ohne Groß-/Kleinschreibung und Leerzeichen).
+- **Zeitfenster an einem Ort**: fest (wöchentlich, z. B. Coworking Di + Do 9–17) unter „Termine“ → Art
+  „Zeitfenster an einem Ort“, spontan im Kalender über „＋“ oder per Schnelleingabe, z. B. „Uni morgen 13–18“
+  (bekannte Ortsnamen werden erkannt). Ein Zeitfenster **blockiert nichts** – es erscheint als farbiger Streifen im
+  Hintergrund von Tag und Woche (dezent im Monat); feste Termine darin blockieren weiterhin.
+- **Bevorzugte / ausgeschlossene Orte** an Zielen und Aufgaben: Der Assistent füllt Zeitfenster zuerst mit Einträgen,
+  die diesen Ort bevorzugen, dann mit Einträgen ohne Ort – nur so viel, wie sie brauchen; der Rest bleibt frei. Sind
+  die Fenster voll, wird Bevorzugtes auch anderswo geplant. Ausgeschlossene Orte sind tabu, aber nur innerhalb ihrer
+  Zeitfenster. Blöcke in einem Fenster bekommen dessen Ort (auch in Apple Kalender).
+- **Hinweise** im Assistenten: freie Zeit in den Fenstern heute und diese Woche, „außerhalb des bevorzugten Orts
+  geplant“ und „kein passendes Zeitfenster mehr“.
+- **Apple Kalender:** Zeitfenster selbst werden nur übertragen, wenn du es einschaltest (Zahnrad → Apple Kalender →
+  „Zeitfenster an Orten auch nach Apple übertragen“, je Ort änderbar); dann als „frei“, sie blockieren dort nichts.
 
 [↑ nach oben](#top)
 
@@ -470,11 +496,35 @@ through the setup step by step – no terminal needed, everything happens in the
   tapping or dragging across an empty spot creates an entry, blocks and appointments can be dragged.
 - **Check off**, **reschedule** (the assistant finds a new slot) or **pin** blocks.
 - **Navigation:** the **list icon** at the top right opens **„Verwalten“** (Manage) with the tabs „Assistent“
-  (Assistant), „Ziele“ (Goals), „Aufgaben“ (Tasks), „Termine“ (Appointments) and „Urlaub“ (Vacation); the **gear
+  (Assistant), „Ziele“ (Goals), „Aufgaben“ (Tasks), „Termine“ (Appointments), „Orte“ (Places) and „Urlaub“ (Vacation); the **gear
   icon** opens **„Einstellungen“** (Settings), including „Konto & Sync“ (Account & sync).
 - **Reminders** in the browser (as long as the tab is open) or via Apple Calendar as iPhone notifications.
 - Data is stored locally in the browser; backup via JSON export/import (gear icon → „Backup exportieren“).
 - Optional: **sync** between devices and two-way **Apple Calendar** integration (your own server, see Parts B/C).
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-places"></a>
+
+## Places & time windows
+- **Places** (Manage → „Orte“): name, colour, optional address – e.g. “University”, “Coworking”, “Home”. On goals,
+  tasks and appointments you pick the place under „Details“ with a chip (free text still works). Apple Calendar
+  receives the place's address (or its name). Existing location texts are merged into places automatically on first
+  start (same text ignoring case and extra spaces).
+- **Time window at a place**: fixed (weekly, e.g. coworking Tue + Thu 9–17) under „Termine“ → type „Zeitfenster an
+  einem Ort“, spontaneous via „＋“ in the calendar or the quick entry, e.g. „Uni morgen 13–18“ (known place names are
+  recognised). A time window **does not block anything** – it shows as a coloured background stripe in the day and
+  week views (subtle in the month view); fixed appointments inside it still block.
+- **Preferred / excluded places** on goals and tasks: the assistant fills windows first with entries preferring that
+  place, then with entries without a place – only as much as they need; the rest stays free. When the windows are
+  full, preferred entries may be planned elsewhere. Excluded places are off limits, but only inside their windows.
+  Blocks inside a window get its place (in Apple Calendar too).
+- **Hints** in the assistant: free time left in windows today and this week, “planned outside the preferred place”
+  and “no matching window left”.
+- **Apple Calendar:** the windows themselves are only transferred if you enable it (gear → Apple Kalender →
+  „Zeitfenster an Orten auch nach Apple übertragen“, can be overridden per place); they are then marked as free.
 
 [↑ back to top](#top)
 

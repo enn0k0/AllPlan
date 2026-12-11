@@ -41,10 +41,11 @@ describe('migrate', () => {
     unbekannt: { bleibt: true },
   };
 
-  it('v1 → v2 verlustfrei', () => {
+  it('v1 → v3 verlustfrei', () => {
     const d = migrate(JSON.parse(JSON.stringify(v1)));
-    expect(CURRENT_VERSION).toBe(2);
-    expect(d.version).toBe(2);
+    expect(CURRENT_VERSION).toBe(3);
+    expect(d.version).toBe(3);
+    expect(d.places).toEqual([]);
     expect(d.history).toEqual([]);
     expect(d.external).toEqual([]);
     expect(d.events).toEqual(v1.events);
@@ -57,9 +58,9 @@ describe('migrate', () => {
     expect((d as unknown as Record<string, unknown>).unbekannt).toEqual({ bleibt: true });
   });
 
-  it('ohne version gilt v1; v2 bleibt unverändert; Müll ergibt leere Daten', () => {
+  it('ohne version gilt v1; aktuelle Version bleibt unverändert; Müll ergibt leere Daten', () => {
     const { version: _, ...noVersion } = v1;
-    expect(migrate(noVersion).version).toBe(2);
+    expect(migrate(noVersion).version).toBe(3);
     const v2 = migrate(v1);
     expect(migrate(JSON.parse(JSON.stringify(v2)))).toEqual(v2);
     expect(migrate(null)).toEqual(emptyData());

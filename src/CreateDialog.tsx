@@ -9,9 +9,10 @@ import { TimeRangeWheel } from './TimeWheel';
 import { Span, withStart } from './wheel';
 import { DayRange, isMultiDay, validRange, withRange } from './multiday';
 import { RangeEditor } from './PopupParts';
+import { PlaceSelect } from './PlacesUI';
 
-type Kind = 'event' | 'task' | 'goal';
-const KINDS: [Kind, string][] = [['event', 'Fester Termin'], ['task', 'Aufgabe hier erledigen'], ['goal', 'Einheit eines Ziels']];
+type Kind = 'event' | 'task' | 'goal' | 'window';
+const KINDS: [Kind, string][] = [['event', 'Fester Termin'], ['task', 'Aufgabe hier erledigen'], ['goal', 'Einheit eines Ziels'], ['window', 'Zeitfenster an Ort']];
 
 interface Props {
   at: CreateAt;
@@ -27,18 +28,23 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
   const [kind, setKind] = useState<Kind>('event');
   const [title, setTitle] = useState('');
   const [goalId, setGoalId] = useState(data.goals[0]?.id ?? '');
+  const places = data.places ?? [];
+  const [placeId, setPlaceId] = useState(places[0]?.id ?? '');
+  const place = places.find(p => p.id === placeId);
   // Aufgezogener Bereich gibt die Dauer vor, sonst 1 Stunde; Beginn/Ende per Drehrad.
   // Feste Termine dürfen mehrtägig sein (in der Woche über Tage aufgezogen oder „Endet am“); Blöcke nicht.
   const [range, setRange] = useState<DayRange>(() => at.endDate && at.endDate > at.date && at.end !== undefined
     ? { date: at.date, start: at.start, end: at.end, endDate: at.endDate }
     : { date: at.date, start: at.start, end: Math.min(24 * 60, at.end && at.end > at.start ? at.end : at.start + DEFAULT_MIN) });
-  const multi = kind === 'event' && isMultiDay(range);
+  // Termine und Zeitfenster dürfen mehrtägig sein
+  const ranged = kind === 'event' || kind === 'window';
+  const multi = ranged && isMultiDay(range);
   // Blöcke: nur der erste Tag (bis 24:00)
   const span: Span = { start: range.start, end: isMultiDay(range) ? 24 * 60 : range.end };
   const setSpan = (sp: Span | ((r: Span) => Span)) => setRange(r => ({ date: r.date, ...(typeof sp === 'function' ? sp(span) : sp) }));
   const { start, end } = span;
   const [appleCalendar, setAppleCalendar] = useState<string | undefined>();
-  const ok = (kind === 'goal' ? data.goals.some(g => g.id === goalId) : title.trim() !== '') && (multi ? validRange(range) : end > start);
+  const ok = (kind === 'goal' ? data.goals.some(g => g.id === goalId) : kind === 'window' ? !!place : title.trim() !== '') && (multi ? validRange(range) : end > start);
 
   const lockedBlock = (source: Block['source']): Block => ({
     id: uid(), weekStart: weekStartOf(range.date), date: range.date, start, end, source, status: 'planned', locked: true,
@@ -48,7 +54,11 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
     e.preventDefault();
     if (!ok) return;
     const t = title.trim();
-    if (kind === 'event') {
+    if (kind === 'window') {
+      // Spontanes Zeitfenster (einmalig): blockiert nichts, Titel = Name des Orts
+      const ev = withRange({ id: uid(), kind: 'window' as const, placeId: place!.id, title: place!.name, start, end, date: range.date, appleCalendar }, multi ? range : { date: range.date, start, end });
+      update(d => ({ ...d, events: [...d.events, ev] }));
+    } else if (kind === 'event') {
       const ev = withRange({ id: uid(), title: t, start, end, date: range.date, appleCalendar }, multi ? range : { date: range.date, start, end });
       update(d => ({ ...d, events: [...d.events, ev] }));
     } else if (kind === 'task') {
@@ -69,7 +79,7 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
       <form className="create form pop-body" onSubmit={submit}>
         <div className="pop-head" style={{ ['--c' as string]: 'var(--accent)' }}><i className="pop-bar" aria-hidden /><h3><span className="pop-title">Neu am {fmtDay(range.date)}</span></h3></div>
         <div className="seg wide" role="radiogroup" aria-label="Art">
-          {KINDS.map(([k, l]) => (
+          {KINDS.filter(([k]) => k !== 'window' || places.length > 0).map(([k, l]) => (
             <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'on' : ''}
               disabled={k === 'goal' && !data.goals.length} onClick={() => setKind(k)}>{l}</button>
           ))}
@@ -85,6 +95,8 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
               {data.goals.map(g => <option key={g.id} value={g.id}>{g.title}</option>)}
             </select>
           </label>
+        ) : kind === 'window' ? (
+          <PlaceSelect places={places} value={placeId} onChange={setPlaceId} />
         ) : (
           <label className="field">
             <span>Titel</span>
@@ -92,11 +104,12 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
               placeholder={kind === 'event' ? 'z. B. Zahnarzt' : 'z. B. Steuererklärung'} />
           </label>
         )}
-        {kind === 'event' ? <RangeEditor value={range} onChange={setRange} /> : <TimeRangeWheel value={span} onChange={setSpan} />}
+        {ranged ? <RangeEditor value={range} onChange={setRange} /> : <TimeRangeWheel value={span} onChange={setSpan} />}
         {kind !== 'goal' && <AppleCalendarField calendars={appleCals} value={appleCalendar} onChange={setAppleCalendar} />}
         <p className="muted small">
           {multi ? `${fmtDay(range.date)} ${minToHm(range.start)} – ${fmtDay(range.endDate!)} ${minToHm(range.end)}` : `${minToHm(start)}–${minToHm(end)}`}
           {kind === 'event' && (multi ? ' · mehrtägiger Termin' : ' · einmaliger Termin')}
+          {kind === 'window' && ' · Zeitfenster: blockiert nichts, der Assistent plant hier bevorzugt'}
           {kind === 'task' && ' · neue Aufgabe, an dieser Stelle fixiert'}
           {kind === 'goal' && ' · fixierte Einheit, zählt zum Wochenziel'}
         </p>

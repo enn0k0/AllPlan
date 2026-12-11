@@ -286,6 +286,41 @@ Regeln, nach denen der Server den Wert für einen Block bestimmt:
 
 Für **`FixedEvent`s** gelten die Felder des Termins; `alarms` fehlt → Standard-Erinnerung wie oben (wie in der App).
 
+### Orte (`data.places`, ab Datenversion 3)
+
+```ts
+interface Place {
+  id: string;
+  name: string;
+  color: string;                 // "#RRGGBB"
+  address?: string;              // → LOCATION (sonst name)
+  appleWindows?: 'on' | 'off';   // Zeitfenster dieses Orts nach Apple: überschreibt settings.appleWindows
+}
+data.places: Place[];
+
+interface CalendarExtras { /* … */ placeId?: string }  // verknüpfter Ort an Goal, Task, FixedEvent, Block
+interface PlacePrefs { preferredPlaces?: string[]; excludedPlaces?: string[] } // an Goal und Task (nur Planung)
+interface Settings { /* … */ appleWindows?: boolean }  // Zeitfenster nach Apple übertragen, Standard false
+```
+
+LOCATION wird so bestimmt (Ort eines Orts = `address`, sonst `name`; ein `placeId` ohne passenden Ort zählt nicht):
+
+- **Block:** ausdrückliches Block-`location` (auch `""` = kein Ort) > Ort von `block.placeId` (setzt die App, wenn der
+  Block ganz in einem Zeitfenster dieses Orts liegt) > Ort der Quelle (`placeId` vor `location`).
+- **Ziel, Aufgabe, fester Termin:** `placeId` vor `location`. Die App behält bei der Migration den freien Text in
+  `location` (Rückfall für ältere Versionen); gleiche Texte werden zu einem Ort mit stabiler ID `pl-<hash>`
+  zusammengefasst.
+
+### Zeitfenster an Orten (`FixedEvent.kind === "window"`)
+
+Ein fester Termin mit `kind: "window"` und `placeId` ist ein **Zeitfenster an einem Ort** (einmalig oder wöchentlich,
+Ausnahmen wie bei Terminen). Es blockiert in der App nichts; der Planer füllt es mit passenden Zielen/Aufgaben.
+
+- Nach Apple nur, wenn `place.appleWindows === "on"` oder (ohne Angabe am Ort) `settings.appleWindows === true`;
+  sonst – auch wenn der Ort fehlt – wird es nicht geschrieben, und bereits geschriebene Vorkommen werden gelöscht.
+- Geschrieben wie ein fester Termin, aber mit `SUMMARY` = Name des Orts, `LOCATION` = Adresse bzw. Name und
+  **`TRANSP:TRANSPARENT`** (belegt in Apple keine Zeit).
+
 ## Apple-Kalender je Ziel, Aufgabe und Termin
 
 ```ts
@@ -352,6 +387,6 @@ geschlossen ist** – die App nutzt dieselbe Standard-Erinnerung (`settings.defa
 
 Der Client (`src/sync.ts`, `src/Account.tsx`, `src/merge.ts`) setzt diesen Vertrag um: Anmeldung, benannte
 Dokumente mit Drei-Wege-Zusammenführung bei `409`, Offline-Betrieb, Anzeige von `data.external` (🍎) und
-gesperrten Blöcken (📌), Apple-Einstellungen (`enabled`, `mode`, `read`) und „Jetzt mit Apple abgleichen“,
+gesperrten Blöcken (📌), Apple-Einstellungen (`enabled`, `mode`, `read`; `settings.appleWindows` im Datendokument) und „Jetzt mit Apple abgleichen“,
 Auswahl „Apple-Kalender“ an Zielen, Aufgaben und Terminen samt Kalenderfarben (`src/appleCalendars.tsx`).
 Ende-zu-Ende geprüft mit `npm run e2e` in `server/` (siehe README, „Lokal testen“).

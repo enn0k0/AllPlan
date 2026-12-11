@@ -1,5 +1,5 @@
 import { MutableRefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { normalize } from './store';
+import { migrate } from './store';
 import { AppleMode, AppleStatus, appleProgressText as progressText, appleSummaryText as summaryText, errorText, FirstChoice, SyncClient, SyncState } from './sync';
 import type { Data } from './types';
 import { safeHex } from './appleCalendars';
@@ -24,9 +24,10 @@ export function usePlannerSync(data: Data, dataRef: MutableRefObject<Data>, setD
     const c = new SyncClient();
     c.register<Data>(PLANNER, {
       get: () => dataRef.current,
-      normalize: d => normalize(d as Partial<Data>),
+      // migrate statt normalize: Stände älterer App-Versionen (z. B. v2 ohne Orte) werden wie lokal migriert
+      normalize: d => migrate(d),
       apply: d => {
-        const next = planRef.current(normalize(d));
+        const next = planRef.current(migrate(d));
         dataRef.current = next;
         setData(next);
         return next;
@@ -74,7 +75,11 @@ export function SyncBadge({ client, onOpen }: { client: SyncClient; onOpen: () =
 
 /* ---------------- Konto & Sync ---------------- */
 
-export function AccountPanel({ client }: { client: SyncClient }) {
+export function AccountPanel({ client, data, update }: {
+  client: SyncClient;
+  /** Planer-Daten für Apple-Einstellungen, die im Dokument liegen (z. B. settings.appleWindows) */
+  data?: Data; update?: (fn: (d: Data) => Data) => void;
+}) {
   const s = useSyncState(client);
   const [url, setUrl] = useState(s.serverUrl);
   const [pw, setPw] = useState('');
@@ -143,14 +148,14 @@ export function AccountPanel({ client }: { client: SyncClient }) {
         <button onClick={() => void client.syncNow()} disabled={s.status === 'syncing' && busy}>Jetzt synchronisieren</button>
         <button onClick={() => void client.logout()}>Abmelden</button>
       </div>
-      <AppleSection client={client} />
+      <AppleSection client={client} data={data} update={update} />
     </div>
   );
 }
 
 /* ---------------- Apple Kalender ---------------- */
 
-function AppleSection({ client }: { client: SyncClient }) {
+function AppleSection({ client, data, update }: { client: SyncClient; data?: Data; update?: (fn: (d: Data) => Data) => void }) {
   const [st, setSt] = useState<AppleStatus | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -221,6 +226,15 @@ function AppleSection({ client }: { client: SyncClient }) {
               ))}
             </ul>
           ) : <p className="muted small">Die Kalenderliste erscheint nach dem ersten Abgleich.</p>}
+          {data && update && <>
+            <label className="acc-check">
+              <input type="checkbox" checked={!!data.settings.appleWindows}
+                onChange={e => { const on = e.target.checked; update(d => ({ ...d, settings: { ...d.settings, appleWindows: on } })); }} />
+              Zeitfenster an Orten auch nach Apple übertragen
+            </label>
+            <p className="muted small">Als „frei“ (blockiert in Apple nichts). Je Ort änderbar unter Verwalten → Orte. Blöcke in einem Zeitfenster
+              bekommen immer die Adresse des Orts.</p>
+          </>}
           <div className="row">
             <button className="primary" disabled={busy || !st.configured} onClick={() => void syncApple()}>{busy ? 'Gleiche ab …' : 'Jetzt mit Apple abgleichen'}</button>
           </div>

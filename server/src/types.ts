@@ -6,6 +6,8 @@
 /** Optionale Zusatzangaben, die als Ort/Notiz/Link/Erinnerungen in Apple Kalender landen. */
 export interface CalendarExtras {
   location?: string;
+  /** Verknüpfter Ort (`data.places`): Vorrang vor `location` (an Blöcken nach einem ausdrücklichen Block-`location`). */
+  placeId?: string;
   notes?: string;
   url?: string;
   /** Erinnerungen in Minuten vor Beginn. Leeres Array = ausdrücklich keine Erinnerung. */
@@ -27,6 +29,19 @@ export interface Block extends CalendarExtras {
 export interface Source extends CalendarExtras {
   id: string;
   title: string;
+  /** Nur feste Termine: 'window' = „Zeitfenster an einem Ort“ (blockiert nichts; nach Apple nur, wenn eingeschaltet). */
+  kind?: unknown;
+  [k: string]: unknown;
+}
+
+/** Ort (App: Place). LOCATION = Adresse, sonst Name. */
+export interface Place {
+  id: string;
+  name: string;
+  color?: string;
+  address?: string;
+  /** Zeitfenster dieses Orts nach Apple: 'on'/'off' überschreibt settings.appleWindows (Standard aus). */
+  appleWindows?: 'on' | 'off';
   [k: string]: unknown;
 }
 
@@ -71,9 +86,11 @@ export interface Data {
   events: Array<Source & Record<string, unknown>>;
   goals: Source[];
   tasks: Source[];
+  places?: Place[];
   blocks: Block[];
   /** defaultAlarms = „Standard-Erinnerung“; remindMin nur in Daten älterer App-Versionen (siehe standardAlarms). */
-  settings: { defaultAlarms?: number[]; remindMin?: number; [k: string]: unknown };
+  /** appleWindows: Zeitfenster an Orten nach Apple übertragen (Standard false). */
+  settings: { defaultAlarms?: number[]; remindMin?: number; appleWindows?: boolean; [k: string]: unknown };
   external?: ExternalEvent[];
   appleCalendars?: AppleCalendarInfo[];
   [k: string]: unknown;

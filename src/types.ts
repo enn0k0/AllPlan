@@ -8,6 +8,12 @@ export type TimeWindow = 'any' | 'morning' | 'afternoon' | 'evening';
  */
 export interface CalendarExtras {
   location?: string;
+  /**
+   * Verknüpfter Ort (`data.places`, siehe places.ts). Vorrang vor `location`: Apple bekommt die Adresse des Orts
+   * (oder seinen Namen). An Blöcken setzt ihn nur der Planer (Block liegt in einem Zeitfenster dieses Orts);
+   * dort hat ein ausdrücklich gesetztes Block-`location` Vorrang, siehe resolveExtras() in extras.ts.
+   */
+  placeId?: ID;
   /** Mehrzeilig erlaubt. */
   notes?: string;
   url?: string;
@@ -39,6 +45,12 @@ export interface AppleCalendarInfo {
  */
 export interface FixedEvent extends CalendarExtras, AppleTarget {
   id: ID;
+  /**
+   * 'window' = „Zeitfenster an einem Ort“ (placeId Pflicht): blockiert nichts, der Planer füllt es bevorzugt mit
+   * Zielen/Aufgaben, die diesen Ort bevorzugen (siehe planWeek). Fehlt = normaler fester Termin.
+   */
+  kind?: 'window';
+  /** Bei Zeitfenstern ohne Bedeutung (angezeigt wird der Name des Orts). */
   title: string;
   start: number;
   end: number;
@@ -60,7 +72,29 @@ export interface FixedEvent extends CalendarExtras, AppleTarget {
  * Wochenziel, z. B. „3 h Projekt“ (hours), „3× Sport“ (sessions) oder eine tägliche Routine (daily:
  * eine Einheit an jedem erlaubten Tag; target wird dann ignoriert).
  */
-export interface Goal extends CalendarExtras, AppleTarget {
+/**
+ * Ortsvorlieben für alles, was der Planer einplant (Ziele, Aufgaben; wiederverwendbar z. B. für Projektaufgaben).
+ * Keine Angabe = überall. Bevorzugt ist weich (erst in Zeitfenstern dieser Orte, sonst anderswo), ausgeschlossen
+ * ist hart, gilt aber nur innerhalb der Zeitfenster dieser Orte.
+ */
+export interface PlacePrefs {
+  preferredPlaces?: ID[];
+  excludedPlaces?: ID[];
+}
+
+/** Ort, z. B. „Uni“ oder „Coworking“. Wird über `placeId` an Einträgen und Zeitfenstern verknüpft. */
+export interface Place {
+  id: ID;
+  name: string;
+  /** „#RRGGBB“ */
+  color: string;
+  /** Adresse; wird als LOCATION nach Apple übertragen (sonst der Name). */
+  address?: string;
+  /** Zeitfenster dieses Orts nach Apple übertragen: 'on'/'off' überschreibt settings.appleWindows. */
+  appleWindows?: 'on' | 'off';
+}
+
+export interface Goal extends CalendarExtras, AppleTarget, PlacePrefs {
   id: ID;
   title: string;
   kind: 'hours' | 'sessions' | 'daily';
@@ -88,7 +122,7 @@ export interface Goal extends CalendarExtras, AppleTarget {
   carryOver?: boolean;
 }
 
-export interface Task extends CalendarExtras, AppleTarget {
+export interface Task extends CalendarExtras, AppleTarget, PlacePrefs {
   id: ID;
   title: string;
   minutes: number;
@@ -141,6 +175,8 @@ export interface Settings {
   customProfiles?: ColorProfile[];
   /** Gespeicherte Ziel-Farben aus einer Profil-Palette in der Palette des aktiven Profils anzeigen. */
   remapColors?: boolean;
+  /** Zeitfenster an Orten auch nach Apple übertragen (als „frei“, TRANSP:TRANSPARENT). Standard false. */
+  appleWindows?: boolean;
 }
 
 export type ThemeMode = 'auto' | 'light' | 'dark';
@@ -207,8 +243,10 @@ export interface WeekSummary {
 
 export interface Data {
   /** Formatversion, siehe CURRENT_VERSION und migrate() in store.ts. */
-  version: 2;
+  version: 3;
   events: FixedEvent[];
+  /** Orte (v3), siehe places.ts. */
+  places: Place[];
   goals: Goal[];
   tasks: Task[];
   blocks: Block[];

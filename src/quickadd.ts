@@ -1,5 +1,6 @@
 import { paletteOf } from './theme';
-import { Absence, Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
+import { Absence, Data, FixedEvent, Goal, Place, Task, TimeWindow, WINDOW_LABEL } from './types';
+import { normPlace } from './places';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, toISODate, uid, weekdayOf, WEEKDAYS } from './time';
 import { urlaubLabel } from './scheduler';
 
@@ -119,7 +120,28 @@ function parseAbsence(text: string, today: string): QuickResult | null | undefin
  * „Sport 3x pro Woche abends 60min“, „Projekt 4h pro Woche“ oder „Bericht bis 15.12. 90min wichtig“.
  * Liefert null, wenn der Text nicht verstanden wird.
  */
-export function parseQuick(text: string, now: Now): QuickResult | null {
+export function parseQuick(text: string, now: Now, places: Place[] = []): QuickResult | null {
+  const r = parseCore(text, now);
+  return r?.kind === 'event' ? asWindow(r, places) : r;
+}
+
+// Vorsilben, die vor einem Ortsnamen stehen dürfen („Zeitfenster Uni“, „@Uni“, „in der Uni“, „im Coworking“)
+const PLACE_PREFIX = /^(?:@\s*|(?:zeitfenster|fenster)\s+(?:(?:in|im|an|am|bei|beim)\s+)?(?:(?:der|die|das|dem|den)\s+)?|(?:in|im|an|am|bei|beim)\s+(?:(?:der|die|das|dem|den)\s+)?)/iu;
+
+/**
+ * Ein erkannter Termin wird zum „Zeitfenster an einem Ort“, wenn sein Titel ein bekannter Ort ist (normalisiert
+ * verglichen, optional mit Vorsilbe wie „@“, „Zeitfenster“, „in der“), z. B. „Uni morgen 13–18“ oder
+ * „Coworking jeden Di und Do 9-17“. Sonst bleibt er ein Termin.
+ */
+function asWindow(r: Extract<QuickResult, { kind: 'event' }>, places: Place[]): QuickResult {
+  if (!places.length) return r;
+  const name = normPlace(r.item.title.replace(PLACE_PREFIX, ''));
+  const p = places.find(x => normPlace(x.name) === name);
+  if (!p) return r;
+  return { kind: 'event', item: { ...r.item, kind: 'window', placeId: p.id, title: p.name } };
+}
+
+function parseCore(text: string, now: Now): QuickResult | null {
   let s = ` ${text.replace(/\s+/g, ' ').trim()} `;
   if (!s.trim()) return null;
   const today = now.date;
@@ -312,6 +334,10 @@ export function describeQuick(r: QuickResult): string {
   if (r.kind === 'event') {
     const e = r.item;
     const time = `${minToHm(e.start)}–${minToHm(e.end)}`;
+    if (e.kind === 'window') {
+      if (e.weekdays) return `Wöchentliches Zeitfenster: 📍 ${e.title} · ${daysLabel(e.weekdays)} ${time}`;
+      return `Zeitfenster: 📍 ${e.title} · ${fmtDay(e.date!)} ${time}`;
+    }
     if (e.weekdays) return `Wöchentlicher Termin: ${e.title} · ${daysLabel(e.weekdays)} ${time}`;
     return `Termin: ${e.title} · ${fmtDay(e.date!)} ${time}`;
   }

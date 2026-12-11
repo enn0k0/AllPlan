@@ -1,5 +1,5 @@
 /** Erzeugung von iCalendar-Text für AllPlan-Blöcke (inkl. VTIMEZONE, VALARM, Faltung, Escapes). */
-import type { Block, CalendarExtras, Data, Source } from '../types';
+import type { Block, CalendarExtras, Data, Place, Source } from '../types';
 import { addDays, pad, parseIso, utcToWall, wallToUtc } from '../time';
 import { Component } from './parse';
 
@@ -110,7 +110,29 @@ export function standardAlarms(settings: Data['settings'] | undefined): number[]
   return typeof old === 'number' && Number.isFinite(old) && old >= 0 && old <= MAX_ALARM_MIN ? [Math.round(old)] : undefined;
 }
 
-/** Wirksame Zusatzangaben: Block-Feld vor Quelle; Erinnerungen notfalls die Standard-Erinnerung (standardAlarms). */
+/** Ort mit dieser ID aus `data.places` (nur wohlgeformte Einträge). */
+export function placeOf(data: Data, id: unknown): Place | undefined {
+  if (typeof id !== 'string' || !id || !Array.isArray(data.places)) return undefined;
+  return data.places.find(p => !!p && typeof p === 'object' && p.id === id && typeof p.name === 'string');
+}
+
+/** LOCATION eines Orts: Adresse, sonst Name. */
+export function placeLocation(p: Place): string | undefined {
+  const a = typeof p.address === 'string' ? p.address.trim() : '';
+  return a || p.name.trim() || undefined;
+}
+
+/** Ort eines Ziels, einer Aufgabe oder eines Termins: verknüpfter Ort (placeId) vor freiem Text. */
+export function sourceLocation(data: Data, s: Source | undefined): string | undefined {
+  const p = placeOf(data, s?.placeId);
+  if (p) return placeLocation(p);
+  return typeof s?.location === 'string' && s.location.trim() ? s.location.trim() : undefined;
+}
+
+/**
+ * Wirksame Zusatzangaben: Block-Feld vor Quelle; Erinnerungen notfalls die Standard-Erinnerung (standardAlarms).
+ * Ort: ausdrückliches Block-`location` (auch leer) > Ort des Zeitfensters (`block.placeId`) > Ort der Quelle.
+ */
 export function effectiveExtras(data: Data, b: Block): CalendarExtras {
   const src = sourceOf(data, b);
   // Ein Block-Feld gewinnt auch als leere Zeichenkette (= ausdrücklich „kein Ort“ usw.).
@@ -119,7 +141,9 @@ export function effectiveExtras(data: Data, b: Block): CalendarExtras {
     return v !== undefined && v.trim() ? v.trim() : undefined;
   };
   const out: CalendarExtras = {};
-  const location = pick(b.location, src?.location);
+  const winPlace = placeOf(data, b.placeId);
+  const location = typeof b.location === 'string' ? pick(b.location, undefined)
+    : winPlace ? placeLocation(winPlace) : sourceLocation(data, src);
   const notes = pick(b.notes, src?.notes);
   const url = pick(b.url, src?.url);
   const alarms = cleanAlarms(b.alarms) ?? cleanAlarms(src?.alarms) ?? standardAlarms(data.settings);
@@ -158,7 +182,9 @@ export const eventUid = (eventId: string, date: string) =>
 /** Wirksame Zusatzangaben eines festen Termins; Erinnerungen notfalls die Standard-Erinnerung (wie in der App). */
 export function eventExtras(data: Data, ev: Source): CalendarExtras {
   const out: CalendarExtras = {};
-  for (const k of ['location', 'notes', 'url'] as const) {
+  const location = sourceLocation(data, ev);
+  if (location) out.location = location;
+  for (const k of ['notes', 'url'] as const) {
     const v = typeof ev[k] === 'string' ? (ev[k] as string).trim() : '';
     if (v) out[k] = v;
   }
@@ -167,12 +193,21 @@ export function eventExtras(data: Data, ev: Source): CalendarExtras {
   return out;
 }
 
-/** VCALENDAR für ein Vorkommen eines festen Termins (Richtung nur AllPlan → Apple). */
+/** „Zeitfenster an einem Ort“ (fester Termin mit kind 'window'). */
+export const isWindowEvent = (ev: Source) => ev?.kind === 'window';
+
+/** Titel eines festen Termins; Zeitfenster heißen wie ihr Ort. */
+export function eventTitle(data: Data, ev: Source): string {
+  return (isWindowEvent(ev) ? placeOf(data, ev.placeId)?.name : undefined) ?? ev.title;
+}
+
+/** VCALENDAR für ein Vorkommen eines festen Termins (Richtung nur AllPlan → Apple). Zeitfenster als „frei“ (TRANSP). */
 export function eventToIcs(
   data: Data, ev: Source, occ: { date: string; start: number; end: number; endDate?: string }, tz: string, opts: { now?: number; extras?: string[] } = {},
 ): BlockIcs {
   return vcalendar(
-    { uid: eventUid(ev.id, occ.date), title: ev.title, date: occ.date, start: occ.start, end: occ.end, endDate: occ.endDate, x: eventExtras(data, ev), marker: `X-ALLPLAN-EVENT:${escapeText(ev.id)}` },
+    { uid: eventUid(ev.id, occ.date), title: eventTitle(data, ev), date: occ.date, start: occ.start, end: occ.end, endDate: occ.endDate, x: eventExtras(data, ev), marker: `X-ALLPLAN-EVENT:${escapeText(ev.id)}`,
+      transparent: isWindowEvent(ev) },
     tz, opts,
   );
 }
@@ -188,6 +223,8 @@ interface IcsInput {
   x: CalendarExtras;
   /** Kennzeichnung als AllPlan-Objekt, z. B. X-ALLPLAN-BLOCK:<id>. */
   marker: string;
+  /** TRANSP:TRANSPARENT – belegt in Apple keine Zeit (Zeitfenster an Orten). */
+  transparent?: boolean;
 }
 
 function vcalendar(inp: IcsInput, tz: string, opts: { now?: number; extras?: string[] }): BlockIcs {
@@ -202,6 +239,7 @@ function vcalendar(inp: IcsInput, tz: string, opts: { now?: number; extras?: str
       : dateTimeLine('DTEND', inp.date, Math.max(inp.end, inp.start + 1), tz),
     `SUMMARY:${escapeText(title)}`,
   ];
+  if (inp.transparent) ev.push('TRANSP:TRANSPARENT');
   if (x.location) ev.push(`LOCATION:${escapeText(x.location)}`);
   if (x.notes) ev.push(`DESCRIPTION:${escapeText(x.notes)}`);
   if (x.url) ev.push(`URL:${x.url.replace(/[\x00-\x1f\x7f]/g, '')}`);

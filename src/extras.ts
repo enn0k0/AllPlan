@@ -1,6 +1,7 @@
 import { activeEvents, titleOf } from './scheduler';
 import { addDays, Now } from './time';
-import { Block, CalendarExtras, Data, Goal, Task } from './types';
+import { Block, CalendarExtras, Data, Goal, Place, Task } from './types';
+import { itemPlace, placeById, placeLocation } from './places';
 
 /** Auswahl für Erinnerungen (Minuten vor Beginn). */
 export const ALARM_OPTIONS = [0, 5, 10, 15, 30, 60, 120, 1440];
@@ -24,11 +25,23 @@ export function resolveExtras(data: Data, b: Block): CalendarExtras {
   const src = sourceOf(data, b);
   const pick = (f: 'location' | 'notes' | 'url') => (b[f] !== undefined ? b[f] : src?.[f]) || undefined;
   return {
-    location: pick('location'),
+    location: blockLocation(data, b).location,
     notes: pick('notes'),
     url: pick('url'),
     alarms: b.alarms ?? src?.alarms ?? data.settings.defaultAlarms,
   };
+}
+
+/**
+ * Ort eines Blocks: ausdrücklicher Block-Ort (auch leer = „kein Ort“) > Ort des Zeitfensters, in dem der Block liegt
+ * (b.placeId, setzt der Planer) > Ort der Quelle (verknüpfter Ort vor freiem Text). `place` nur bei verknüpftem Ort.
+ */
+export function blockLocation(data: Data, b: Block): { place?: Place; location?: string } {
+  if (b.location !== undefined) return b.location.trim() ? { location: b.location.trim() } : {};
+  const p = placeById(data, b.placeId);
+  if (p) return { place: p, location: placeLocation(p) };
+  const src = sourceOf(data, b);
+  return src ? itemPlace(data, src) : {};
 }
 
 /** Für das Speichern von Formularen (Ziel/Aufgabe/Termin): leere Texte → undefined, Erinnerungen sortiert und eindeutig. */
@@ -39,6 +52,7 @@ export function cleanExtras<T extends CalendarExtras>(x: T): T {
     out[f] = v ? v : undefined;
   }
   if (out.alarms) out.alarms = [...new Set(out.alarms)].sort((a, b) => a - b);
+  if (!out.placeId) delete out.placeId;
   return out;
 }
 
