@@ -81,6 +81,11 @@ describe('OAuth: dynamische Registrierung', () => {
     expect((await register({ redirect_uris: [REDIRECT], token_endpoint_auth_method: 'private_key_jwt' })).status).toBe(400);
     expect((await register({ redirect_uris: ['http://127.0.0.1:33418/callback'] })).status).toBe(201);
     expect((await register({ redirect_uris: ['http://localhost:9000/cb'] })).status).toBe(201);
+    // Zeichen, die WHATWG-URL im Host zulässt, die aber in der CSP (form-action) Direktiven einschleusen könnten
+    for (const u of ['https://a;sandbox/cb', 'https://x%3Bscript-src/cb', 'https://a"b.example/cb', 'https://a*b/cb', 'https://a,b/cb']) {
+      expect((await register({ redirect_uris: [u] })).body.error).toBe('invalid_redirect_uri');
+    }
+    expect((await register({ redirect_uris: ['https://bücher.example/cb'] })).status).toBe(201);
     // je IP höchstens 10 pro Stunde
     for (let i = 0; i < 8; i++) expect((await register({ redirect_uris: [REDIRECT] }, '9.9.9.9')).status).toBe(201);
     expect((await register({ redirect_uris: [REDIRECT] }, '9.9.9.9')).status).toBe(201);
@@ -93,8 +98,38 @@ describe('OAuth: dynamische Registrierung', () => {
     for (let i = 0; i < 48; i++) await register({ redirect_uris: [REDIRECT] }, `10.0.${i}.1`);
     expect((await register({ redirect_uris: [REDIRECT] }, '10.1.0.1')).status).toBe(201);
     expect((await register({ redirect_uris: [REDIRECT] }, '10.1.0.2')).status).toBe(429);
-    t.advance(2 * 86_400_000);
+    // Kontingent voll: unbenutzte Clients werden schon nach 10 min freigegeben (kein tagelanges Blockieren per Spam)
+    t.advance(11 * 60_000);
     expect((await register({ redirect_uris: [REDIRECT] }, '10.1.0.3')).status).toBe(201);
+    t.advance(2 * 86_400_000);
+    expect((await register({ redirect_uris: [REDIRECT] }, '10.1.0.4')).status).toBe(201);
+  });
+
+  it('volles Kontingent: Clients mit aktiver Verbindung oder offenem Code bleiben', async () => {
+    const { t, register, fullFlow, clientId } = await setup();
+    await fullFlow(); // clientId hat eine aktive Verbindung
+    const pending = (await register({ redirect_uris: [REDIRECT] }, '10.9.0.1')).body.client_id as string;
+    for (let i = 0; i < 48; i++) await register({ redirect_uris: [REDIRECT] }, `10.0.${i}.1`);
+    t.advance(11 * 60_000);
+    // `pending` hat jetzt einen offenen (noch nicht eingelösten) Code
+    const p = pkce();
+    const q = { response_type: 'code', client_id: pending, redirect_uri: REDIRECT, code_challenge: p.challenge, code_challenge_method: 'S256' };
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await (await t.call('GET', `/oauth/authorize?${form(q)}`)).text())![1];
+    const post = await t.call('POST', '/oauth/authorize', {
+      origin: BASE, ip: '3.3.3.3', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: `ap_oauth_csrf=${csrf}` },
+      raw: form({ ...q, csrf, password: PASSWORD, decision: 'allow' }),
+    });
+    expect(post.status).toBe(302);
+    expect((await register({ redirect_uris: [REDIRECT] }, '10.1.0.1')).status).toBe(201);
+    const ids = () => (t.db.raw.prepare('SELECT client_id FROM oauth_clients').all() as { client_id: string }[]).map(r => r.client_id);
+    expect(ids()).toEqual(expect.arrayContaining([clientId, pending]));
+    expect(ids().length).toBe(3);
+    // Code abgelaufen → beim nächsten vollen Kontingent freigegeben; die aktive Verbindung bleibt
+    for (let i = 0; i < 47; i++) await register({ redirect_uris: [REDIRECT] }, `10.2.${i}.1`);
+    t.advance(11 * 60_000);
+    expect((await register({ redirect_uris: [REDIRECT] }, '10.1.0.2')).status).toBe(201);
+    expect(ids()).toContain(clientId);
+    expect(ids()).not.toContain(pending);
   });
 });
 
@@ -127,7 +162,7 @@ describe('OAuth: Zustimmungsseite', () => {
     void clientId;
   });
 
-  it('andere Fehler per Redirect an den Client (mit state und iss)', async () => {
+  it('andere Fehler: Fehlerseite mit Link zurück (keine automatische Weiterleitung → keine offene Weiterleitung per DCR)', async () => {
     const { getPage, authzParams } = await setup();
     const p = pkce();
     const cases: [Record<string, string>, string][] = [
@@ -139,8 +174,11 @@ describe('OAuth: Zustimmungsseite', () => {
     ];
     for (const [extra, error] of cases) {
       const r = await getPage(authzParams(p, extra));
-      expect(r.status).toBe(302);
-      const loc = new URL(r.headers.get('Location')!);
+      expect(r.status).toBe(400);
+      expect(r.headers.get('Location')).toBeNull();
+      const html = await r.text();
+      const href = /<a href="([^"]+)"/.exec(html)![1].replace(/&amp;/g, '&');
+      const loc = new URL(href);
       expect(loc.origin + loc.pathname).toBe(REDIRECT);
       expect(loc.searchParams.get('error')).toBe(error);
       expect(loc.searchParams.get('state')).toBe('st-123');
@@ -233,13 +271,50 @@ describe('OAuth: Token-Endpunkt', () => {
     const next = r.body as { access_token: string; refresh_token: string };
     expect(next.refresh_token).not.toBe(tok.refresh_token);
     expect((await mcpClient(t, next.access_token).rpc('ping')).status).toBe(200);
-    expect((await tokenReq({ grant_type: 'refresh_token', refresh_token: tok.refresh_token, client_id: clientId })).body.error).toBe('invalid_grant');
     expect((await tokenReq({ grant_type: 'refresh_token', refresh_token: next.refresh_token, client_id: clientId, scope: 'projects:read reminders' })).body.error).toBe('invalid_scope');
     // Verringern des Scopes erlaubt
     const ro = await tokenReq({ grant_type: 'refresh_token', refresh_token: next.refresh_token, client_id: clientId, scope: 'projects:read' });
     expect(ro.body.scope).toBe('projects:read');
     // gleiche Zeile (Zähler bleiben), keine neuen Token-Zeilen
     expect(t.db.raw.prepare('SELECT COUNT(*) AS n FROM api_tokens').get()).toEqual({ n: 1 });
+  });
+
+  it('Refresh-Token-Wiederverwendung: altes Token erneut benutzt → ganze Verbindung widerrufen', async () => {
+    const { t, fullFlow, tokenReq, clientId } = await setup();
+    const tok = await fullFlow();
+    const r = await tokenReq({ grant_type: 'refresh_token', refresh_token: tok.refresh_token, client_id: clientId });
+    const next = r.body as { access_token: string; refresh_token: string };
+    // Angreifer (oder fehlerhafter Client) benutzt das alte Refresh-Token
+    expect((await tokenReq({ grant_type: 'refresh_token', refresh_token: tok.refresh_token, client_id: clientId })).body.error).toBe('invalid_grant');
+    // → auch das neue Paar ist jetzt ungültig
+    expect((await mcpClient(t, next.access_token).rpc('ping')).status).toBe(401);
+    expect((await tokenReq({ grant_type: 'refresh_token', refresh_token: next.refresh_token, client_id: clientId })).body.error).toBe('invalid_grant');
+    expect(t.db.raw.prepare('SELECT revoked_at IS NOT NULL AS r FROM api_tokens').get()).toEqual({ r: 1 });
+  });
+
+  it('Code doppelt eingelöst → mit dem Code ausgestellte Tokens widerrufen', async () => {
+    const { t, consent, tokenReq, clientId } = await setup();
+    const p = pkce();
+    const code = new URL((await consent(p)).headers.get('Location')!).searchParams.get('code')!;
+    const ex = () => tokenReq({ grant_type: 'authorization_code', code, code_verifier: p.verifier, client_id: clientId, redirect_uri: REDIRECT });
+    const first = await ex();
+    expect(first.status).toBe(200);
+    const access = (first.body as { access_token: string }).access_token;
+    expect((await mcpClient(t, access).rpc('ping')).status).toBe(200);
+    expect((await ex()).body.error).toBe('invalid_grant');
+    expect((await mcpClient(t, access).rpc('ping')).status).toBe(401);
+  });
+
+  it('Token-/Revoke-Endpunkt: Body ohne Content-Length wird nach 8 KB abgebrochen', async () => {
+    const { t } = await setup();
+    const big = 'a='.padEnd(20_000, 'x');
+    const stream = () => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode(big)); c.close(); } });
+    for (const path of ['/oauth/token', '/oauth/revoke']) {
+      const r = await t.app.fetch(new Request(`${BASE}${path}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: stream(), duplex: 'half',
+      } as RequestInit), t.env);
+      expect(r.status).toBe(413);
+    }
   });
 
   it('vertraulicher Client (client_secret_post/basic) braucht das Secret', async () => {

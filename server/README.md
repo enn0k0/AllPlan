@@ -414,7 +414,8 @@ Betriebsseite:
   Scopes trennen Claude (`projects:read`/`projects:write`) und Kurzbefehle (`reminders`); Tokens verwalten kann
   nur eine App-Sitzung. App-Sitzungen gelten nicht für `/mcp`, Tokens nicht für die App-Routen. OAuth: nur
   `authorization_code` mit PKCE S256, exakte Redirect-URIs (nur `https` oder Loopback), Codes einmalig (5 min),
-  Refresh-Tokens rotieren; die Zustimmungsseite verlangt das `APP_PASSWORD` (gleiches Fehlversuch-Limit wie die
+  Refresh-Tokens rotieren (Wiederverwendung eines alten Refresh-Tokens oder doppelt eingelöster Code → Verbindung
+  widerrufen), Fehler werden nie automatisch an die Redirect-URI weitergeleitet; die Zustimmungsseite verlangt das `APP_PASSWORD` (gleiches Fehlversuch-Limit wie die
   Anmeldung), ist gegen CSRF (Cookie + Origin) und Einbetten geschützt. Claude sieht **nur Projektdaten** – nicht
   Planer-Dokument, Kalender oder Apple-Zugangsdaten. Falsche Tokens kosten keine Schreibvorgänge (nur eine
   Leseanfrage); erraten lassen sich 256-Bit-Tokens nicht.
@@ -534,7 +535,7 @@ Aufbau:
 | `src/oauth.ts` | OAuth 2.1: Metadaten, DCR, Zustimmungsseite, Token, Refresh, Widerruf |
 | `src/mcp/server.ts`, `src/mcp/tools.ts` | MCP (JSON-RPC über HTTP) und die Werkzeuge |
 | `src/reminders.ts` | Apple-Erinnerungen-Abgleich für Kurzbefehle |
-| `migrations/` | D1-Schema (`0003`: Tabelle `docs`, bisheriger Datenstand → `planner`; `0004`: Spalte `apple_blocks.calendar`, bestehende Zeilen = „AllPlan“; `0005`: Tabellen `push_subscriptions` und `push_sent`; `0006`: Projekte, Protokoll, Tokens, OAuth) |
+| `migrations/` | D1-Schema (`0003`: Tabelle `docs`, bisheriger Datenstand → `planner`; `0004`: Spalte `apple_blocks.calendar`, bestehende Zeilen = „AllPlan“; `0005`: Tabellen `push_subscriptions` und `push_sent`; `0006`: Projekte, Protokoll, Tokens, OAuth; `0007`: OAuth-Missbrauchserkennung) |
 | `test/e2e/` | Ende-zu-Ende-Test: Nachbau als HTTP-Server, Start-Skript, Playwright-Ablauf |
 
 Die Tests verwenden als D1-Ersatz echtes SQLite (`node:sqlite`) mit denselben Migrationen und einen

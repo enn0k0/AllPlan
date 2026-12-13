@@ -663,10 +663,10 @@ laufen über dieselbe Zusammenführung wie die App und stehen im Protokoll mit `
 | --- | --- |
 | `GET /.well-known/oauth-protected-resource[/mcp]` | RFC 9728: `resource` = `<origin>/mcp`, `authorization_servers` = `[<origin>]` |
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 Metadaten |
-| `POST /oauth/register` | RFC 7591 dynamische Registrierung: `redirect_uris` (1–5, nur `https://…` oder `http://127.0.0.1|localhost|[::1]…`), `client_name`, `token_endpoint_auth_method` (`none` Standard, `client_secret_post`/`_basic` → Secret). Begrenzung: 10/h je IP, 50 gesamt (unbenutzte nach 1 Tag gelöscht) |
-| `GET /oauth/authorize` | Zustimmungsseite (HTML): Client-Name, Ziel-Host, Scopes, Passwortfeld (`APP_PASSWORD`) |
+| `POST /oauth/register` | RFC 7591 dynamische Registrierung: `redirect_uris` (1–5, nur `https://…` oder `http://127.0.0.1|localhost|[::1]…`), `client_name`, `token_endpoint_auth_method` (`none` Standard, `client_secret_post`/`_basic` → Secret). Hostname nur DNS-Zeichen (`a-z0-9.-`, IDN als Punycode) oder `[IPv6]`. Begrenzung: 10/h je IP, 50 gesamt (unbenutzte nach 1 Tag gelöscht, bei vollem Kontingent schon nach 10 min) |
+| `GET /oauth/authorize` | Zustimmungsseite (HTML): Client-Name, Ziel-Host, Scopes, Passwortfeld (`APP_PASSWORD`). Ungültige Parameter → Fehlerseite (`400`), **keine** automatische Weiterleitung (DCR ist offen → sonst offene Weiterleitung); nach geprüfter `redirect_uri` mit Link zurück (`error`, `state`, `iss`) |
 | `POST /oauth/authorize` | Formular; CSRF-Cookie + Origin-Prüfung; Fehlversuch-Limit wie `/api/login` (10/h je IP, gemeinsamer Zähler) |
-| `POST /oauth/token` | `authorization_code` (+ `code_verifier`, PKCE **S256 Pflicht**, `redirect_uri` exakt) und `refresh_token` (rotierend; altes wird ungültig) |
+| `POST /oauth/token` | `authorization_code` (+ `code_verifier`, PKCE **S256 Pflicht**, `redirect_uri` exakt) und `refresh_token` (rotierend; altes wird ungültig). Wird ein schon rotiertes Refresh-Token erneut benutzt oder ein Code zweimal eingelöst, wird die ganze Verbindung widerrufen. Body ≤ 8 KB |
 | `POST /oauth/revoke` | RFC 7009 |
 
 Access-Token `apo_…` gilt 1 Stunde, Refresh-Token `apr_…` 60 Tage; Scopes nur `projects:read projects:write`

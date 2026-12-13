@@ -5,7 +5,8 @@
  *  - Dynamische Client-Registrierung (RFC 7591), begrenzt (Anzahl gesamt und je IP)
  *  - /oauth/authorize: serverseitig gerenderte Seite, fragt das APP_PASSWORD ab (gleiches Fehlversuch-Limit wie
  *    die App-Anmeldung), zeigt Client-Name und Ziel-Host; CSRF-Schutz per Double-Submit-Cookie + Origin-Prüfung
- *  - /oauth/token: nur authorization_code mit PKCE S256 und refresh_token (rotierend)
+ *  - /oauth/token: nur authorization_code mit PKCE S256 und refresh_token (rotierend, mit Reuse-Detection: ein altes
+ *    Refresh-Token oder ein zweites Einlösen eines Codes widerruft die Verbindung)
  *  - Tokens landen gehasht in api_tokens (kind = 'oauth') und sind in der Token-Liste widerrufbar.
  */
 import type { Db } from './db';
@@ -18,6 +19,12 @@ export const REFRESH_TTL = 60 * 86_400_000;
 export const CODE_TTL = 5 * 60_000;
 export const MAX_CLIENTS = 50;
 export const MAX_CLIENTS_PER_IP_HOUR = 10;
+/** Unbenutzte Clients (ohne aktive Verbindung) werden nach 1 Tag gelöscht – bei vollem Kontingent schon nach 10 min. */
+export const CLIENT_IDLE_TTL = 86_400_000;
+export const CLIENT_IDLE_TTL_FULL = 10 * 60_000;
+/** Eingelöste Codes bleiben so lange (als „benutzt“) stehen, damit ein zweites Einlösen erkannt wird. */
+export const USED_CODE_KEEP = 3600_000;
+export const MAX_FORM_BYTES = 8192;
 
 export interface OAuthEnv { DB: Db; APP_PASSWORD?: string }
 
@@ -60,6 +67,12 @@ export function authorizationServerMetadata(origin: string) {
 // ------------------------------------------------------------------------------------ Redirect-URIs
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+/**
+ * Erlaubte Hostnamen: DNS-Namen (IDN bereits als Punycode) oder IPv6 in Klammern. Die WHATWG-URL lässt sonst Zeichen
+ * wie `;`, `"`, `*` oder `,` im Host zu – der Ursprung landet in der CSP der Zustimmungsseite (form-action) und darf
+ * dort keine weiteren Direktiven einschleusen.
+ */
+const HOST_RE = /^(?:(?=[a-z0-9.-]{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\[[0-9a-f:.]+\])$/;
 
 /** Erlaubt: https (ohne Fragment, ohne Zugangsdaten) oder http nur an Loopback-Adressen. */
 export function isAllowedRedirectUri(s: unknown): s is string {
@@ -67,7 +80,8 @@ export function isAllowedRedirectUri(s: unknown): s is string {
   let u: URL;
   try { u = new URL(s); } catch { return false; }
   if (u.hash || s.includes('#') || u.username || u.password) return false;
-  if (u.protocol === 'https:') return !!u.hostname;
+  if (!HOST_RE.test(u.hostname)) return false;
+  if (u.protocol === 'https:') return true;
   return u.protocol === 'http:' && LOOPBACK.has(u.hostname);
 }
 
@@ -104,18 +118,28 @@ export async function register(db: Db, body: unknown, ip: string, now: number): 
   const rawName = typeof b.client_name === 'string' ? b.client_name.replace(/[\u0000-\u001f\u007f]/g, '').trim() : '';
   const name = (rawName || 'MCP-Client').slice(0, 80);
 
-  // Aufräumen: Clients älter als 1 Tag ohne aktive Verbindung
-  await db
+  // Aufräumen: Clients ohne aktive Verbindung und ohne offenen Code, älter als `idle`
+  const purgeIdle = (idle: number) => db
     .prepare(`DELETE FROM oauth_clients WHERE created_at < ? AND client_id NOT IN
-      (SELECT client_id FROM api_tokens WHERE client_id IS NOT NULL AND revoked_at IS NULL)`)
-    .bind(now - 86_400_000)
+      (SELECT client_id FROM api_tokens WHERE client_id IS NOT NULL AND revoked_at IS NULL)
+      AND client_id NOT IN (SELECT client_id FROM oauth_codes WHERE used_at IS NULL AND expires_at > ?)`)
+    .bind(now - idle, now)
     .run();
-  const counts = await db
+  await purgeIdle(CLIENT_IDLE_TTL);
+  const countQuery = () => db
     .prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN ip = ? AND created_at > ? THEN 1 ELSE 0 END) AS mine FROM oauth_clients')
     .bind(ip, now - 3600_000)
     .first<{ total: number; mine: number | null }>();
-  if (Number(counts?.total ?? 0) >= MAX_CLIENTS) return oauthError('invalid_client_metadata', 'Too many registered clients.', 429);
+  let counts = await countQuery();
   if (Number(counts?.mine ?? 0) >= MAX_CLIENTS_PER_IP_HOUR) return oauthError('invalid_client_metadata', 'Too many registrations, try again later.', 429, { 'Retry-After': '3600' });
+  if (Number(counts?.total ?? 0) >= MAX_CLIENTS) {
+    // Kontingent voll (z. B. Registrierungs-Spam über viele Adressen): unbenutzte Clients schon nach 10 min freigeben,
+    // damit eine echte Verbindung nicht einen Tag lang blockiert ist. Die Schreiblast bleibt durch MAX_CLIENTS je
+    // 10 min begrenzt.
+    await purgeIdle(CLIENT_IDLE_TTL_FULL);
+    counts = await countQuery();
+    if (Number(counts?.total ?? 0) >= MAX_CLIENTS) return oauthError('invalid_client_metadata', 'Too many registered clients, try again later.', 429, { 'Retry-After': '600' });
+  }
 
   const clientId = shortId('mcp_');
   let secret: string | undefined;
@@ -172,20 +196,50 @@ label{display:block;margin:16px 0 6px;font-weight:600}input[type=password]{width
   return new Response(doc, { status, headers });
 }
 
-const errorPage = (msg: string, status = 400) =>
-  htmlPage('AllPlan – Fehler', `<h1>AllPlan</h1><p class="err">${esc(msg)}</p>`, status);
+const errorPage = (msg: string, status = 400, back?: string) =>
+  htmlPage('AllPlan – Fehler', `<h1>AllPlan</h1><p class="err">${esc(msg)}</p>${back
+    ? `<p class="hint"><a href="${esc(back)}" rel="noreferrer">Zurück zu / back to <code>${esc(new URL(back).host)}</code></a></p>`
+    : ''}`, status);
 
-function redirectTo(uri: string, params: Record<string, string | null>): Response {
+/** Liest einen Formular-Body höchstens `max` Bytes weit (auch ohne/mit falschem Content-Length). */
+async function readForm(req: Request, max = MAX_FORM_BYTES): Promise<URLSearchParams | null> {
+  if (Number(req.headers.get('Content-Length') ?? '0') > max) return null;
+  if (!req.body) return new URLSearchParams();
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const buf = new Uint8Array(size);
+  let off = 0;
+  for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
+  return new URLSearchParams(new TextDecoder().decode(buf));
+}
+
+function withParams(uri: string, params: Record<string, string | null>): string {
   const u = new URL(uri);
   for (const [k, v] of Object.entries(params)) if (v != null) u.searchParams.set(k, v);
-  return new Response(null, { status: 302, headers: { Location: u.toString(), 'Referrer-Policy': 'no-referrer' } });
+  return u.toString();
 }
+
+const redirectTo = (uri: string, params: Record<string, string | null>) =>
+  new Response(null, { status: 302, headers: { Location: withParams(uri, params), 'Referrer-Policy': 'no-referrer' } });
 
 const sameResource = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
 /**
- * Prüft die Parameter. Fehler an Client/Redirect-URI werden NIE weitergeleitet (offene Weiterleitung), sondern als
- * Seite gezeigt; alle anderen Fehler gehen per Redirect mit `error` an den Client zurück.
+ * Prüft die Parameter. Fehler werden NIE automatisch weitergeleitet, sondern als Seite gezeigt: Jeder kann per DCR
+ * einen Client mit beliebiger https-Redirect-URI registrieren – eine automatische Fehler-Weiterleitung wäre damit
+ * eine offene Weiterleitung über unsere Domain (RFC 9700 §4.11.2). Bei Fehlern nach geprüfter Redirect-URI zeigt die
+ * Seite einen Link zurück (mit `error`), den der Nutzer selbst anklickt.
  */
 async function parseAuthz(db: Db, p: URLSearchParams, origin: string): Promise<{ ok: true; v: AuthzParams } | { ok: false; res: Response }> {
   const clientId = p.get('client_id') ?? '';
@@ -196,7 +250,10 @@ async function parseAuthz(db: Db, p: URLSearchParams, origin: string): Promise<{
   // Exakter Vergleich mit einer registrierten URI
   if (!redirectUri || !registered.includes(redirectUri)) return { ok: false, res: errorPage('redirect_uri passt nicht zur Registrierung. / redirect_uri mismatch.') };
   const state = p.get('state');
-  const back = (error: string, desc: string) => ({ ok: false as const, res: redirectTo(redirectUri, { error, error_description: desc, state, iss: origin }) });
+  const back = (error: string, desc: string) => {
+    const loc = withParams(redirectUri, { error, error_description: desc, state: state && state.length <= 500 ? state : null, iss: origin });
+    return { ok: false as const, res: errorPage(`${error}: ${desc}`, 400, loc) };
+  };
   if (p.get('response_type') !== 'code') return back('unsupported_response_type', 'Only response_type=code is supported.');
   const challenge = p.get('code_challenge') ?? '';
   if (p.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
@@ -271,11 +328,8 @@ export async function authorizePost(req: Request, env: OAuthEnv, url: URL, now: 
   if (origin && origin !== url.origin) return errorPage('Ursprung nicht erlaubt. / Origin not allowed.', 403);
   const ct = req.headers.get('Content-Type') ?? '';
   if (!ct.startsWith('application/x-www-form-urlencoded')) return errorPage('Ungültige Anfrage.', 415);
-  const len = Number(req.headers.get('Content-Length') ?? '0');
-  if (len > 8192) return errorPage('Anfrage zu groß.', 413);
-  const text = await req.text();
-  if (text.length > 8192) return errorPage('Anfrage zu groß.', 413);
-  const form = new URLSearchParams(text);
+  const form = await readForm(req);
+  if (!form) return errorPage('Anfrage zu groß.', 413);
   const r = await parseAuthz(env.DB, form, url.origin);
   if (!r.ok) return r.res;
   const v = r.v;
@@ -302,7 +356,7 @@ export async function authorizePost(req: Request, env: OAuthEnv, url: URL, now: 
   }
   const code = randomSecret('apc_');
   await env.DB.batch([
-    env.DB.prepare('DELETE FROM oauth_codes WHERE expires_at < ?').bind(now),
+    env.DB.prepare('DELETE FROM oauth_codes WHERE expires_at < ?').bind(now - USED_CODE_KEEP),
     env.DB
       .prepare('INSERT INTO oauth_codes (code_hash, client_id, redirect_uri, challenge, scopes, resource, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(await tokenHash(code), v.client.client_id, v.redirectUri, v.challenge, JSON.stringify(v.scopes), v.resource, now + CODE_TTL),
@@ -332,26 +386,32 @@ async function authenticateClient(db: Db, req: Request, form: URLSearchParams): 
   return (await constantEq(await tokenHash(secret), client.secret_hash)) ? client : null;
 }
 
-async function issueTokens(db: Db, client: ClientRow, scopes: string[], now: number, appPassword?: string) {
+async function issueTokens(db: Db, client: ClientRow, scopes: string[], now: number, appPassword: string | undefined, codeHash: string) {
   const access = randomSecret(ACCESS_PREFIX, appPassword);
   const refresh = randomSecret(REFRESH_PREFIX, appPassword);
-  await db
-    .prepare(`INSERT INTO api_tokens (id, name, kind, token_hash, prefix, scopes, client_id, refresh_hash, access_expires_at, refresh_expires_at, created_at)
+  const id = shortId('tok_');
+  await db.batch([
+    db.prepare(`INSERT INTO api_tokens (id, name, kind, token_hash, prefix, scopes, client_id, refresh_hash, access_expires_at, refresh_expires_at, created_at)
       VALUES (?, ?, 'oauth', ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(shortId('tok_'), client.name, await tokenHash(access), access.slice(0, 8), JSON.stringify(scopes), client.client_id,
-      await tokenHash(refresh), now + ACCESS_TTL, now + REFRESH_TTL, now)
-    .run();
+    .bind(id, client.name, await tokenHash(access), access.slice(0, 8), JSON.stringify(scopes), client.client_id,
+      await tokenHash(refresh), now + ACCESS_TTL, now + REFRESH_TTL, now),
+    // Für die Erkennung eines zweiten Einlösens: welche Verbindung aus diesem Code entstand
+    db.prepare('UPDATE oauth_codes SET token_id = ? WHERE code_hash = ?').bind(id, codeHash),
+  ]);
   return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL / 1000, refresh_token: refresh, scope: scopes.join(' ') };
 }
 
 const verifierOk = (v: string) => /^[A-Za-z0-9._~-]{43,128}$/.test(v);
 
+/** Widerruft eine OAuth-Verbindung (bei erkanntem Missbrauch: Code doppelt eingelöst, altes Refresh-Token erneut benutzt). */
+const revokeGrant = (db: Db, id: string, now: number) =>
+  db.prepare("UPDATE api_tokens SET revoked_at = ?, refresh_hash = NULL WHERE id = ? AND kind = 'oauth' AND revoked_at IS NULL").bind(now, id).run();
+
 export async function token(req: Request, env: OAuthEnv, url: URL, now: number): Promise<Response> {
   const ct = req.headers.get('Content-Type') ?? '';
   if (!ct.startsWith('application/x-www-form-urlencoded')) return oauthError('invalid_request', 'Use application/x-www-form-urlencoded.');
-  const text = await req.text();
-  if (text.length > 8192) return oauthError('invalid_request', 'Request too large.', 413);
-  const form = new URLSearchParams(text);
+  const form = await readForm(req);
+  if (!form) return oauthError('invalid_request', 'Request too large.', 413);
   const client = await authenticateClient(env.DB, req, form);
   if (!client) return oauthError('invalid_client', 'Client authentication failed.', 401);
   const grant = form.get('grant_type');
@@ -360,19 +420,26 @@ export async function token(req: Request, env: OAuthEnv, url: URL, now: number):
     const code = form.get('code') ?? '';
     const verifier = form.get('code_verifier') ?? '';
     if (!code || code.length > 200 || !verifierOk(verifier)) return oauthError('invalid_request', 'code and a valid code_verifier are required.');
-    // Einmalig: Code beim Einlösen löschen (auch wenn danach etwas nicht passt)
+    // Einmalig: Code beim Einlösen als benutzt markieren (auch wenn danach etwas nicht passt)
+    const codeHash = await tokenHash(code);
     const row = await env.DB
-      .prepare('DELETE FROM oauth_codes WHERE code_hash = ? RETURNING client_id, redirect_uri, challenge, scopes, resource, expires_at')
-      .bind(await tokenHash(code))
+      .prepare('UPDATE oauth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL RETURNING client_id, redirect_uri, challenge, scopes, resource, expires_at')
+      .bind(now, codeHash)
       .first<{ client_id: string; redirect_uri: string; challenge: string; scopes: string; resource: string | null; expires_at: number }>();
-    if (!row || row.expires_at <= now) return oauthError('invalid_grant', 'Invalid or expired code.');
+    if (!row) {
+      // Zweites Einlösen: der Code ist abgefangen worden (oder der Client wiederholt) → ausgestellte Tokens widerrufen
+      const used = await env.DB.prepare('SELECT token_id FROM oauth_codes WHERE code_hash = ? AND used_at IS NOT NULL').bind(codeHash).first<{ token_id: string | null }>();
+      if (used?.token_id) await revokeGrant(env.DB, used.token_id, now);
+      return oauthError('invalid_grant', 'Invalid or expired code.');
+    }
+    if (row.expires_at <= now) return oauthError('invalid_grant', 'Invalid or expired code.');
     if (row.client_id !== client.client_id) return oauthError('invalid_grant', 'Code was issued to another client.');
     if ((form.get('redirect_uri') ?? '') !== row.redirect_uri) return oauthError('invalid_grant', 'redirect_uri mismatch.');
     const resource = form.get('resource');
     if (resource && !sameResource(resource, resourceUrl(url.origin)) && !sameResource(resource, url.origin)) return oauthError('invalid_target', 'Unknown resource.');
     const expected = base64url(await sha256(verifier));
     if (!(await constantEq(expected, row.challenge))) return oauthError('invalid_grant', 'PKCE verification failed.');
-    return jsonRes(await issueTokens(env.DB, client, JSON.parse(row.scopes) as string[], now, env.APP_PASSWORD));
+    return jsonRes(await issueTokens(env.DB, client, JSON.parse(row.scopes) as string[], now, env.APP_PASSWORD, codeHash));
   }
 
   if (grant === 'refresh_token') {
@@ -380,7 +447,17 @@ export async function token(req: Request, env: OAuthEnv, url: URL, now: number):
     if (!refresh.startsWith(REFRESH_PREFIX) || refresh.length > 200) return oauthError('invalid_grant', 'Invalid refresh token.');
     const hash = await tokenHash(refresh);
     const row = await env.DB.prepare('SELECT * FROM api_tokens WHERE refresh_hash = ?').bind(hash).first<TokenRow>();
-    if (!row || row.revoked_at != null || (row.refresh_expires_at ?? 0) <= now) return oauthError('invalid_grant', 'Invalid or expired refresh token.');
+    if (!row) {
+      // Reuse-Detection: ein bereits rotiertes Refresh-Token taucht wieder auf → gestohlen (oder Client-Fehler).
+      // Die ganze Verbindung wird widerrufen; der echte Client muss sich neu verbinden (OAuth 2.1 §4.3.1).
+      const stale = await env.DB
+        .prepare("SELECT id FROM api_tokens WHERE prev_refresh_hash = ? AND kind = 'oauth' AND revoked_at IS NULL")
+        .bind(hash)
+        .first<{ id: string }>();
+      if (stale) await revokeGrant(env.DB, stale.id, now);
+      return oauthError('invalid_grant', 'Invalid or expired refresh token.');
+    }
+    if (row.revoked_at != null || (row.refresh_expires_at ?? 0) <= now) return oauthError('invalid_grant', 'Invalid or expired refresh token.');
     if (row.client_id !== client.client_id) return oauthError('invalid_grant', 'Refresh token was issued to another client.');
     let scopes = JSON.parse(row.scopes) as string[];
     const req2 = (form.get('scope') ?? '').trim();
@@ -393,11 +470,15 @@ export async function token(req: Request, env: OAuthEnv, url: URL, now: number):
     const nextRefresh = randomSecret(REFRESH_PREFIX, env.APP_PASSWORD);
     // Rotation: nur wenn das alte Refresh-Token noch aktuell ist (gleichzeitige Nutzung → nur einer gewinnt)
     const r = await env.DB
-      .prepare(`UPDATE api_tokens SET token_hash = ?, prefix = ?, refresh_hash = ?, scopes = ?, access_expires_at = ?, refresh_expires_at = ?
+      .prepare(`UPDATE api_tokens SET token_hash = ?, prefix = ?, refresh_hash = ?, prev_refresh_hash = ?, scopes = ?, access_expires_at = ?, refresh_expires_at = ?
         WHERE id = ? AND refresh_hash = ? AND revoked_at IS NULL`)
-      .bind(await tokenHash(access), access.slice(0, 8), await tokenHash(nextRefresh), JSON.stringify(scopes), now + ACCESS_TTL, now + REFRESH_TTL, row.id, hash)
+      .bind(await tokenHash(access), access.slice(0, 8), await tokenHash(nextRefresh), hash, JSON.stringify(scopes), now + ACCESS_TTL, now + REFRESH_TTL, row.id, hash)
       .run();
-    if ((r.meta.changes ?? 0) !== 1) return oauthError('invalid_grant', 'Refresh token already used.');
+    if ((r.meta.changes ?? 0) !== 1) {
+      // gleichzeitig zweimal benutzt: wie Wiederverwendung behandeln
+      await revokeGrant(env.DB, row.id, now);
+      return oauthError('invalid_grant', 'Refresh token already used.');
+    }
     return jsonRes({ access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL / 1000, refresh_token: nextRefresh, scope: scopes.join(' ') });
   }
 
@@ -408,9 +489,8 @@ export async function token(req: Request, env: OAuthEnv, url: URL, now: number):
 export async function revoke(req: Request, env: OAuthEnv, now: number): Promise<Response> {
   const ct = req.headers.get('Content-Type') ?? '';
   if (!ct.startsWith('application/x-www-form-urlencoded')) return oauthError('invalid_request', 'Use application/x-www-form-urlencoded.');
-  const text = await req.text();
-  if (text.length > 8192) return oauthError('invalid_request', 'Request too large.', 413);
-  const form = new URLSearchParams(text);
+  const form = await readForm(req);
+  if (!form) return oauthError('invalid_request', 'Request too large.', 413);
   const client = await authenticateClient(env.DB, req, form);
   if (!client) return oauthError('invalid_client', 'Client authentication failed.', 401);
   const t = form.get('token') ?? '';
@@ -427,7 +507,7 @@ export async function revoke(req: Request, env: OAuthEnv, now: number): Promise<
 /** Aufräumen (Cron): abgelaufene Codes, lange abgelaufene/widerrufene OAuth-Verbindungen. */
 export async function purgeOAuth(db: Db, now: number): Promise<void> {
   const month = 30 * 86_400_000;
-  await db.prepare('DELETE FROM oauth_codes WHERE expires_at < ?').bind(now).run();
+  await db.prepare('DELETE FROM oauth_codes WHERE expires_at < ?').bind(now - USED_CODE_KEEP).run();
   await db
     .prepare("DELETE FROM api_tokens WHERE kind = 'oauth' AND ((revoked_at IS NOT NULL AND revoked_at < ?) OR refresh_expires_at < ?)")
     .bind(now - month, now - month)
