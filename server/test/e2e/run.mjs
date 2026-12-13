@@ -7,6 +7,7 @@
  *   3. App: `npm run build` (außer E2E_SKIP_BUILD=1) und `vite preview` auf 4173
  *   4. Playwright-Ablauf (e2e.cjs); Screenshots nach $SHOTS, falls gesetzt
  * Aufruf (in server/): `npm run e2e`. Alle gestarteten Prozesse werden am Ende beendet.
+ * Mit `--trial` (`npm run trial`) statt e2e.cjs der Probelauf trial.cjs (Bericht und Screenshots in trial-out/).
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
@@ -21,6 +22,7 @@ const PW = 'e2e-geheim';
 const FAKE_PORT = 8790;
 const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
 const procs = [];
+const TRIAL = process.argv.includes('--trial');
 
 const run = (cmd, args, cwd) => {
   const r = spawnSync(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
@@ -85,10 +87,10 @@ try {
     console.log(`• Läuft: App http://localhost:4173 · Worker http://127.0.0.1:8787 (Passwort ${PW}) · ohne Apple http://127.0.0.1:8788 · Nachbau http://127.0.0.1:${FAKE_PORT}/__fake/calendars – Strg+C beendet`);
     await new Promise(() => {});
   }
-  console.log('• Playwright …');
-  const t = spawnSync('node', [join(SERVER, 'test', 'e2e', 'e2e.cjs')], {
+  console.log(TRIAL ? '• Probelauf …' : '• Playwright …');
+  const t = spawnSync('node', [join(SERVER, 'test', 'e2e', TRIAL ? 'trial.cjs' : 'e2e.cjs')], {
     cwd: SERVER, stdio: 'inherit',
-    env: { ...env, APP_PASSWORD: PW, WORKER_URL: 'http://127.0.0.1:8787', WORKER2_URL: 'http://127.0.0.1:8788', FAKE_URL: `http://127.0.0.1:${FAKE_PORT}`, APP_URL: 'http://localhost:4173' },
+    env: { ...env, APP_PASSWORD: PW, ...(TRIAL ? { OUT: process.env.OUT || join(SERVER, 'trial-out') } : {}), WORKER_URL: 'http://127.0.0.1:8787', WORKER2_URL: 'http://127.0.0.1:8788', FAKE_URL: `http://127.0.0.1:${FAKE_PORT}`, APP_URL: 'http://localhost:4173' },
   });
   code = t.status ?? 1;
 } catch (e) {

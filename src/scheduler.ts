@@ -195,8 +195,18 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   const kept: Block[] = [];
   // Verworfene geplante Blöcke: ihre ids werden für neue Blöcke derselben Quelle wiederverwendet (siehe assignIds).
   const discarded: Block[] = [];
+  // Doppelte automatisch geplante Blöcke (gleiche Quelle, gleiche Zeit, nicht fixiert) – entstehen, wenn zwei Geräte
+  // gleichzeitig neu planen und ihre Stände zusammengeführt werden: Ein Block, der „jetzt“ beginnt, gilt auf beiden
+  // schon als begonnen und bliebe sonst doppelt stehen. Es bleibt der mit der kleinsten id (auf allen Geräten gleich).
+  const twin = new Set<string>();
+  const seenAt = new Map<string, string>();
+  for (const b of [...data.blocks].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))) {
+    if (b.weekStart !== ws || b.locked || (b.status !== 'planned' && b.status !== 'missed')) continue;
+    const k = `${b.source.type}|${b.source.id}|${b.date}|${b.start}|${b.end}`;
+    if (seenAt.has(k)) twin.add(b.id); else seenAt.set(k, b.id);
+  }
   for (const b of data.blocks) {
-    if (b.weekStart !== ws || !sourceExists(data, b)) continue;
+    if (b.weekStart !== ws || !sourceExists(data, b) || twin.has(b.id)) continue;
     if (b.status !== 'planned') kept.push(b);
     else if (past(b.date, b.end)) kept.push({ ...b, status: 'missed' });
     else if (b.locked || past(b.date, b.start)) kept.push(b);
@@ -456,23 +466,32 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
 
     if (g.kind === 'hours') {
       // Stunden-Ziel: sessionMinutes ist der Mindestblock (Untergrenze), maxBlock die optionale Obergrenze.
-      // Die Restzeit wird gleichmäßig auf die restlichen verfügbaren Tage (ab heute) verteilt: Wunschlänge =
-      // Rest / freie Tage, auf 15 min aufgerundet, mindestens max(Mindestblock, PREFERRED_MIN) – lieber wenige
-      // lange als viele kurze Blöcke –, höchstens maxBlock bzw. die Tagesgrenze. Die Wunschlänge wird nach jedem
-      // Block neu berechnet. Kürzere Blöcke (≥ Mindestblock) nur, wenn nirgends eine passende Lücke frei ist.
+      // Die Restzeit wird gleichmäßig auf die restlichen verfügbaren Tage (ab heute) verteilt: so viele gleich lange
+      // Blöcke wie freie Tage, aber keiner kürzer als max(Mindestblock, PREFERRED_MIN) – lieber wenige lange als
+      // viele kurze Blöcke, auch kein kurzer Rest-Block –, höchstens maxBlock bzw. die Tagesgrenze. Die Länge wird
+      // nach jedem Block neu berechnet. Kürzere Blöcke (≥ Mindestblock) nur, wenn nirgends eine passende Lücke frei ist.
       const minB = Math.max(15, Math.round(g.sessionMinutes) || 15);
       const maxB = Math.min(st.maxPerDay, g.maxBlock && g.maxBlock >= minB ? g.maxBlock : Infinity);
       let rest = Math.round(target * 60) - have.reduce((s, b) => s + minutes(b), 0);
       while (rest >= 15) {
         const used = mine();
-        const lo = Math.min(minB, rest);
+        // Ein Rest unter dem Mindestblock wird auf den Mindestblock aufgerundet (nie kürzere Blöcke, z. B. kein
+        // 15-min-Block, wenn 3 h 45 von 4 h erledigt sind und der Mindestblock 30 min ist).
+        const lo = minB;
         // Kandidaten mit Platz für mindestens einen Mindestblock; Tage ohne Block dieses Ziels zählen für die Verteilung.
-        const cand = order(used, 1).filter(d => wins.some(w => slot(d, lo, w, hard) !== null));
+        // In den Zeitfenstern bevorzugter Orte (1. Durchgang) nur Tage ohne Block dieses Ziels: Wurde ein Block dort
+        // gekürzt, kommt der Rest nicht direkt dahinter, sondern verteilt sich im 2. Durchgang auf andere Tage.
+        const freshOnly = !!zone.only && g.maxPerDay == null;
+        const cand = order(used, 1).filter(d => (!freshOnly || !used.some(b => b.date === d)) && wins.some(w => slot(d, lo, w, hard) !== null));
         if (!cand.length) break;
         const fresh = cand.filter(d => !used.some(b => b.date === d)).length;
         let D = Math.max(1, fresh || cand.length);
         if (g.noConsecutive && perDay === 1) D = Math.max(1, Math.min(D, room(used.map(b => b.date))));
-        let want = Math.min(maxB, rest, Math.max(ceil15(rest / D), Math.min(maxB, Math.max(minB, PREFERRED_MIN))));
+        // Zahl der Blöcke für den Rest: höchstens ein Block je freiem Tag, aber keiner kürzer als die Wunschlänge
+        // (z. B. 90 min Rest → ein Block à 90 statt 60 + 30); maxB erzwingt ggf. mehr Blöcke. Gleich lang verteilt.
+        const prefLen = Math.min(maxB, Math.max(minB, PREFERRED_MIN));
+        const n = Math.max(1, Math.min(D, Math.floor(rest / prefLen)), Math.ceil(rest / maxB));
+        let want = Math.min(maxB, rest, ceil15(rest / n));
         // Keinen Rest unter dem Mindestblock übrig lassen.
         const left = rest - want;
         if (left > 0 && left < minB) want = rest <= maxB ? rest : rest - minB >= minB ? rest - minB : want;
@@ -590,6 +609,22 @@ function assignIds(out: Block[], discarded: Block[]) {
   }
 }
 
+/**
+ * Ab diesem Wochentag (0 = Mo, 5 = Sa) wird die nächste Woche schon mit geplant: Am Wochenende ist von der
+ * laufenden Woche kaum noch etwas übrig, der Plan für Montag soll aber schon stehen (Apple Kalender,
+ * Erinnerungen, „morgen“ im Briefing) – auch wenn niemand in die nächste Woche blättert.
+ */
+export const PLAN_AHEAD_FROM = 5;
+
+/** Wochen, die neu geplant werden: die laufende, am Wochenende auch die nächste, und die angezeigte (ws). */
+export function planWeeks(now: Now, ws?: string): string[] {
+  const cur = weekStartOf(now.date);
+  const out = [cur];
+  if (weekdayOf(now.date) >= PLAN_AHEAD_FROM) out.push(addDays(cur, 7));
+  if (ws && !out.includes(ws)) out.push(ws);
+  return out;
+}
+
 /** Plant die aktuelle und ggf. die angezeigte Woche neu. Vergangene Wochen bleiben unverändert. */
 export function replan(d: Data, weeks: string[], now: Now): Data {
   const cur = weekStartOf(now.date);
@@ -660,10 +695,11 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
     }
   }
 
-  if (ws >= weekStartOf(now.date)) {
+  const current = ws >= weekStartOf(now.date);
+  const missingOf = (g: Goal) => goalMissing(data, g, ws, wb, now);
+  if (current) {
     for (const g of data.goals) {
-      const p = goalProgress(g, wb, effectiveTarget(data, g, ws));
-      const missing = p.target - p.done - p.planned;
+      const missing = missingOf(g);
       if (missing > 0.01)
         issues.push({
           level: 'warn',
@@ -687,11 +723,46 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
 
   if (ws >= weekStartOf(now.date)) issues.push(...placeHints(data, ws, now));
 
-  for (const b of wb)
-    if (b.status === 'missed')
-      issues.push({ level: 'info', text: `Verpasst: „${titleOf(data, b)}“ ${fmtDay(b.date)} ${minToHm(b.start)} – wird, wenn möglich, neu eingeplant.` });
+  // Verpasste Blöcke: eine Zeile je Ziel/Aufgabe (statt je Block), mit dem tatsächlichen Ergebnis des Neuplanens
+  const missed = new Map<string, Block[]>();
+  for (const b of wb) if (b.status === 'missed') missed.set(`${b.source.type}|${b.source.id}`, [...(missed.get(`${b.source.type}|${b.source.id}`) ?? []), b]);
+  for (const bs of missed.values()) {
+    const b0 = bs[0];
+    const src = blockSource(data, b0);
+    const when = bs.slice(0, 3).map(b => `${fmtDay(b.date)} ${minToHm(b.start)}`).join(', ') + (bs.length > 3 ? ` und ${bs.length - 3} weitere` : '');
+    let result = '';
+    if (!current) { /* vergangene Woche: nur auflisten */ } else if (b0.source.type === 'goal') {
+      const g = src as Goal | undefined;
+      // Tägliche Routine: nur am selben Tag nachholbar (vergangene Tage nicht)
+      const lost = g?.kind === 'daily' && bs.some(b => !wb.some(x => x.date === b.date && isOf(x, 'goal', g.id) && counts(x)));
+      result = !g ? '' : lost ? ' – tägliche Routine, vergangene Tage werden nicht nachgeholt.'
+        : missingOf(g) > 0.01 ? ' – nicht mehr alles passt in diese Woche.' : ' – neu eingeplant.';
+    } else {
+      const t = src as Task | undefined;
+      const got = t ? data.blocks.filter(b => isOf(b, b0.source.type, t.id) && counts(b)).reduce((n, b) => n + minutes(b), 0)
+        + (data.history ?? []).reduce((n, w) => n + (w.tasks[t.id] ?? 0), 0) : 0;
+      result = !t ? '' : t.done ? ' – Aufgabe ist erledigt.' : got >= t.minutes ? ' – neu eingeplant.' : ' – nicht vollständig neu eingeplant.';
+    }
+    issues.push({ level: 'info', text: `Verpasst: „${titleOf(data, b0)}“ ${when}${result}` });
+  }
 
   return issues;
+}
+
+/**
+ * Wie viel von einem Ziel in Woche ws (noch) fehlt: Ziel − erledigt − geplant (Stunden bzw. Anzahl).
+ * Tägliche Routinen: nur Tage ab heute zählen (verpasste vergangene Tage lassen sich nicht nachholen und stehen
+ * schon unter „Verpasst“); heute nur, solange das Planungsfenster (dayEnd) nicht vorbei ist.
+ */
+export function goalMissing(data: Data, g: Goal, ws: string, wb: Block[], now: Now): number {
+  if (g.kind === 'daily') {
+    const free = data.settings.freeDays ?? [];
+    return weekDays(ws).filter(d => (d > now.date || (d === now.date && now.min < data.settings.dayEnd))
+      && goalDays(g, free).includes(weekdayOf(d)) && !absenceOn(data, d)
+      && !wb.some(b => b.date === d && isOf(b, 'goal', g.id) && counts(b))).length;
+  }
+  const p = goalProgress(g, wb, effectiveTarget(data, g, ws));
+  return p.target - p.done - p.planned;
 }
 
 /**

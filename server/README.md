@@ -462,6 +462,7 @@ cd server
 npm run e2e                       # baut die App, startet alles, führt test/e2e/e2e.cjs aus, beendet alles
 SHOTS=/tmp/shots npm run e2e      # zusätzlich Screenshots
 E2E_SERVE=1 npm run e2e           # nur starten und laufen lassen (zum Ausprobieren im Browser), Strg+C beendet
+npm run trial                     # Probelauf einer typischen Woche (test/e2e/trial.cjs), Bericht + Screenshots in trial-out/ (siehe docs/probelauf.md)
 ```
 
 Voraussetzung: `npm install` im Hauptordner und in `server/`, Playwright mit Chromium (`require('playwright')`).
