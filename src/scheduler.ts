@@ -590,6 +590,22 @@ function assignIds(out: Block[], discarded: Block[]) {
   }
 }
 
+/**
+ * Ab diesem Wochentag (0 = Mo, 5 = Sa) wird die nächste Woche schon mit geplant: Am Wochenende ist von der
+ * laufenden Woche kaum noch etwas übrig, der Plan für Montag soll aber schon stehen (Apple Kalender,
+ * Erinnerungen, „morgen“ im Briefing) – auch wenn niemand in die nächste Woche blättert.
+ */
+export const PLAN_AHEAD_FROM = 5;
+
+/** Wochen, die neu geplant werden: die laufende, am Wochenende auch die nächste, und die angezeigte (ws). */
+export function planWeeks(now: Now, ws?: string): string[] {
+  const cur = weekStartOf(now.date);
+  const out = [cur];
+  if (weekdayOf(now.date) >= PLAN_AHEAD_FROM) out.push(addDays(cur, 7));
+  if (ws && !out.includes(ws)) out.push(ws);
+  return out;
+}
+
 /** Plant die aktuelle und ggf. die angezeigte Woche neu. Vergangene Wochen bleiben unverändert. */
 export function replan(d: Data, weeks: string[], now: Now): Data {
   const cur = weekStartOf(now.date);

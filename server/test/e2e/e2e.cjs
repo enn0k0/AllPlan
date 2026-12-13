@@ -381,7 +381,8 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
 
   let ext;
   await step('Apple 2) Kalender „Privat“ wählen, externer Termin erscheint (🍎) und die Planung weicht aus', async () => {
-    // Einen geplanten Sport-Block der aktuellen Woche (ab morgen) suchen und genau dort einen Apple-Termin anlegen
+    // Einen geplanten Sport-Block ab morgen suchen und genau dort einen Apple-Termin anlegen (am Wochenende plant die
+    // App die nächste Woche schon mit, siehe planWeeks in src/scheduler.ts – so klappt das an jedem Wochentag)
     const d0 = await localData(A);
     const sport = d0.goals.find(g => g.title === 'Sport');
     const todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
@@ -438,10 +439,13 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     const all = d.external.filter(e => e.title === 'Messe' || e.title === 'Feiertag');
     assert(all.every(e => e.allDay && e.start === 0 && e.end === 1440), `nicht ganztägig: ${JSON.stringify(all)}`);
     assert(JSON.stringify(all.filter(e => e.title === 'Messe').map(e => e.date)) === JSON.stringify([todayStr, plus(todayStr, 1), plus(todayStr, 2)]), 'Messe nicht an 3 Tagen');
-    // Ganztägige Termine blockieren die Planung nicht: an den Messe-Tagen (ab morgen, in dieser Woche) wird weiter geplant
+    // Ganztägige Termine blockieren die Planung nicht: an den Messe-Tagen ab morgen wird weiter geplant (in den Wochen,
+    // die die App gerade plant: laufende Woche, am Wochenende auch die nächste)
     const wsOf = x => { const t = new Date(`${x}T12:00:00Z`); return plus(x, -((t.getUTCDay() + 6) % 7)); };
-    const later = [plus(todayStr, 1), plus(todayStr, 2)].filter(x => wsOf(x) === wsOf(todayStr));
-    if (later.length) assert(d.blocks.some(b => b.status === 'planned' && later.includes(b.date)), `keine Blöcke an ${later.join(', ')}`);
+    const plannedWeeks = new Set(d.blocks.filter(b => b.status === 'planned' && b.date > todayStr).map(b => b.weekStart));
+    const later = [plus(todayStr, 1), plus(todayStr, 2)].filter(x => plannedWeeks.has(wsOf(x)));
+    assert(later.length, 'keine geplante Woche nach heute');
+    assert(d.blocks.some(b => b.status === 'planned' && later.includes(b.date)), `keine Blöcke an ${later.join(', ')}`);
     // Mac: „Heute“ → Wochenansicht, ganztägige Termine in der Kopfzeile des heutigen Tages
     await syncNow(B);
     await closeSheet(B);

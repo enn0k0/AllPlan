@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { analyze, replan } from './scheduler';
+import { analyze, planWeeks, replan } from './scheduler';
 import { loadData, saveData } from './store';
 import { addDays, minToHm, nowInfo, weekStartOf } from './time';
 import { CarouselPages, useCarousel } from './swipe';
@@ -77,7 +77,7 @@ export default function App() {
   const st = data.settings;
   useLayoutEffect(() => applyTheme(st, systemDark), [st, systemDark]);
 
-  const plan = useCallback((d: Data) => { const n = nowInfo(); return replan(archiveOld(d, n.date), [weekStartOf(n.date), ws], n); }, [ws]);
+  const plan = useCallback((d: Data) => { const n = nowInfo(); return replan(archiveOld(d, n.date), planWeeks(n, ws), n); }, [ws]);
   // Nutzeränderungen laufen über `update` und landen im Rückgängig-Verlauf (der Timer unten nicht)
   const { update, undo, canUndo } = useUndo(dataRef, setData, plan);
   // Server-Sync: Serverstände werden ohne Rückgängig-Eintrag übernommen; ein Rückgängig ist eine normale Änderung
