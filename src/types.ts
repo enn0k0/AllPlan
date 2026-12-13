@@ -137,6 +137,20 @@ export interface Task extends CalendarExtras, AppleTarget, PlacePrefs {
   window?: TimeWindow;
 }
 
+/**
+ * Spiegel einer einplanbaren Projektaufgabe im Planer-Dokument (`data.projectTasks`). Projekte selbst liegen auf
+ * dem Server als eigene Zeilen (siehe src/projects/); der Spiegel wird daraus abgeleitet (src/projects/adapter.ts),
+ * damit Planer, Sync und der Server (Titel in Apple Kalender) ohne Zugriff auf die Projekte auskommen.
+ * `id` = ID der Projektaufgabe, `minutes` = Schätzung, `deadline` = Fälligkeit; `done` = nicht (mehr) einplanen.
+ */
+export interface ProjectTask extends Task {
+  projectId: ID;
+  /** Name des Projekts (Momentaufnahme; Titel „Projekt: Aufgabe“). */
+  project: string;
+  /** Farbe des Projekts „#RRGGBB“ (fehlt = Aufgabenfarbe). */
+  color?: string;
+}
+
 export type BlockStatus = 'planned' | 'done' | 'skipped' | 'missed';
 
 /** Vom Assistenten eingeplanter Zeitblock für ein Ziel oder eine Aufgabe. */
@@ -146,7 +160,8 @@ export interface Block extends CalendarExtras {
   date: string;
   start: number;
   end: number;
-  source: { type: 'goal' | 'task'; id: ID };
+  /** 'project' = Projektaufgabe aus `data.projectTasks`. */
+  source: { type: 'goal' | 'task' | 'project'; id: ID };
   status: BlockStatus;
   locked?: boolean;
 }
@@ -271,6 +286,8 @@ export interface Data {
   goals: Goal[];
   tasks: Task[];
   blocks: Block[];
+  /** Einplanbare Projektaufgaben (abgeleitet, siehe ProjectTask). Fehlt = keine. */
+  projectTasks?: ProjectTask[];
   absences: Absence[];
   settings: Settings;
   /** Archivierte Wochen (älter als 8 Wochen), aufsteigend nach weekStart. */

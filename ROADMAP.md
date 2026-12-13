@@ -55,6 +55,17 @@ Geplante Technik: Cloudflare Workers + D1 (für eine Person voraussichtlich kost
   Ruhezeit, Geräteliste; Kanal „Erinnerungen über: Push / Apple-Kalender / beides“
 - ✅ Installierbare App (PWA): Home-Bildschirm, offline, Update-Hinweis
 
+## Phase 2b – Projekte ✅
+- ✅ Server: Projekte und Aufgaben als einzelne Zeilen mit Delta-Abgleich und feldweisem Zusammenführen, API-Tokens,
+  MCP-Server für Claude (inkl. OAuth für claude.ai), Abgleich mit Apple Erinnerungen per Kurzbefehl
+- ✅ App: Bereich „Projekte“ mit Board (Ziehen, am iPhone lange drücken), Liste (Filter/Sortierung/Gruppen) und
+  Galerie; Detailansicht mit Markdown-Notizen, Checkliste, Unteraufgaben, Orten und Verlauf; offline (IndexedDB)
+- ✅ Projektaufgaben mit Dauer werden automatisch eingeplant („Projekt: Aufgabe“, Projektfarbe), Fortschritt aus
+  erledigten Blöcken, Vorschlag „Erledigt“, Wochenziel je Projekt (Anzeige)
+- ✅ Einstellungen → „Zugriffs-Tokens“; Projekte im Backup
+- ⬜ Wochenziel eines Projekts als echtes Stunden-Ziel im Planer (heute nur Anzeige; die Aufgaben selbst werden eingeplant)
+- ⬜ Rückgängig für Projektänderungen (Protokoll ist da: `GET /api/projects/log`)
+
 ## Phase 3 – Erweiterungen ⬜
 Werden als eigene Dokumente auf dem Server gespeichert (getrennt vom Planer: keine Sync-Konflikte, Finanzen separat schützbar).
 - ⬜ Belohnungssystem: Regeln wie „10 h Projekt → Film“, Punktestand, Belohnung einlösen und einplanen (Basis: dauerhafter Verlauf erledigter Stunden)

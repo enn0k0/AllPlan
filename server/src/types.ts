@@ -20,7 +20,8 @@ export interface Block extends CalendarExtras {
   date: string;
   start: number;
   end: number;
-  source: { type: 'goal' | 'task'; id: string };
+  /** 'project' = Projektaufgabe aus `data.projectTasks` (Spiegel, den die App pflegt). */
+  source: { type: 'goal' | 'task' | 'project'; id: string };
   status: 'planned' | 'done' | 'skipped' | 'missed';
   locked?: boolean;
   [k: string]: unknown;
@@ -86,6 +87,11 @@ export interface Data {
   events: Array<Source & Record<string, unknown>>;
   goals: Source[];
   tasks: Source[];
+  /**
+   * Spiegel der einplanbaren Projektaufgaben (die App leitet ihn aus den Projekten ab): `title` = Aufgabe,
+   * `project` = Name des Projekts. Blöcke mit `source.type === 'project'` verweisen darauf.
+   */
+  projectTasks?: Array<Source & { project?: unknown }>;
   places?: Place[];
   blocks: Block[];
   /** defaultAlarms = „Standard-Erinnerung“; remindMin nur in Daten älterer App-Versionen (siehe standardAlarms). */

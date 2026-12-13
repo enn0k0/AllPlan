@@ -47,3 +47,12 @@ export const ChevronLeft = () => (
 export const ChevronRight = () => (
   <Svg size={20}><path d="m9 18 6-6-6-6" /></Svg>
 );
+
+/** Projekte: Board mit drei Spalten */
+export const ProjectsIcon = () => (
+  <Svg>
+    <rect x="3.5" y="4" width="17" height="16" rx="2.5" />
+    <path d="M9.2 4v16M14.8 4v16" />
+    <path d="M5.6 7.5h1.6M11.2 7.5h1.6M16.8 7.5h1.6M5.6 10.5h1.6M11.2 10.5h1.6" />
+  </Svg>
+);

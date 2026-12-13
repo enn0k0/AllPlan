@@ -27,7 +27,11 @@ export function CalendarRow({ name, color, suffix }: { name: string; color?: str
 }
 
 /** Inhalt des Popups beim Antippen eines geplanten Blocks: Status, Zeit (Drehräder), fixieren, Block-Felder („nur dieser Termin“). */
-export function BlockDialog({ data, block, update, onClose }: { data: Data; block: Block; update: Update; onClose: () => void }) {
+export function BlockDialog({ data, block, update, onClose, onOpenItem }: {
+  data: Data; block: Block; update: Update; onClose: () => void;
+  /** Projektaufgabe im Bereich „Projekte“ öffnen (nur bei Blöcken von Projektaufgaben) */
+  onOpenItem?: (projectId: string, itemId: string) => void;
+}) {
   const [draft, setDraft] = useState<CalendarExtras>(() => Object.fromEntries(FIELDS.map(f => [f, block[f]])));
   const dirty = FIELDS.some(f => JSON.stringify(draft[f]) !== JSON.stringify(block[f]));
   const src = sourceOf(data, block);
@@ -55,6 +59,7 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
   if (at.place) eff.location = at.place.address?.trim() ? `${at.place.name} · ${at.place.address.trim()}` : at.place.name;
   const cal = assignedCalendar(data, src?.appleCalendar);
   const color = itemColor(data, { kind: 'block', b: block });
+  const proj = block.source.type === 'project' ? data.projectTasks?.find(t => t.id === block.source.id) : undefined;
 
   return (
     <div className="pop-body">
@@ -64,7 +69,7 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
         <TimeRow span={{ start: block.start, end: block.end }} editable={movable} open={editing} onToggle={() => setEditing(v => !v)} />
         <MetaRow icon={MetaIcons.status} label="Status">
           <span className={'pm-status s-' + block.status}>{STATUS[block.status]}</span>
-          <span className="pm-sub">{block.source.type === 'goal' ? 'Einheit eines Ziels' : 'Aufgabe'}{block.locked ? ' · 📌 fixiert' : ''}</span>
+          <span className="pm-sub">{block.source.type === 'goal' ? 'Einheit eines Ziels' : block.source.type === 'project' ? `Projektaufgabe${proj ? ` · ${proj.project}` : ''}` : 'Aufgabe'}{block.locked ? ' · 📌 fixiert' : ''}</span>
         </MetaRow>
         {cal && <CalendarRow name={cal.name} color={safeHex(cal.color)} />}
         <ExtrasRows x={eff} />
@@ -86,6 +91,7 @@ export function BlockDialog({ data, block, update, onClose }: { data: Data; bloc
           {planned && <button onClick={() => set({ locked: !block.locked })} title="Fixierte Blöcke werden nicht umgeplant">{block.locked ? 'Lösen' : '📌 Fixieren'}</button>}
           {block.status !== 'planned' && block.status !== 'missed' && <button onClick={() => set({ status: 'planned' })}>Zurücksetzen</button>}
           {block.status === 'skipped' && <button className="danger" onClick={() => { update(d => ({ ...d, blocks: d.blocks.filter(x => x.id !== block.id) })); onClose(); }}>Entfernen</button>}
+          {proj && onOpenItem && <button onClick={() => { onOpenItem(proj.projectId, proj.id); onClose(); }}>▤ Aufgabe öffnen</button>}
         </div>
       )}
       <BlockExtrasForm value={draft} inherited={inherited} onChange={p => setDraft(x => ({ ...x, ...p }))} />

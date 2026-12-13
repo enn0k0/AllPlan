@@ -14,6 +14,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 
 - [Funktionen](#de-funktionen)
 - [Orte & Zeitfenster](#de-orte)
+- [Projekte](#de-projekte)
 - [Was du brauchst](#de-voraussetzungen)
 - [Teil A: App kopieren und online stellen](#de-teil-a)
 - [Teil B: Eigenen Sync-Server einrichten](#de-teil-b)
@@ -34,6 +35,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 
 - [Features](#en-features)
 - [Places & time windows](#en-places)
+- [Projects](#en-projects)
 - [What you need](#en-requirements)
 - [Part A: Copy the app and put it online](#en-part-a)
 - [Part B: Set up your own sync server](#en-part-b)
@@ -88,8 +90,9 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
   Morgen-Briefing, Wochenbilanz (Teil E).
 - Daten liegen lokal im Browser; Backup per JSON-Export/-Import (Zahnrad → „Backup exportieren“).
 - Optional: **Sync** zwischen Geräten und **Apple Kalender** in beide Richtungen (eigener Server, siehe Teil B/C).
-- Optional (eigener Server): **Projekte** als Kanban-Boards, bearbeitbar auch von **Claude** ([MCP](#de-mcp)) und
-  abgeglichen mit **Apple Erinnerungen** ([Kurzbefehl](#de-erinnerungen)).
+- **Projekte** ([unten](#de-projekte)) als Board, Liste oder Galerie – Aufgaben mit Dauer plant der Assistent
+  automatisch in den Kalender. Mit eigenem Server abgeglichen zwischen Geräten, bearbeitbar auch von **Claude**
+  ([MCP](#de-mcp)) und abgeglichen mit **Apple Erinnerungen** ([Kurzbefehl](#de-erinnerungen)).
 
 [↑ nach oben](#top)
 
@@ -114,6 +117,35 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
   geplant“ und „kein passendes Zeitfenster mehr“.
 - **Apple Kalender:** Zeitfenster selbst werden nur übertragen, wenn du es einschaltest (Zahnrad → Apple Kalender →
   „Zeitfenster an Orten auch nach Apple übertragen“, je Ort änderbar); dann als „frei“, sie blockieren dort nichts.
+
+[↑ nach oben](#top)
+
+---
+
+<a id="de-projekte"></a>
+
+## Projekte
+Ein einfacher Projektmanager (wie Trello/Notion) – und er **füttert den Planer**: Projektaufgaben mit Dauer landen
+als Blöcke im Kalender.
+
+- **Öffnen:** Symbol mit den drei Spalten oben rechts (neben „Verwalten“). Projekt anlegen (Name eingeben →
+  „Anlegen“), über **⚙︎** im Projekt: Name, Farbe, Spalten (umbenennen, ↑/↓, löschen, neue Spalte, genau eine
+  „erledigt“-Spalte), **Wochenziel** in Stunden, **Erinnerungsliste** (Apple Erinnerungen), Archivieren/Löschen.
+- **Ansichten:** **Board** (Karten ziehen; am iPhone **lange drücken**, dann ziehen – normales Wischen scrollt),
+  **Liste** (suchen, nach Spalte/Tag/Fälligkeit filtern, sortieren, nach Status oder Priorität gruppieren) und
+  **Galerie**. Karte antippen öffnet die Details: Status, Priorität, fällig (+ Uhrzeit), **Dauer**, „nicht einplanen“,
+  Tags, Notizen (Markdown: `**fett**`, `*kursiv*`, Listen, Links), Checkliste, Orte, Unteraufgaben, Verlauf.
+- **Kalender:** Jede offene Aufgabe mit **Dauer** wird wie eine Aufgabe eingeplant – bis zur Fälligkeit, in Blöcken
+  bis 2 h, mit ihren Orten; erledigte Blöcke zählen ab („1 h von 3 h erledigt“). Blöcke heißen „Projekt: Aufgabe“
+  (auch in Apple Kalender) und tragen die Projektfarbe; im Popup führt **„Aufgabe öffnen“** zur Karte. Ist die
+  geschätzte Zeit erledigt, schlägt der Assistent **„Erledigt“** vor. Ohne Dauer: Hinweis „Dauer schätzen, um
+  einzuplanen“. Hat eine Aufgabe Unteraufgaben mit Dauer, werden diese eingeplant und oben die Summe gezeigt.
+  Das **Wochenziel** eines Projekts zeigt, wie viel Zeit diese Woche in seinen Blöcken erledigt/geplant ist.
+- **Offline & Sync:** Projekte liegen auf dem Gerät (IndexedDB) und gehen auch ohne Anmeldung. Angemeldet werden
+  Änderungen einzeln abgeglichen (gleichzeitige Änderungen auf mehreren Geräten oder durch Claude werden je Feld
+  zusammengeführt); beim ersten Anmelden wird alles Lokale hochgeladen. Das Backup (Einstellungen → „Backup
+  exportieren“) enthält die Projekte.
+- **Zugriffs-Tokens** für Claude und den Erinnerungen-Kurzbefehl: Einstellungen → „Zugriffs-Tokens“ → „Neues Token“.
 
 [↑ nach oben](#top)
 
@@ -633,8 +665,9 @@ through the setup step by step – no terminal needed, everything happens in the
   briefing, weekly summary (Part E).
 - Data is stored locally in the browser; backup via JSON export/import (gear icon → „Backup exportieren“).
 - Optional: **sync** between devices and two-way **Apple Calendar** integration (your own server, see Parts B/C).
-- Optional (your own server): **projects** as Kanban boards, editable by **Claude** too ([MCP](#en-mcp)) and synced
-  with **Apple Reminders** ([Shortcut](#en-reminders)).
+- **Projects** ([below](#en-projects)) as board, list or gallery – the assistant schedules tasks with a duration into
+  the calendar automatically. With your own server they sync between devices, can be edited by **Claude**
+  ([MCP](#en-mcp)) and synced with **Apple Reminders** ([Shortcut](#en-reminders)).
 
 [↑ back to top](#top)
 
@@ -659,6 +692,35 @@ through the setup step by step – no terminal needed, everything happens in the
   and “no matching window left”.
 - **Apple Calendar:** the windows themselves are only transferred if you enable it (gear → Apple Kalender →
   „Zeitfenster an Orten auch nach Apple übertragen“, can be overridden per place); they are then marked as free.
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-projects"></a>
+
+## Projects
+A simple project manager (like Trello/Notion) – and it **feeds the planner**: project tasks with a duration end up
+as blocks in the calendar.
+
+- **Open:** the icon with three columns at the top right (next to „Verwalten“). Create a project (type a name →
+  „Anlegen“); **⚙︎** inside a project: name, colour, columns (rename, ↑/↓, delete, add, exactly one „erledigt“ (done)
+  column), **weekly goal** in hours, **„Erinnerungsliste“** (Apple Reminders list), archive/delete.
+- **Views:** **Board** (drag cards; on the iPhone **long-press**, then drag – a normal swipe scrolls), **List**
+  („Liste“: search, filter by column/tag/due date, sort, group by status or priority) and **Gallery** („Galerie“).
+  Tapping a card opens its details: status, priority, due date (+ time), **duration** („Dauer“), „nicht einplanen“
+  (don't schedule), tags, notes (Markdown: `**bold**`, `*italic*`, lists, links), checklist, places, subtasks, history.
+- **Calendar:** every open task with a **duration** is scheduled like a task – before its due date, in blocks of up
+  to 2 h, honouring its places; done blocks are subtracted („1 h von 3 h erledigt“). Blocks are titled
+  “Project: Task” (in Apple Calendar too) and use the project colour; **„Aufgabe öffnen“** in the popup jumps to the
+  card. Once the estimated time is done, the assistant suggests **„Erledigt“** (done). Without a duration you see
+  „Dauer schätzen, um einzuplanen“ (estimate a duration to schedule). If a task has subtasks with durations, those
+  are scheduled and the parent shows the sum. A project's **weekly goal** shows the time done/planned in its blocks
+  this week.
+- **Offline & sync:** projects are stored on the device (IndexedDB) and work without signing in. When signed in,
+  changes are synced one by one (simultaneous edits on several devices or by Claude are merged per field); on the
+  first sign-in everything local is uploaded. The backup (settings → „Backup exportieren“) includes the projects.
+- **Access tokens** for Claude and the Reminders shortcut: settings → „Zugriffs-Tokens“ → „Neues Token“.
 
 [↑ back to top](#top)
 

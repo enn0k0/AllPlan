@@ -25,7 +25,11 @@ import { useUndo } from './undo';
 import { AccountPanel, SyncBadge, usePlannerSync, useSyncState } from './Account';
 import { assignableCalendars } from './appleCalendars';
 import { Sheet } from './Sheet';
-import { GearIcon, ManageIcon, PlusIcon, UndoIcon } from './icons';
+import { GearIcon, ManageIcon, PlusIcon, ProjectsIcon, UndoIcon } from './icons';
+import { useProjects } from './projects/useProjects';
+import { ProjectsSheet, ProjectSuggestions, ProjectsTarget } from './projects/ProjectsUI';
+import { TokensPanel } from './projects/TokensPanel';
+import { syncMirror } from './projects/adapter';
 import { isAtToday, nextFullHour, todayTarget } from './today';
 import { H } from './DayColumn';
 import { Popup } from './Popup';
@@ -37,7 +41,7 @@ import { readLocalPush, refreshSubscription } from './push';
 type Tab = 'assistant' | 'goals' | 'tasks' | 'events' | 'places' | 'absences';
 const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['tasks', 'Aufgaben'], ['events', 'Termine'], ['places', 'Orte'], ['absences', 'Urlaub']];
 /** Geöffnetes Sheet: Verwalten (mit Reiter) oder Einstellungen */
-type Open = { kind: 'manage'; tab: Tab; editEvent?: string } | { kind: 'settings' } | null;
+type Open = { kind: 'manage'; tab: Tab; editEvent?: string } | { kind: 'settings' } | { kind: 'projects' } | null;
 
 const notifySupport = () => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
 
@@ -78,6 +82,20 @@ export default function App() {
   const { update, undo, canUndo } = useUndo(dataRef, setData, plan);
   // Server-Sync: Serverstände werden ohne Rückgängig-Eintrag übernommen; ein Rückgängig ist eine normale Änderung
   const sync = usePlannerSync(data, dataRef, setData, plan);
+  // Projekte (eigener Delta-Abgleich, Offline-Kopie in IndexedDB) und ihr Spiegel im Planer (data.projectTasks):
+  // einplanbare Projektaufgaben werden wie Aufgaben eingeplant (siehe projects/adapter.ts). Erst wenn der
+  // Projektstand vollständig ist (ready), sonst gingen Blöcke noch unbekannter Aufgaben verloren.
+  const { store: projects, snap: psnap } = useProjects(sync);
+  useEffect(() => {
+    if (!psnap.ready) return;
+    setData(d => { const m = syncMirror(d, psnap.projects, psnap.items); return m === d ? d : plan(m); });
+  }, [psnap, data.blocks, plan]);
+  const [pTarget, setPTarget] = useState<ProjectsTarget | null>(null);
+  const pSeq = useRef(0);
+  const openProjects = useCallback((t: { projectId?: string; itemId?: string } = {}) => {
+    setPTarget({ ...t, seq: ++pSeq.current });
+    setSheet({ kind: 'projects' });
+  }, []);
   // Handy quer: Wochenansicht statt Tagesansicht (zurück im Hochformat wieder derselbe Tag)
   const landscape = useMedia(PHONE_LANDSCAPE);
   const shown: CalView = landscape && view === 'day' ? 'week' : view;
@@ -212,6 +230,7 @@ export default function App() {
         <div className="actions">
           <button className="icon-btn" aria-label="Neuer Eintrag" title="Neuer Eintrag"
             onClick={() => { const start = nextFullHour(nowInfo().min); setCreate({ date: day, start, end: start + 60 }); }}><PlusIcon /></button>
+          <button className="icon-btn" aria-label="Projekte" title="Projekte (Board, Liste, Galerie)" onClick={() => openProjects()}><ProjectsIcon /></button>
           <button className={'icon-btn' + (warn ? ' has-dot' : '')} aria-label={warn ? 'Verwalten (Hinweise vorhanden)' : 'Verwalten'}
             title="Ziele, Aufgaben, Termine, Orte, Urlaub, Hinweise" onClick={() => openManage(warn ? 'assistant' : lastTab.current)}>
             <ManageIcon />{warn && <span className="dot" aria-hidden />}
@@ -252,7 +271,8 @@ export default function App() {
         }>
           {sheet.tab === 'assistant' && (
             <Assistant data={data} ws={ws} now={now} issues={issues} update={update} notify={notify}
-              onNotify={() => Notification.requestPermission().then(setNotify)} />
+              onNotify={() => Notification.requestPermission().then(setNotify)}
+              extra={<ProjectSuggestions store={projects} snap={psnap} data={data} onOpen={openProjects} />} />
           )}
           {sheet.tab === 'goals' && <GoalsPanel data={data} update={update} appleCals={appleCals} />}
           {sheet.tab === 'tasks' && <TasksPanel data={data} update={update} appleCals={appleCals} />}
@@ -264,14 +284,19 @@ export default function App() {
       {sheet?.kind === 'settings' && (
         <Sheet title="Einstellungen" onClose={closeSheet}>
           <AccountPanel client={sync} data={data} update={update} />
+          <TokensPanel client={sync} />
           <NotificationsPanel data={data} update={update} client={sync} />
-          <SettingsPanel data={data} update={update} />
+          <SettingsPanel data={data} update={update} projects={projects} />
         </Sheet>
+      )}
+      {sheet?.kind === 'projects' && (
+        <ProjectsSheet store={projects} snap={psnap} data={data} today={now.date} loggedIn={loggedIn} target={pTarget} onClose={closeSheet} />
       )}
 
       {(block || ev || ext) && (
         <Popup onClose={() => setSel(null)} anchor={anchor} label={block ? 'Block' : ext ? 'Apple-Termin' : 'Termin'}>
-            {block && <BlockDialog key={block.id} data={data} block={block} update={update} onClose={() => setSel(null)} />}
+            {block && <BlockDialog key={block.id} data={data} block={block} update={update} onClose={() => setSel(null)}
+              onOpenItem={(projectId, itemId) => openProjects({ projectId, itemId })} />}
             {ext && <ExternalDialog ev={ext} data={data} onClose={() => setSel(null)} />}
             {ev && sel?.kind === 'event' && (
               <EventDialog key={`${ev.id}|${sel.date}`} data={data} ev={ev} date={sel.date} update={update}

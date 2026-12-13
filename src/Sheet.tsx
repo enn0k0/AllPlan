@@ -11,13 +11,15 @@ interface Props {
   children: ReactNode;
   /** Zusatz unter dem Titel (z. B. Reiter) */
   head?: ReactNode;
+  /** Zusätzliche Klasse am Sheet (z. B. breiter für Projekte) */
+  className?: string;
 }
 
 /**
  * Sheet für Einstellungen und Verwaltung: auf dem Handy bildschirmfüllend, am Desktop als Seitenleiste rechts.
  * Schließt über das X, Escape und Tippen auf den abgedunkelten Hintergrund.
  */
-export function Sheet({ title, onClose: close, children, head }: Props) {
+export function Sheet({ title, onClose: close, children, head, className }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   // Schließen: erst hinausgleiten (Handy nach unten, Desktop nach rechts), dann wirklich schließen
   const [closing, setClosing] = useState(false);
@@ -32,8 +34,8 @@ export function Sheet({ title, onClose: close, children, head }: Props) {
   }, [closing, close]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      // Escape gehört zuerst einem Dialog, der über dem Sheet liegt
-      if (e.key === 'Escape' && !document.querySelector('.overlay')) onClose();
+      // Escape gehört zuerst einem Dialog, der über dem Sheet liegt (er setzt ggf. defaultPrevented)
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.overlay')) onClose();
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
@@ -42,7 +44,7 @@ export function Sheet({ title, onClose: close, children, head }: Props) {
 
   return (
     <div className={'msheet-backdrop' + (closing ? ' closing' : '')} onClick={onClose}>
-      <div ref={panel} className="msheet" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onClick={e => e.stopPropagation()}>
+      <div ref={panel} className={'msheet' + (className ? ` ${className}` : '')} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onClick={e => e.stopPropagation()}>
         <div className="msheet-head">
           <h2>{title}</h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Schließen" title="Schließen (Esc)"><CloseIcon /></button>

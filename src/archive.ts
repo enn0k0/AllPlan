@@ -27,7 +27,7 @@ export function summarizeWeek(data: Data, ws: string): WeekSummary {
   }
   const tasks: WeekSummary['tasks'] = {};
   for (const b of wb)
-    if (b.source.type === 'task' && b.status === 'done') tasks[b.source.id] = (tasks[b.source.id] ?? 0) + b.end - b.start;
+    if ((b.source.type === 'task' || b.source.type === 'project') && b.status === 'done') tasks[b.source.id] = (tasks[b.source.id] ?? 0) + b.end - b.start;
   const counted = wb.filter(b => b.status === 'done').map(b => b.id).sort();
   return { weekStart: ws, goals, tasks, ...(counted.length ? { counted } : {}) };
 }

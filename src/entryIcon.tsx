@@ -4,7 +4,7 @@ import { Block, ExternalEvent, FixedEvent } from './types';
  * Kleine Typ-Symbole für Kalendereinträge (Woche, Tag, Monat, Jahr …). Alle Einträge sehen gleich aus und
  * unterscheiden sich nur in der Farbe; das Symbol vor dem Titel zeigt die Art.
  */
-export type EntryIconKind = 'series' | 'goal' | 'task' | 'task-done' | 'apple';
+export type EntryIconKind = 'series' | 'goal' | 'task' | 'task-done' | 'project' | 'apple';
 
 export interface EntryIconInfo {
   kind: EntryIconKind;
@@ -18,6 +18,7 @@ export const ENTRY_ICONS: Record<EntryIconKind, EntryIconInfo> = {
   goal: { kind: 'goal', glyph: '◎', label: 'Ziel' },
   task: { kind: 'task', glyph: '☐', label: 'Aufgabe' },
   'task-done': { kind: 'task-done', glyph: '☑', label: 'Aufgabe erledigt' },
+  project: { kind: 'project', glyph: '▤', label: 'Projektaufgabe' },
   apple: { kind: 'apple', glyph: '🍎', label: 'Apple Kalender' },
 };
 
@@ -41,6 +42,7 @@ export function entryIcons(e: EntryLike, opts: EntryIconOptions = {}): EntryIcon
       return e.ev.date || !e.ev.weekdays?.length ? [] : [ENTRY_ICONS.series];
     case 'block':
       if (e.b.source.type === 'goal') return [ENTRY_ICONS.goal];
+      if (e.b.source.type === 'project' && e.b.status !== 'done') return [ENTRY_ICONS.project];
       return [e.b.status === 'done' ? ENTRY_ICONS['task-done'] : ENTRY_ICONS.task];
     case 'external': {
       const out: EntryIconInfo[] = [];

@@ -93,7 +93,8 @@ function layout(items: Item[]) {
 }
 
 export const colorOf = (data: Data, b: Block) => {
-  const c = b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color : undefined;
+  const c = b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color
+    : b.source.type === 'project' ? safeHex(data.projectTasks?.find(t => t.id === b.source.id)?.color) : undefined;
   // Ziel-Farbe ggf. auf das aktive Farbprofil abgebildet (Einstellung „Eintragsfarben an Profil anpassen“)
   return c ? displayColor(data.settings, c) : TASK_COLOR;
 };

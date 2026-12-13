@@ -26,6 +26,11 @@ export function greeting(min: number) {
   return 'Guten Abend';
 }
 
+const projectColor = (data: Data, id: string) => {
+  const c = data.projectTasks?.find(t => t.id === id)?.color;
+  return c && /^#[0-9a-fA-F]{6}$/.test(c) ? c : 'var(--task)';
+};
+
 export function buildBriefing(data: Data, now: Now, issues: Issue[]): Briefing {
   const events = activeEvents(data, now.date);
   const blocks = data.blocks.filter(b => b.date === now.date && b.status === 'planned');
@@ -33,7 +38,8 @@ export function buildBriefing(data: Data, now: Now, issues: Issue[]): Briefing {
     ...events.map(e => ({ key: e.id, kind: 'event' as const, title: e.title, start: e.start, end: e.end, color: e.ext?.color ?? 'var(--event)' })),
     ...blocks.map(b => ({
       key: b.id, kind: 'block' as const, title: titleOf(data, b), start: b.start, end: b.end,
-      color: b.source.type === 'goal' ? goalColor(data, b.source.id) ?? 'var(--task)' : 'var(--task)',
+      color: b.source.type === 'goal' ? goalColor(data, b.source.id) ?? 'var(--task)'
+        : b.source.type === 'project' ? projectColor(data, b.source.id) : 'var(--task)',
     })),
   ].filter(x => x.end > now.min).sort((a, b) => a.start - b.start);
   const limit = addDays(now.date, 3);

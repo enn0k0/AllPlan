@@ -4,6 +4,7 @@
  * Geräte dieselben Kalender und Farben. Ohne Zuweisung schreibt der Server in den Kalender „AllPlan“.
  */
 import { AppleCalendarInfo, Block, Data, FixedEvent } from './types';
+import { sourceOf } from './extras';
 
 /** Nur echte Hex-Farben gelangen in CSS (Daten kommen vom Server bzw. aus Apple). */
 export const safeHex = (c: unknown): string | undefined => (typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c : undefined);
@@ -25,7 +26,7 @@ export const calendarColor = (data: Pick<Data, 'appleCalendars'>, id: string | u
 
 /** Farbe eines Blocks aus dem Kalender seines Ziels bzw. seiner Aufgabe (undefined = übliche Farbe). */
 export function blockCalendarColor(data: Data, b: Block): string | undefined {
-  const src = b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id) : data.tasks.find(t => t.id === b.source.id);
+  const src = sourceOf(data, b);
   return calendarColor(data, src?.appleCalendar);
 }
 

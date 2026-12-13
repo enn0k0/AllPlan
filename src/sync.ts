@@ -156,6 +156,8 @@ export class SyncClient {
   private state: SyncState;
   /** Serverstände, die beim ersten Verbinden auf die Wahl des Nutzers warten. */
   private pendingData = new Map<string, DocResponse>();
+  /** Weitere Abgleiche, die mit jedem syncNow mitlaufen (z. B. Projekte, siehe projects/store.ts). */
+  private hooks = new Set<() => Promise<void> | void>();
 
   constructor(opts: SyncOptions = {}) {
     this.fetchFn = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
@@ -365,14 +367,23 @@ export class SyncClient {
     }
   }
 
+  /** Zusätzlichen Abgleich anhängen, der bei jedem syncNow (Start, Vordergrund, online, regelmäßig) mitläuft. */
+  addSyncHook(fn: () => Promise<void> | void) {
+    this.hooks.add(fn);
+    return () => { this.hooks.delete(fn); };
+  }
+
   /** Alles abgleichen: Ungespeichertes hochladen, sonst neuen Serverstand abrufen. */
   syncNow(): Promise<void> {
-    return this.enqueue(() => this.guarded(async () => {
+    const docs = this.enqueue(() => this.guarded(async () => {
       for (const name of this.docs.keys()) {
         if (!this.loggedIn) return;
         await this.syncDoc(name);
       }
     })).catch(() => undefined);
+    // Zusatz-Abgleiche laufen unabhängig (eigene Fehlerbehandlung, eigener Status)
+    if (this.loggedIn) for (const h of this.hooks) { try { void Promise.resolve(h()).catch(() => undefined); } catch { /* ignorieren */ } }
+    return docs;
   }
 
   /** Nur hochladen (entprellter Aufruf). */
@@ -531,6 +542,21 @@ export class SyncClient {
     };
   }
 
+  // ------------------------------------------------------------------ Zugriffs-Tokens
+
+  listTokens() {
+    return this.request<TokenList>('GET', '/api/tokens');
+  }
+  createToken(name: string, scopes: TokenScope[]) {
+    return this.request<TokenInfo & { token: string }>('POST', '/api/tokens', { name, scopes });
+  }
+  revokeToken(id: string) {
+    return this.request<{ ok: boolean }>('POST', `/api/tokens/${encodeURIComponent(id)}/revoke`, {});
+  }
+  deleteToken(id: string) {
+    return this.request<{ ok: boolean }>('POST', `/api/tokens/${encodeURIComponent(id)}/delete`, {});
+  }
+
   // ------------------------------------------------------------------ Apple Kalender
 
   appleStatus() {
@@ -627,4 +653,28 @@ export function appleSummaryText(r: AppleSummary): { err: boolean; text: string 
   // Kalender, die das Schreiben abgelehnt haben (403): Hinweis aus der Zusammenfassung des Servers anzeigen
   const denied = Array.isArray(r.warnings) ? (r.warnings as unknown[]).filter((w): w is string => typeof w === 'string' && w.includes('(403)')) : [];
   return { err: false, text: `Abgleich fertig${parts.length ? `: ${parts.join(', ')}` : ''}.${more}${denied.length ? ` ${[...new Set(denied)].join(' ')}` : ''}` };
+}
+
+// ------------------------------------------------------------------------------------------- Tokens
+
+export type TokenScope = 'projects:read' | 'projects:write' | 'reminders';
+
+export interface TokenInfo {
+  id: string;
+  name: string;
+  kind: 'api' | 'oauth';
+  scopes: TokenScope[];
+  prefix: string;
+  clientId?: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  expiresAt: string | null;
+}
+
+export interface TokenList {
+  tokens: TokenInfo[];
+  scopes?: string[];
+  mcpUrl?: string;
+  remindersUrl?: string;
 }

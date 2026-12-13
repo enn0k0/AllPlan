@@ -1,4 +1,4 @@
-import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, ID, PlacePrefs, Task, WINDOWS } from './types';
+import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, ID, PlacePrefs, ProjectTask, Task, WINDOWS } from './types';
 import { isWindow, placeById, prefsOf } from './places';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
 import { segmentOn } from './multiday';
@@ -11,7 +11,27 @@ export const PREFERRED_MIN = 60;
 export const weekDays = (ws: string) => Array.from({ length: 7 }, (_, i) => addDays(ws, i));
 const minutes = (b: Block) => b.end - b.start;
 const counts = (b: Block) => b.status === 'done' || b.status === 'planned';
-const isOf = (b: Block, type: 'goal' | 'task', id: string) => b.source.type === type && b.source.id === id;
+type SrcType = Block['source']['type'];
+const isOf = (b: Block, type: SrcType, id: string) => b.source.type === type && b.source.id === id;
+
+/**
+ * Alles, was wie eine Aufgabe eingeplant wird: eigene Aufgaben (`data.tasks`) und der Spiegel einplanbarer
+ * Projektaufgaben (`data.projectTasks`, siehe src/projects/adapter.ts). Blöcke verweisen mit `source.type`
+ * 'task' bzw. 'project' darauf; die Regeln sind dieselben.
+ */
+export function plannable(d: Pick<Data, 'tasks' | 'projectTasks'>): { t: Task; type: 'task' | 'project' }[] {
+  return [
+    ...d.tasks.map(t => ({ t, type: 'task' as const })),
+    ...(Array.isArray(d.projectTasks) ? d.projectTasks : []).map(t => ({ t: t as Task, type: 'project' as const })),
+  ];
+}
+
+/** Quelle eines Blocks (Ziel, Aufgabe oder Projektaufgabe). */
+export function blockSource(d: Data, b: Block): Goal | Task | ProjectTask | undefined {
+  if (b.source.type === 'goal') return d.goals.find(g => g.id === b.source.id);
+  if (b.source.type === 'project') return d.projectTasks?.find(t => t.id === b.source.id);
+  return d.tasks.find(t => t.id === b.source.id);
+}
 
 /** Wöchentlicher Termin mit Ausnahmen: abgesagte Vorkommen fallen weg, Overrides ändern die Uhrzeit (Kopie, gleiche id). */
 function occurrence(e: FixedEvent, date: string): FixedEvent {
@@ -152,12 +172,13 @@ export function subtract(ivs: Iv[], s: number, e: number): Iv[] {
   return out;
 }
 
-const sourceExists = (d: Data, b: Block) =>
-  b.source.type === 'goal' ? d.goals.some(g => g.id === b.source.id) : d.tasks.some(t => t.id === b.source.id);
+const sourceExists = (d: Data, b: Block) => !!blockSource(d, b);
 
+/** Titel eines Blocks; Projektaufgaben als „Projekt: Aufgabe“ (wie in Apple Kalender, siehe server/src/ics/generate.ts). */
 export function titleOf(d: Data, b: Block) {
-  const src = b.source.type === 'goal' ? d.goals.find(g => g.id === b.source.id) : d.tasks.find(t => t.id === b.source.id);
-  return src?.title ?? '(gelöscht)';
+  const src = blockSource(d, b);
+  if (!src) return '(gelöscht)';
+  return b.source.type === 'project' && (src as ProjectTask).project ? `${(src as ProjectTask).project}: ${src.title}` : src.title;
 }
 
 /**
@@ -165,7 +186,7 @@ export function titleOf(d: Data, b: Block) {
  * vergangene geplante Blöcke werden als „verpasst“ markiert, alles andere wird in freie Zeit gelegt.
  */
 export function planWeek(data: Data, ws: string, now: Now): Block[] {
-  const { goals, tasks, settings: st } = data;
+  const { goals, settings: st } = data;
   const freeDays = st.freeDays ?? [];
   const days = weekDays(ws);
   const buf = st.buffer;
@@ -249,7 +270,7 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   const put = (d: string, start: number, dur: number, source: Block['source']) => {
     free[d] = subtract(free[d], start - buf, start + dur + buf);
     load[d] += dur;
-    if (source.type === 'task') placedNew[source.id] = (placedNew[source.id] ?? 0) + dur;
+    if (source.type !== 'goal') placedNew[source.id] = (placedNew[source.id] ?? 0) + dur;
     out.push({ id: '', weekStart: ws, date: d, start, end: start + dur, source, status: 'planned' }); // id: siehe assignIds
 
   };
@@ -257,18 +278,18 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
 
   // --- Aufgaben ---
   const weekEnd = days[6];
-  const jobs = tasks
-    .filter(t => !t.done)
-    .map(t => {
+  const jobs = plannable(data)
+    .filter(({ t }) => !t.done)
+    .map(({ t, type }) => {
       let used = 0;
       for (const b of data.blocks) {
-        if (!isOf(b, 'task', t.id)) continue;
+        if (!isOf(b, type, t.id)) continue;
         if (b.status === 'done') used += minutes(b);
         else if (b.status === 'planned' && b.weekStart < ws && !past(b.date, b.end)) used += minutes(b);
       }
-      for (const b of kept) if (isOf(b, 'task', t.id) && b.status === 'planned') used += minutes(b);
+      for (const b of kept) if (isOf(b, type, t.id) && b.status === 'planned') used += minutes(b);
       for (const w of data.history ?? []) used += w.tasks[t.id] ?? 0; // archivierte Wochen
-      return { t, rest: Math.max(0, t.minutes - used) };
+      return { t, type, rest: Math.max(0, t.minutes - used) };
     })
     .filter(j => j.rest > 0)
     .sort((a, b) => (a.t.deadline ?? '9999').localeCompare(b.t.deadline ?? '9999') || a.t.priority - b.t.priority);
@@ -293,10 +314,10 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     return sizes;
   };
 
-  const placeTask = ({ t, rest: total }: { t: Task; rest: number }) => {
+  const placeTask = ({ t, type, rest: total }: { t: Task; type: 'task' | 'project'; rest: number }) => {
     const rest = total - (placedNew[t.id] ?? 0);
     if (rest <= 0) return;
-    const src: Block['source'] = { type: 'task', id: t.id };
+    const src: Block['source'] = { type, id: t.id };
     const sizes = taskChunks(t, rest);
     const overdue = !!t.deadline && t.deadline < now.date;
     if (overdue) {
@@ -312,7 +333,7 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     const win = WINDOWS[t.window ?? 'any'];
     const wins = win ? [win, null] : [null];
     const spread = t.spread !== false;
-    const cnt = (d: string) => out.filter(b => b.date === d && isOf(b, 'task', t.id) && counts(b)).length;
+    const cnt = (d: string) => out.filter(b => b.date === d && isOf(b, type, t.id) && counts(b)).length;
 
     /** Plant alle Blöcke auf den Tagen cs; liefert die gelegten Minuten. */
     const run = (cs: string[]) => {
@@ -651,16 +672,17 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
     }
   }
 
-  for (const t of data.tasks) {
+  for (const { t, type } of plannable(data)) {
     if (t.done || !t.deadline) continue;
     const got = data.blocks
-      .filter(b => isOf(b, 'task', t.id) && counts(b) && b.date <= t.deadline!)
+      .filter(b => isOf(b, type, t.id) && counts(b) && b.date <= t.deadline!)
       .reduce((s, b) => s + minutes(b), 0)
       + (data.history ?? []).filter(w => w.weekStart <= t.deadline!).reduce((s, w) => s + (w.tasks[t.id] ?? 0), 0);
     if (got >= t.minutes) continue;
-    if (t.deadline < now.date) issues.push({ level: 'error', text: `Aufgabe „${t.title}“ ist überfällig (Deadline ${fmtDay(t.deadline)}).` });
+    const name = type === 'project' ? `Projektaufgabe „${(t as ProjectTask).project}: ${t.title}“` : `Aufgabe „${t.title}“`;
+    if (t.deadline < now.date) issues.push({ level: 'error', text: `${name} ist überfällig (Deadline ${fmtDay(t.deadline)}).` });
     else if (t.deadline <= addDays(ws, 6))
-      issues.push({ level: 'error', text: `Aufgabe „${t.title}“ passt nicht vollständig vor die Deadline (${fmtDay(t.deadline)}).` });
+      issues.push({ level: 'error', text: `${name} passt nicht vollständig vor die Deadline (${fmtDay(t.deadline)}).` });
   }
 
   if (ws >= weekStartOf(now.date)) issues.push(...placeHints(data, ws, now));
@@ -710,9 +732,9 @@ export function placeHints(data: Data, ws: string, now: Now): Issue[] {
         : `📍 ${p.name}: diese Woche noch ${fmtDuration(week)} frei in Zeitfenstern.`;
     out.push({ level: 'info', text });
   }
-  const items: { kind: 'goal' | 'task'; x: Goal | Task }[] = [
+  const items: { kind: SrcType; x: Goal | Task }[] = [
     ...data.goals.map(x => ({ kind: 'goal' as const, x })),
-    ...data.tasks.filter(t => !t.done).map(x => ({ kind: 'task' as const, x })),
+    ...plannable(data).filter(({ t }) => !t.done).map(({ t, type }) => ({ kind: type, x: t })),
   ];
   for (const { kind, x } of items) {
     const { preferred } = prefsOf(data, x);

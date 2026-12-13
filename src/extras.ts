@@ -12,9 +12,11 @@ export const alarmLabel = (m: number) =>
 export const alarmsText = (a: number[] | undefined) =>
   a === undefined ? 'Standard' : a.length ? [...a].sort((x, y) => x - y).map(alarmLabel).join(', ') : 'keine';
 
-/** Ziel bzw. Aufgabe eines Blocks. */
+/** Ziel, Aufgabe bzw. Projektaufgabe eines Blocks. */
 export const sourceOf = (data: Data, b: Block): Goal | Task | undefined =>
-  b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id) : data.tasks.find(t => t.id === b.source.id);
+  b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)
+    : b.source.type === 'project' ? data.projectTasks?.find(t => t.id === b.source.id)
+      : data.tasks.find(t => t.id === b.source.id);
 
 /**
  * Wirksame Zusatzfelder eines Blocks (Regeln wie im Server-Vertrag): Block-Feld vor Feld der Quelle, auch wenn es leer

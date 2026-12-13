@@ -115,6 +115,7 @@ export function normalize(d: Partial<Data>): Data {
     ...e, ...d, version: CURRENT_VERSION, settings,
     events: arr(d.events), places: normalizePlaces(d.places), goals: arr(d.goals), tasks: arr(d.tasks), blocks: arr(d.blocks),
     absences: arr(d.absences), history: arr(d.history), external: arr(d.external),
+    ...(d.projectTasks !== undefined ? { projectTasks: arr<NonNullable<Data['projectTasks']>[number]>(d.projectTasks) } : {}),
   };
 }
 

@@ -7,7 +7,7 @@
  */
 import type { Block, Data, Source } from '../types';
 import { addDays, parseIso, todayIn, wallToUtc, weekdayOf, weekStartOf } from '../time';
-import { blockAlarms, eventAlarms, reminderChannel, sourceOf } from '../ics/generate';
+import { blockAlarms, eventAlarms, reminderChannel, sourceOf, sourceTitle } from '../ics/generate';
 import { eventOccurrences, isWritableBlock } from '../apple/plan';
 
 export type PushKind = 'reminder' | 'missed' | 'briefing' | 'weekly' | 'test';
@@ -117,7 +117,7 @@ function eventsOn(data: Data, occs: Occ[], date: string): Occ[] {
 const plannedOn = (data: Data, date: string) =>
   (Array.isArray(data.blocks) ? data.blocks : []).filter(b => isWritableBlock(b) && b.date === date && b.status === 'planned');
 
-const blockTitle = (data: Data, b: Block) => title(sourceOf(data, b)?.title, '(gelöscht)');
+const blockTitle = (data: Data, b: Block) => title(sourceOf(data, b) ? sourceTitle(data, b) : undefined, '(gelöscht)');
 
 function plural(n: number, one: string, many: string) { return `${n} ${n === 1 ? one : many}`; }
 

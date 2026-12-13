@@ -604,6 +604,24 @@ Für die Sortierung reicht ein Zahlenwert zwischen den Nachbarn (z. B. Mittelwer
 `source`: `app` | `claude` | `shortcut`; `actor`: ID des Tokens (bei Claude/Kurzbefehl). `diff.op`: `create`,
 `update`, `delete`; `fields`: `[alt, neu]` (lange Texte gekürzt). Rückgängig = Batch mit den alten Werten.
 
+### Projektaufgaben im Planer (`data.projectTasks`, Blöcke mit `source.type: "project"`)
+
+Der Server liest für Apple Kalender und Push nur das Planer-Dokument. Damit eingeplante Projektaufgaben dort einen
+Titel haben, pflegt die App einen **Spiegel** der einplanbaren Projektaufgaben im Planer-Dokument:
+
+```json
+"projectTasks": [ { "id": "<Aufgaben-ID>", "projectId": "p1", "project": "Umzug", "title": "Kartons packen",
+                    "minutes": 90, "priority": 2, "done": false, "deadline": "2026-12-20", "color": "#3366ff",
+                    "preferredPlaces": ["…"], "excludedPlaces": ["…"] } ]
+```
+
+Blöcke verweisen mit `source: { "type": "project", "id": "<Aufgaben-ID>" }` darauf. Titel in Apple Kalender und
+Push: `„<project>: <title>“` (`sourceTitle()` in `src/ics/generate.ts`); fehlt der Eintrag → „(gelöscht)“.
+Der Spiegel wird nur von der App geschrieben (abgeleitet aus Projekten/Aufgaben, siehe `src/projects/adapter.ts`):
+einplanbar = Schätzung > 0, nicht in der Erledigt-Spalte, nicht `noSchedule`, Projekt nicht archiviert; nicht mehr
+einplanbare Aufgaben bleiben mit `done: true` drin, solange Blöcke auf sie verweisen. Er wird wie alle id-Listen
+je id zusammengeführt.
+
 ## API-Tokens (Claude, Kurzbefehle)
 
 Nur mit App-Sitzung (nie mit einem Token selbst). Tokens beginnen mit `ap_`, Server speichert nur den SHA-256.
@@ -706,11 +724,10 @@ Auswahl „Apple-Kalender“ an Zielen, Aufgaben und Terminen samt Kalenderfarbe
 Web Push (`src/push.ts`, `src/notify.ts`, `src/Notifications.tsx`, `public/push-sw.js`).
 Ende-zu-Ende geprüft mit `npm run e2e` in `server/` (siehe README, „Lokal testen“).
 
-**Noch offen im Client:** Oberfläche für Projekte (Board/Liste, Delta-Abgleich über `/api/projects/changes` und
-`/api/projects/batch`), Token-Verwaltung (`/api/tokens`) und Projekte im Backup/Export. Die Server-Seite ist
-fertig und getestet (vitest + E2E-Schritt „Projekte/MCP/OAuth/Erinnerungen“).
-Die Anleitungen (README „Claude/KI-Zugriff“, docs/shortcuts.md) verwenden diese Bezeichnungen, bitte so in der
-Oberfläche übernehmen (oder die Anleitungen anpassen): Einstellungen → **Zugriffs-Tokens** → **Neues Token**
-(Name, Berechtigungen **Projekte lesen** = `projects:read`, **Projekte bearbeiten** = `projects:write`,
-**Apple Erinnerungen** = `reminders`) → **Erstellen**; je Eintrag **Widerrufen**. Beim Projekt das Feld
-**Erinnerungsliste** (`remindersList`).
+**Projekte im Client** (`src/projects/`): Offline-Kopie in IndexedDB (`kv.ts`), Delta-Abgleich und Warteschlange
+mit `{ base, at, set }` je Zeile, Wiederholung mit exponentieller Wartezeit (`store.ts`), Board/Liste/Galerie und
+Detailansicht (`ProjectsUI.tsx`, `ItemDetail.tsx`), Spiegel für den Planer (`adapter.ts`), Token-Verwaltung
+(`TokensPanel.tsx`, Einstellungen → **Zugriffs-Tokens** → **Neues Token**, Berechtigungen **Projekte lesen**,
+**Projekte bearbeiten**, **Apple Erinnerungen**, je Eintrag **Widerrufen**), Feld **Erinnerungsliste** in den
+Projekt-Einstellungen, Projekte im Backup (Schlüssel `projectsBackup` in der Backup-Datei; Import = Batch mit
+`base: 0`). Ende-zu-Ende geprüft im E2E-Schritt „Projekte (App)“.

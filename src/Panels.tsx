@@ -312,18 +312,49 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
 
 /* ---------------- Einstellungen ---------------- */
 
-export function SettingsPanel({ data, update }: { data: Data; update: Update }) {
+/** Projekte im Backup (siehe projects/store.ts): exportieren = aktuelle Ansicht, importieren = Operationen mit base 0. */
+export interface ProjectsBackup {
+  exportRows(): { projects: unknown[]; items: unknown[] };
+  importRows(projects: unknown[], items: unknown[]): { projects: number; items: number };
+}
+
+/** Schlüssel der Projekte in der Backup-Datei (nicht Teil des Planer-Dokuments). */
+export const BACKUP_PROJECTS_KEY = 'projectsBackup';
+
+/** Backup-Datei lesen: Planer-Daten (migriert) und ggf. Projekte. */
+export function parseBackup(text: string): { data: Data; projects: unknown[] | null; items: unknown[] | null } {
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  const pb = raw && typeof raw === 'object' ? raw[BACKUP_PROJECTS_KEY] as { projects?: unknown; items?: unknown } | undefined : undefined;
+  const rest = { ...raw };
+  delete rest[BACKUP_PROJECTS_KEY];
+  const ok = pb && typeof pb === 'object';
+  return {
+    data: migrate(rest),
+    projects: ok && Array.isArray(pb.projects) ? pb.projects : null,
+    items: ok && Array.isArray(pb.items) ? pb.items : null,
+  };
+}
+
+export function SettingsPanel({ data, update, projects }: { data: Data; update: Update; projects?: ProjectsBackup }) {
   const s = data.settings;
   const set = (p: Partial<typeof s>) => update(d => ({ ...d, settings: { ...d.settings, ...p } }));
   const exportJson = () => {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const full = projects ? { ...data, [BACKUP_PROJECTS_KEY]: projects.exportRows() } : data;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(full, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url; a.download = `allplan-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
     URL.revokeObjectURL(url);
   };
   const importJson = async (f: File | undefined) => {
     if (!f) return;
-    try { const d = migrate(JSON.parse(await f.text())); update(() => d); } catch { alert('Datei konnte nicht gelesen werden.'); }
+    try {
+      const b = parseBackup(await f.text());
+      update(() => b.data);
+      if (projects && (b.projects?.length || b.items?.length)) {
+        const n = projects.importRows(b.projects ?? [], b.items ?? []);
+        alert(`Backup importiert, dazu ${n.projects} Projekt(e) und ${n.items} Projektaufgabe(n).`);
+      }
+    } catch { alert('Datei konnte nicht gelesen werden.'); }
   };
   return (
     <div className="panel form">
@@ -349,7 +380,7 @@ export function SettingsPanel({ data, update }: { data: Data; update: Update }) 
       <p className="muted small">An: Termine aus Apple Kalender mit gestricheltem Rahmen und 🍎. Aus: sie sehen aus wie alle
         anderen Einträge, nur in ihrer Farbe.</p>
       <h3>Daten</h3>
-      <p className="muted">Ohne Anmeldung liegen deine Daten nur in diesem Browser. Mach ab und zu ein Backup.</p>
+      <p className="muted">Ohne Anmeldung liegen deine Daten nur in diesem Browser. Mach ab und zu ein Backup (enthält auch die Projekte).</p>
       <div className="row">
         <button onClick={exportJson}>Backup exportieren</button>
         <label className="button">Backup importieren<input type="file" accept="application/json" hidden onChange={e => importJson(e.target.files?.[0])} /></label>

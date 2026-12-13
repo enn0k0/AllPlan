@@ -77,14 +77,22 @@ export function utcStamp(ms: number): string {
   return `${fmtWall(w.y, w.m, w.d, w.h, w.mi).slice(0, -2)}${pad(w.s)}Z`;
 }
 
-/** Quelle (Ziel/Aufgabe) eines Blocks. */
+/** Quelle (Ziel, Aufgabe oder Projektaufgabe) eines Blocks. */
 export function sourceOf(data: Data, b: Block): Source | undefined {
-  const list = b.source.type === 'goal' ? data.goals : data.tasks;
-  return list.find(s => s.id === b.source.id);
+  const list = b.source.type === 'goal' ? data.goals : b.source.type === 'project' ? data.projectTasks : data.tasks;
+  return Array.isArray(list) ? list.find(s => !!s && typeof s === 'object' && s.id === b.source.id) : undefined;
+}
+
+/** Titel eines Blocks; Projektaufgaben als „Projekt: Aufgabe“. */
+export function sourceTitle(data: Data, b: Block): string {
+  const src = sourceOf(data, b);
+  if (!src || typeof src.title !== 'string') return '(gelöscht)';
+  const project = b.source.type === 'project' ? (src as { project?: unknown }).project : undefined;
+  return typeof project === 'string' && project.trim() ? `${project.trim()}: ${src.title}` : src.title;
 }
 
 export function blockTitle(data: Data, b: Block): string {
-  const t = sourceOf(data, b)?.title ?? '(gelöscht)';
+  const t = sourceTitle(data, b);
   return b.status === 'done' ? `✓ ${t}` : t;
 }
 

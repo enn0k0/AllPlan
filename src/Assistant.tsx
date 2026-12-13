@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { absenceLine, briefingText, buildBriefing, deadlineLabel, notifyBriefingOnce } from './briefing';
 import { applyQuick, describeQuick, parseQuick } from './quickadd';
 import { formatAmount, reviewGoals, suggestions } from './review';
@@ -121,8 +121,10 @@ function Review({ data, now, update }: { data: Data; now: Now; update: Update })
   );
 }
 
-export function Assistant({ data, ws, now, issues, update, notify, onNotify }: {
+export function Assistant({ data, ws, now, issues, update, notify, onNotify, extra }: {
   data: Data; ws: string; now: Now; issues: Issue[]; update: Update; notify: string; onNotify: () => void;
+  /** Zusätzliche Hinweise (z. B. Projekte), unter dem Briefing */
+  extra?: ReactNode;
 }) {
   const empty = !data.goals.length && !data.events.length && !data.tasks.length;
   const wb = data.blocks.filter(b => b.weekStart === ws);
@@ -138,6 +140,7 @@ export function Assistant({ data, ws, now, issues, update, notify, onNotify }: {
           <button className="primary" onClick={() => update(() => sampleData())}>Beispieldaten laden</button>
         </div>
       ) : <Briefing data={data} now={now} issues={issues} notify={notify} />}
+      {extra}
 
       {data.goals.length > 0 && <h3>Wochenziele</h3>}
       {data.goals.map(g => {

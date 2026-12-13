@@ -9,6 +9,7 @@
  *   APP_PASSWORD   Passwort beider Worker, Standard e2e-geheim
  *   PUSH_PORT      Port des nachgebauten Push-Dienstes (Standard 8792; der Worker braucht PUSH_ALLOW_LOOPBACK=1 und VAPID-Secrets)
  *   SHOTS          Ordner für Screenshots (optional)
+ *   E2E_ONLY       nur Schritt a) und Schritte, deren Name auf diesen regulären Ausdruck passt (optional)
  *
  * Die Datenbank des Workers muss zu Beginn leer sein. Ergebnis: je Schritt „PASS“/„FAIL“, Exit-Code 1 bei Fehlern.
  */
@@ -41,7 +42,11 @@ async function waitFor(fn, what, timeout = 20000, every = 250) {
   throw new Error(`Zeitüberschreitung: ${what}${last instanceof Error ? ` (${last.message})` : ''}`);
 }
 
+/** E2E_ONLY=<Regex>: nur Schritt a) (Anmelden) und die passenden Schritte (zum Eingrenzen von Fehlern). */
+const ONLY = process.env.E2E_ONLY ? new RegExp(process.env.E2E_ONLY) : null;
+
 async function step(name, fn) {
+  if (ONLY && !name.startsWith('a)') && !ONLY.test(name)) return;
   log(`\n▶ ${name}`);
   try {
     const note = await fn();
@@ -869,6 +874,85 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     assert(sources === 'app,claude,shortcut', `Quellen im Protokoll: ${sources}`);
     const list = await api(WORKER, 'GET', '/api/tokens', undefined, TOKEN);
     return `${list.json.tokens.length} Tokens (davon ${list.json.tokens.filter(t => t.kind === 'oauth').length} OAuth), ${d.json.items.length} Aufgaben, Quellen ${sources}`;
+  });
+
+  await step('Projekte (App): Projekt + Aufgabe mit Dauer anlegen → Block im Kalender, Ziehen auf dem Board, zweites Gerät', async () => {
+    try { // bei Fehlern Bildschirmfotos (SHOTS) zum Nachsehen
+    // B (Mac): Projekte öffnen, Projekt anlegen, Karte anlegen
+    await closeSheet(B);
+    await B.getByRole('button', { name: 'Projekte', exact: true }).click();
+    await B.locator('.msheet[aria-label="Projekte"]').waitFor({ timeout: 5000 });
+    await B.getByLabel('Name des neuen Projekts').fill('E2E-Umzug');
+    await B.getByRole('button', { name: 'Anlegen' }).click();
+    await B.locator('.pj-head-name', { hasText: 'E2E-Umzug' }).waitFor({ timeout: 5000 });
+    await B.locator('.pj-views button', { hasText: 'Board' }).click();
+    const todo = B.locator('section.pj-col[aria-label="Spalte To do"]');
+    await todo.getByRole('button', { name: '+ Karte' }).click();
+    await todo.getByLabel('Neue Karte in To do').fill('Kartons packen');
+    await todo.getByLabel('Neue Karte in To do').press('Enter');
+    const card = B.locator('.pj-card', { hasText: 'Kartons packen' });
+    await card.waitFor({ timeout: 5000 });
+    // Detail: Dauer 90 min (ohne Fälligkeit → wird in freie Zeit dieser bzw. der nächsten Woche gelegt)
+    await card.click();
+    await B.locator('.pj-detail').waitFor({ timeout: 5000 });
+    await B.getByLabel('Dauer (Minuten)').fill('90');
+    await B.getByText('Wird automatisch im Kalender eingeplant').waitFor({ timeout: 5000 });
+    await B.locator('.pj-detail').getByRole('button', { name: 'Fertig' }).click();
+    // Ziehen & Ablegen (Maus): „To do“ → „In Arbeit“
+    const target = B.locator('section.pj-col[aria-label="Spalte In Arbeit"]');
+    const from = await card.boundingBox(), to = await target.boundingBox();
+    await B.mouse.move(from.x + 20, from.y + 10);
+    await B.mouse.down();
+    await B.mouse.move(from.x + 40, from.y + 20, { steps: 3 });
+    await B.mouse.move(to.x + to.width / 2, to.y + 50, { steps: 8 });
+    await B.mouse.up();
+    await target.locator('.pj-card', { hasText: 'Kartons packen' }).waitFor({ timeout: 5000 });
+    // Server: Aufgabe mit Dauer und neuer Spalte
+    const item = await waitFor(async () => {
+      const d = await api(WORKER, 'GET', '/api/projects/changes?since=0', undefined, TOKEN);
+      return d.json.items.find(i => i.title === 'Kartons packen' && i.estimate === 90 && i.status === 'doing');
+    }, 'Aufgabe auf dem Server (Dauer 90, Spalte In Arbeit)');
+    // Kalender: Block „E2E-Umzug: Kartons packen“ (Spiegel im Planer-Dokument, Planer legt ihn in freie Zeit)
+    await closeSheet(B);
+    await B.getByRole('button', { name: 'Woche', exact: true }).click();
+    await B.getByRole('button', { name: 'Heute', exact: true }).click();
+    const blocks = async p => (await localData(p)).blocks.filter(b => b.source.type === 'project' && b.source.id === item.id);
+    let next = false;
+    const planned = await waitFor(async () => { const bs = await blocks(B); return bs.reduce((s, b) => s + b.end - b.start, 0) >= 90 && bs; }, 'Projektblöcke im Planer (B)', 15000)
+      .catch(async () => {
+        // Kein Platz mehr in dieser Woche (z. B. Sonntagabend): nächste Woche anzeigen, dann wird auch dort geplant
+        await B.getByRole('button', { name: 'Nächste Woche' }).click();
+        next = true;
+        return waitFor(async () => { const bs = await blocks(B); return bs.length && bs; }, 'Projektblöcke (nächste Woche)');
+      });
+    const first = [...planned].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)[0];
+    const wsOf = x => { const t = new Date(`${x}T12:00:00Z`); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
+    const curWs = wsOf(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }));
+    if (first.weekStart !== curWs && !next) await B.getByRole('button', { name: 'Nächste Woche' }).click();
+    const blockEl = B.locator('.item.block', { hasText: 'E2E-Umzug: Kartons packen' }).first();
+    await blockEl.waitFor({ timeout: 10000 });
+    await settled(B, 'Planer mit Projektblock hochgeladen');
+    const doc = await waitFor(async () => { const d = await serverDoc(); return d.data.projectTasks?.some(t => t.id === item.id && t.project === 'E2E-Umzug') && d; }, 'Spiegel im Planer-Dokument');
+    // Popup → „Aufgabe öffnen“
+    await blockEl.click();
+    await B.getByRole('button', { name: '▤ Aufgabe öffnen' }).click();
+    await B.locator('.pj-detail input[aria-label="Titel"]').waitFor({ timeout: 5000 });
+    assert((await B.locator('.pj-detail input[aria-label="Titel"]').inputValue()) === 'Kartons packen', 'Detail zeigt falsche Aufgabe');
+    await shot(B, 'p-mac-projekt');
+    await B.keyboard.press('Escape');
+    await closeSheet(B);
+    // A (iPhone): nach dem Abgleich sind Projekt, Aufgabe und Blöcke da
+    await syncNow(A);
+    await waitFor(async () => (await blocks(A)).length > 0, 'Projektblöcke auf A');
+    await closeSheet(A);
+    await A.getByRole('button', { name: 'Projekte', exact: true }).click();
+    await A.locator('.pj-projects li', { hasText: 'E2E-Umzug' }).click();
+    await A.locator('.pj-views button', { hasText: 'Board' }).click();
+    await A.locator('section.pj-col[aria-label="Spalte In Arbeit"] .pj-card', { hasText: 'Kartons packen' }).waitFor({ timeout: 10000 });
+    await shot(A, 'p-iphone-board');
+    await closeSheet(A);
+    return `${planned.length} Block/Blöcke ab ${first.date} ${Math.floor(first.start / 60)}:${String(first.start % 60).padStart(2, '0')}, Planer v${doc.version}`;
+    } catch (e) { await shot(B, 'p-fail-mac'); await shot(A, 'p-fail-iphone'); throw e; }
   });
 
   await step('CSP: Content-Security-Policy aktiv, keine Verstöße', async () => {
