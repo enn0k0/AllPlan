@@ -84,6 +84,20 @@ describe('Stunden-Ziele: Mindestblock ist nur Untergrenze', () => {
     expect(bs.map(len)).toEqual([60]);
   });
 
+  it('kein kurzer Rest-Block: 90 min werden ein Block statt 60 + 30 (Probelauf)', () => {
+    const bs = mine(planWeek(data(goal({ target: 1.5 })), WS, { date: WS, min: 0 }));
+    expect(bs.map(len)).toEqual([90]);
+    const bs2 = mine(planWeek(data(goal({ target: 2.5 })), WS, { date: WS, min: 0 }));
+    expect(bs2.map(len)).toEqual([75, 75]);
+  });
+
+  it('Rest unter dem Mindestblock wird auf den Mindestblock aufgerundet (kein 15-min-Block)', () => {
+    const d = data(goal({ target: 4, sessionMinutes: 30 }));
+    d.blocks = [{ id: 'x', weekStart: WS, date: WS, start: 600, end: 825, source: { type: 'goal', id: 'g' }, status: 'done' }];
+    const bs = mine(planWeek(d, WS, { date: addDays(WS, 1), min: 0 }));
+    expect(bs.map(len)).toEqual([30]);
+  });
+
   it('Sitzungen und tägliche Routinen bleiben unverändert', () => {
     const d = data(
       goal({ id: 's', kind: 'sessions', target: 3, sessionMinutes: 30 }),

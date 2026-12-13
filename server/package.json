@@ -11,7 +11,8 @@
     "migrate:local": "wrangler d1 migrations apply allplan --local",
     "migrate:remote": "wrangler d1 migrations apply allplan --remote",
     "e2e:icloud": "esbuild test/e2e/fakeICloudServer.ts --bundle --platform=node --format=esm --outfile=.wrangler/e2e/fake-icloud.mjs --log-level=warning && node .wrangler/e2e/fake-icloud.mjs",
-    "e2e": "node test/e2e/run.mjs"
+    "e2e": "node test/e2e/run.mjs",
+    "trial": "node test/e2e/run.mjs --trial"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261207.1",
