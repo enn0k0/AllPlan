@@ -122,8 +122,18 @@ export function standardAlarms(settings: Data['settings'] | undefined): number[]
 export const blockAlarms = (data: Data, b: Block): number[] | undefined =>
   cleanAlarms(b.alarms) ?? cleanAlarms(sourceOf(data, b)?.alarms) ?? standardAlarms(data.settings);
 
-/** Erinnerungen eines festen Termins, sonst die Standard-Erinnerung (unabhängig vom Kanal). */
-export const eventAlarms = (data: Data, ev: Source): number[] | undefined => cleanAlarms(ev.alarms) ?? standardAlarms(data.settings);
+/**
+ * Erinnerungen eines festen Termins, sonst die Standard-Erinnerung (unabhängig vom Kanal). Ganztägige Termine nur
+ * mit eigenen Erinnerungen (Minuten vor 0:00) – „10 min vorher“ um 23:50 am Vortag wäre sinnlos.
+ */
+export const eventAlarms = (data: Data, ev: Source): number[] | undefined =>
+  cleanAlarms(ev.alarms) ?? (isAllDayEvent(ev) ? undefined : standardAlarms(data.settings));
+
+/** Ganztägiger fester Termin (App: `allDay`, nie bei Zeitfenstern). */
+export const isAllDayEvent = (ev: Source) => ev?.allDay === true && ev.kind !== 'window';
+
+/** DTSTART/DTEND als ganzer Tag: `NAME;VALUE=DATE:YYYYMMDD`. */
+export const dateLine = (name: string, date: string) => `${name};VALUE=DATE:${date.replace(/-/g, '')}`;
 
 /**
  * Kanal der Erinnerungen („Erinnerungen über“, settings.notify.channel): 'push' = nur Web Push, 'apple' = nur
@@ -233,11 +243,13 @@ export function eventTitle(data: Data, ev: Source): string {
 
 /** VCALENDAR für ein Vorkommen eines festen Termins (Richtung nur AllPlan → Apple). Zeitfenster als „frei“ (TRANSP). */
 export function eventToIcs(
-  data: Data, ev: Source, occ: { date: string; start: number; end: number; endDate?: string }, tz: string, opts: { now?: number; extras?: string[] } = {},
+  data: Data, ev: Source, occ: { date: string; start: number; end: number; endDate?: string; allDay?: boolean }, tz: string, opts: { now?: number; extras?: string[] } = {},
 ): BlockIcs {
+  // Ganztägig wie in Apple Kalender: DATE-Werte, Ende exklusiv (Tag nach dem letzten Tag), „frei“ (TRANSP)
+  const allDay = !!occ.allDay;
   return vcalendar(
     { uid: eventUid(ev.id, occ.date), title: eventTitle(data, ev), date: occ.date, start: occ.start, end: occ.end, endDate: occ.endDate, x: eventExtras(data, ev), marker: `X-ALLPLAN-EVENT:${escapeText(ev.id)}`,
-      transparent: isWindowEvent(ev) },
+      transparent: isWindowEvent(ev) || allDay, allDay },
     tz, opts,
   );
 }
@@ -253,8 +265,10 @@ interface IcsInput {
   x: CalendarExtras;
   /** Kennzeichnung als AllPlan-Objekt, z. B. X-ALLPLAN-BLOCK:<id>. */
   marker: string;
-  /** TRANSP:TRANSPARENT – belegt in Apple keine Zeit (Zeitfenster an Orten). */
+  /** TRANSP:TRANSPARENT – belegt in Apple keine Zeit (Zeitfenster an Orten, ganztägige Termine). */
   transparent?: boolean;
+  /** Ganztägig: DTSTART;VALUE=DATE (date) und DTEND;VALUE=DATE (Tag nach endDate bzw. date, exklusiv). */
+  allDay?: boolean;
 }
 
 function vcalendar(inp: IcsInput, tz: string, opts: { now?: number; extras?: string[] }): BlockIcs {
@@ -263,10 +277,14 @@ function vcalendar(inp: IcsInput, tz: string, opts: { now?: number; extras?: str
     'BEGIN:VEVENT',
     `UID:${inp.uid}`,
     '@@DTSTAMP@@',
-    dateTimeLine('DTSTART', inp.date, inp.start, tz),
-    inp.endDate && inp.endDate > inp.date
-      ? dateTimeLine('DTEND', inp.endDate, inp.end, tz)
-      : dateTimeLine('DTEND', inp.date, Math.max(inp.end, inp.start + 1), tz),
+    ...(inp.allDay
+      ? [dateLine('DTSTART', inp.date), dateLine('DTEND', addDays(inp.endDate && inp.endDate > inp.date ? inp.endDate : inp.date, 1))]
+      : [
+        dateTimeLine('DTSTART', inp.date, inp.start, tz),
+        inp.endDate && inp.endDate > inp.date
+          ? dateTimeLine('DTEND', inp.endDate, inp.end, tz)
+          : dateTimeLine('DTEND', inp.date, Math.max(inp.end, inp.start + 1), tz),
+      ]),
     `SUMMARY:${escapeText(title)}`,
   ];
   if (inp.transparent) ev.push('TRANSP:TRANSPARENT');

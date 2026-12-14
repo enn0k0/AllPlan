@@ -254,7 +254,9 @@ describe('Anzeige der Zeitfenster', () => {
         onItemDown={() => {}} onItemClick={() => {}} onEmptyClick={() => {}} />,
     );
     expect(html).toMatch(/class="place-window"[^>]*style="top:396px;height:176px;--c:#2a9d6f"/);
-    expect(html).toContain('class="place-window-label">📍 Coworking<');
+    expect(html).toMatch(/class="place-window-label"[^>]*>📍 Coworking</);
+    // ziehbar: Griff zum Ändern der Länge am unteren Rand (nur am letzten Tag)
+    expect(html).toContain('class="rs place-window-rs"');
     expect(html).toMatch(/class="item block planned draggable"[^>]*>.*<span class="loc">📍 Coworking</);
     // Zeitfenster ist kein Eintrag (kein .item event)
     expect(html).not.toContain('item event');

@@ -64,6 +64,12 @@ describe('Ausnahmen bearbeiten', () => {
     expect(moveOccurrence(d, 'work', DI, DI, 540, 1020).events[0].overrides).toBeUndefined();
   });
 
+  it('verschieben auf einen anderen Tag: Zeitfenster bleibt Zeitfenster (Ort, Apple-Kalender, Zusatzangaben kopiert)', () => {
+    const win: FixedEvent = { id: 'win', kind: 'window', placeId: 'uni', title: 'Uni', start: 540, end: 720, weekdays: ALL, appleCalendar: 'cal', notes: 'N' };
+    const d = moveOccurrence({ ...data(), events: [win] }, 'win', MO, '2026-12-05', 600, 780);
+    expect(d.events[1]).toMatchObject({ kind: 'window', placeId: 'uni', appleCalendar: 'cal', notes: 'N', date: '2026-12-05', start: 600, end: 780 });
+  });
+
   it('verschieben auf einen anderen Tag sagt ab und legt einen einmaligen Termin an', () => {
     const d = moveOccurrence(data(), 'work', MO, '2026-12-05', 600, 900);
     expect(d.events[0].skipDates).toEqual([MO]);

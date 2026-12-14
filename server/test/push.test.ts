@@ -79,6 +79,22 @@ describe('Push: Einstellungen und Auswahl', () => {
     expect(c[0].at).toBe(berlin(8, 50));
   });
 
+  it('ganztägige Termine: keine Standard-Erinnerung, im Briefing gesondert („Ganztägig: …“)', () => {
+    const d = data({}, { channel: 'push', briefing: true, briefingAt: 7 * 60 });
+    d.events.push({ id: 'fei', title: 'Feiertag', allDay: true, start: 0, end: 1440, date: '2026-12-11' });
+    const now = berlin(6, 55);
+    const cands = buildCandidates(d, TZ, now);
+    expect(cands.some(c => c.key.startsWith('r:e:fei:'))).toBe(false);
+    const b = cands.find(c => c.kind === 'briefing' && c.date === '2026-12-11')!;
+    expect(b.body).toContain('Ganztägig: Feiertag.');
+    expect(b.body).toContain('Zuerst: '); // nicht „Feiertag um 0:00“
+    expect(b.body).not.toContain('um 0:00');
+    // eigene Erinnerung am ganztägigen Termin: Text „ganztägig“
+    d.events[1].alarms = [0];
+    const r = buildCandidates(d, TZ, berlin(0, 0)).find(c => c.key.startsWith('r:e:fei:2026-12-11'));
+    expect(r?.body).toBe('ganztägig');
+  });
+
   it('wählt fällige Mitteilungen: Zeitfenster, schon gesendet, Ruhezeit, nächste Erinnerung je Eintrag', () => {
     const d = data({}, { channel: 'both', briefing: true, briefingAt: 7 * 60 });
     d.blocks[1].alarms = [60, 10];

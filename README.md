@@ -72,7 +72,13 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 <a id="de-funktionen"></a>
 
 ## Funktionen
-- **Feste Termine** (einmalig oder wöchentlich) – z. B. Arbeit, Arzt.
+- **Feste Termine** (einmalig, mehrtägig oder wöchentlich) – z. B. Arbeit, Arzt. Mit **„Ganztägig“** (wie in Apple
+  Kalender) stehen sie in der Ganztagszeile, lassen sich dort über Tage ziehen und am rechten Rand verlängern und
+  **blockieren die Planung nicht** (wie ganztägige Apple-Termine; für freie Tage gibt es „Urlaub“). Tippen auf eine
+  freie Stelle der Ganztagszeile legt einen ganztägigen Termin an. Nach Apple gehen sie als ganztägige Termine;
+  dort auf andere Tage verschobene kommen zurück.
+- **Apple-Termine** antippen → **„In Apple Kalender öffnen“** (iPhone/iPad/Mac: öffnet die Kalender-App an dem Tag;
+  andere Geräte: iCloud Kalender im Browser).
 - **Wochenziele** – „3× Sport à 60 min, abends“ oder „3 h Projekt in 90‑min‑Blöcken“.
 - **Aufgaben** mit Aufwand, Deadline und Priorität – werden vor der Deadline eingeplant.
 - **Urlaub und Abwesenheiten** – an diesen Tagen plant der Assistent nichts ein, Wochenziele werden anteilig
@@ -108,7 +114,9 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 - **Zeitfenster an einem Ort**: fest (wöchentlich, z. B. Coworking Di + Do 9–17) unter „Termine“ → Art
   „Zeitfenster an einem Ort“, spontan im Kalender über „＋“ oder per Schnelleingabe, z. B. „Uni morgen 13–18“
   (bekannte Ortsnamen werden erkannt). Ein Zeitfenster **blockiert nichts** – es erscheint als farbiger Streifen im
-  Hintergrund von Tag und Woche (dezent im Monat); feste Termine darin blockieren weiterhin.
+  Hintergrund von Tag und Woche (dezent im Monat); feste Termine darin blockieren weiterhin. **Ziehen wie ein
+  Termin:** am Namen verschieben (in der Woche auch auf andere Tage), am unteren Rand die Länge ändern; Tippen auf
+  den Namen öffnet das Popup, Tippen in die Fläche legt dort einen Eintrag an. Zeitfenster dürfen mehrtägig sein.
 - **Bevorzugte / ausgeschlossene Orte** an Zielen und Aufgaben: Der Assistent füllt Zeitfenster zuerst mit Einträgen,
   die diesen Ort bevorzugen, dann mit Einträgen ohne Ort – nur so viel, wie sie brauchen; der Rest bleibt frei. Sind
   die Fenster voll, wird Bevorzugtes auch anderswo geplant. Ausgeschlossene Orte sind tabu, aber nur innerhalb ihrer
@@ -646,7 +654,13 @@ through the setup step by step – no terminal needed, everything happens in the
 <a id="en-features"></a>
 
 ## Features
-- **Fixed appointments** (one-off or weekly) – e.g. work, doctor.
+- **Fixed appointments** (one-off, multi-day or weekly) – e.g. work, doctor. With **„Ganztägig“** (all-day, as in
+  Apple Calendar) they sit in the all-day row, can be dragged across days there and extended at the right edge, and
+  **do not block scheduling** (like Apple all-day events; use „Urlaub“ for days off). Tapping an empty spot of the
+  all-day row creates an all-day appointment. They go to Apple as all-day events; moving them to other days there
+  comes back.
+- Tap an **Apple event** → **„In Apple Kalender öffnen“** (iPhone/iPad/Mac: opens the Calendar app at that day;
+  other devices: iCloud Calendar in the browser).
 - **Weekly goals** – “3× workout, 60 min each, in the evening” or “3 h of project work in 90-min blocks”.
 - **Tasks** with effort, deadline and priority – scheduled before the deadline.
 - **Vacation and absences** – on those days the assistant schedules nothing, weekly goals are reduced
@@ -683,7 +697,9 @@ through the setup step by step – no terminal needed, everything happens in the
 - **Time window at a place**: fixed (weekly, e.g. coworking Tue + Thu 9–17) under „Termine“ → type „Zeitfenster an
   einem Ort“, spontaneous via „＋“ in the calendar or the quick entry, e.g. „Uni morgen 13–18“ (known place names are
   recognised). A time window **does not block anything** – it shows as a coloured background stripe in the day and
-  week views (subtle in the month view); fixed appointments inside it still block.
+  week views (subtle in the month view); fixed appointments inside it still block. **Drag it like an appointment:**
+  move it by its name (in the week view to other days, too), change the length at the bottom edge; tapping the name
+  opens the popup, tapping inside the window creates an entry there. Windows may span several days.
 - **Preferred / excluded places** on goals and tasks: the assistant fills windows first with entries preferring that
   place, then with entries without a place – only as much as they need; the rest stays free. When the windows are
   full, preferred entries may be planned elsewhere. Excluded places are off limits, but only inside their windows.

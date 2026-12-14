@@ -6,7 +6,7 @@ import { todayIn } from '../time';
 import { mutateDoc, loadDoc } from '../doc';
 import { BudgetError, Calendar, CalDavClient, CalDavError, HttpFn, ICLOUD_ROOT, isAllPlanHref, samePath } from '../caldav/client';
 import { findComponents, parseIcs, prop } from '../ics/parse';
-import { applyPatches, buildDesired, Desired, diffWrite, isEventKey, Mapping, RemoteObject, ReverseResult, reverse, WriteTargets } from './plan';
+import { allDayEventOf, applyEventPatches, applyPatches, buildDesired, Desired, diffWrite, isEventKey, Mapping, RemoteObject, ReverseResult, reverse, WriteTargets } from './plan';
 import { compareEvents, DEFAULT_PARSE_BUDGET, pathKey, READ_STATE_KEY, readCalendars } from './read';
 
 export const ALLPLAN_CALENDAR_NAME = 'AllPlan';
@@ -181,8 +181,9 @@ async function reverseIncremental(client: CalDavClient, calUrl: string, data: Da
     if (!gone && e.etag && m.etag && e.etag === m.etag) continue;
     check.push(m);
     if (gone || e.status < 200 || e.status >= 300) continue;
-    // Feste Termine brauchen nur den neuen ETag (sie werden mit der AllPlan-Fassung überschrieben)
-    if (isEventKey(m.blockId)) remote.push({ href: m.href, status: e.status, etag: e.etag });
+    // Feste Termine brauchen nur den neuen ETag (sie werden mit der AllPlan-Fassung überschrieben) – außer
+    // ganztägige einmalige: deren neue Tage werden übernommen (allDayFromApple)
+    if (isEventKey(m.blockId) && !allDayEventOf(data, m.blockId)) remote.push({ href: m.href, status: e.status, etag: e.etag });
     else fetch.push(m.href);
   }
   if (!check.length) return NO_REVERSE;
@@ -327,6 +328,7 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
       try {
         const r = await reverseIncremental(client, url, doc.data, group, tz);
         for (const [k, p] of r.patches) rev.patches.set(k, p);
+        for (const [k, p] of r.eventPatches ?? []) (rev.eventPatches ??= new Map()).set(k, p);
         rev.updated.push(...r.updated);
         rev.removed.push(...r.removed);
         rev.moved += r.moved;
@@ -373,10 +375,11 @@ export async function runAppleSync(deps: SyncDeps): Promise<SyncSummary> {
     summary.externalEvents = (external ?? doc.data.external ?? []).length;
     const calJson = JSON.stringify(calList);
     const calsChanged = (d: Data) => JSON.stringify(d.appleCalendars ?? null) !== calJson;
-    if (rev.patches.size || external || calsChanged(doc.data)) {
+    if (rev.patches.size || rev.eventPatches?.size || external || calsChanged(doc.data)) {
       const extJson = external ? JSON.stringify(external) : '';
       const mut = await mutateDoc(db, d => {
         let changed = applyPatches(d, rev.patches);
+        if (applyEventPatches(d, rev.eventPatches)) changed = true;
         if (external && !sameEvents(d.external ?? [], external, extJson)) {
           d.external = external;
           changed = true;

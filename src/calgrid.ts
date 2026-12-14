@@ -3,6 +3,7 @@
  */
 import { activeEvents, absenceOn, externalOn, titleOf, windowsOn } from './scheduler';
 import { placeById } from './places';
+import { allDayOn } from './allday';
 import { safeHex } from './appleCalendars';
 import { itemColor } from './DayColumn';
 import { EntryIconInfo, entryIcons, recurringExternal } from './entryIcon';
@@ -104,6 +105,12 @@ export function makeSummarizer(data: Data): (date: string) => DaySummary {
       const it = { kind: 'external' as const, x };
       entries.push({ key: `ext:${x.id}`, kind: 'external', title: x.title, color: itemColor(data, it), start: x.start, end: x.end,
         allDay: !!x.allDay, icons: entryIcons(it, iconOpts) });
+    }
+    // eigene ganztägige Termine (stehen wie Apple-Ganztägige oben)
+    for (const ev of allDayOn(data, date)) {
+      const it = { kind: 'event' as const, ev };
+      entries.push({ key: `ad:${ev.id}`, kind: 'event', title: ev.title, color: itemColor(data, it), start: 0, end: 1440,
+        allDay: true, series: !ev.date, icons: entryIcons(it, iconOpts) });
     }
     for (const ev of activeEvents(noExt, date, { external: false })) {
       const it = { kind: 'event' as const, ev };

@@ -7,6 +7,7 @@ import { reschedulable, rescheduleBlock } from './blockMove';
 import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent } from './types';
 import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons, ENTRY_ICONS, recurringExternal } from './entryIcon';
+import { appleCalendarLink, currentNav } from './appleLink';
 import { itemColor } from './DayColumn';
 import { ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, TimeEditor, TimeRow, TimeText } from './PopupParts';
 import { Span } from './wheel';
@@ -106,6 +107,7 @@ export function ExternalDialog({ ev, data, onClose }: { ev: ExternalEvent; data?
   const recurring = useMemo(() => recurringExternal(data?.external), [data?.external]);
   const icons = [...entryIcons({ kind: 'external', x: ev }, { recurringExternal: recurring }), ENTRY_ICONS.apple];
   const color = safeHex(ev.color) ?? 'var(--event)';
+  const link = appleCalendarLink(ev, currentNav());
   return (
     <div className="pop-body ext-dialog">
       <PopupHead color={color} icons={icons} title={ev.title} />
@@ -116,7 +118,11 @@ export function ExternalDialog({ ev, data, onClose }: { ev: ExternalEvent; data?
         <CalendarRow name={ev.calendar} color={color} suffix="nur lesbar" />
         <ExtrasRows x={ev} />
       </Meta>
-      <div className="pop-actions"><button onClick={onClose}>Schließen</button></div>
+      <div className="pop-actions">
+        {/* Kalender-App (calshow:) auf Apple-Geräten, sonst iCloud Kalender im Browser – siehe appleLink.ts */}
+        <a className="button apple-open" href={link.href} {...(link.app ? {} : { target: '_blank', rel: 'noopener noreferrer' })}>{link.label}</a>
+        <button onClick={onClose}>Schließen</button>
+      </div>
       <p className="pop-hint">Aus Apple Kalender – Änderungen bitte in Apple Kalender vornehmen.</p>
     </div>
   );

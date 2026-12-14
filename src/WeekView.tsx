@@ -12,6 +12,8 @@ import { paneProps, reducedMotion } from './swipe';
 import { panes } from './carousel';
 import { EntryIcon, entryIcons } from './entryIcon';
 import { TODAY_PAD } from './today';
+import { allDayOn, allDayText, daySegment, DaySpan, moveDays, resizeDays, withDays } from './allday';
+import { eventTitle, isWindow, windowColor } from './places';
 
 export type { Selection } from './DayColumn';
 
@@ -19,7 +21,10 @@ export type { Selection } from './DayColumn';
  * Angeklickte (oder aufgezogene) freie Stelle im Kalender; ohne `end` gilt die Standarddauer.
  * `endDate`: in der Wochenansicht über mehrere Tage aufgezogen (end gilt an diesem Tag).
  */
-export interface CreateAt { date: string; start: number; end?: number; endDate?: string }
+export interface CreateAt { date: string; start: number; end?: number; endDate?: string; allDay?: boolean }
+
+/** Ziehen eines eigenen ganztägigen Termins in der Ganztagszeile (verschieben bzw. Ende ziehen). */
+interface AllDayDrag extends DaySpan { id: string; mode: DragMode; from: DaySpan; title: string; color: string }
 
 /** Bewegung (px), ab der ein lange gedrückter Finger als Ziehen gilt (vorher: Vorschau mit 1 Stunde) */
 const CREATE_MOVE_PX = 8;
@@ -185,8 +190,8 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
       : { date, start: it.start, end: it.end };
     const base: Drag = {
       key: it.key, kind: it.kind, id: it.kind === 'event' ? it.ev.id : it.b.id, mode, series,
-      title: it.kind === 'event' ? it.ev.title : titleOf(data, it.b),
-      color: itemColor(data, it),
+      title: it.kind === 'event' ? eventTitle(data, it.ev) : titleOf(data, it.b),
+      color: it.kind === 'event' && isWindow(it.ev) ? windowColor(data, it.ev) : itemColor(data, it),
       from: { ...full }, ...full,
     };
     const grab = minuteAt(date, e.clientY) - it.start;
@@ -254,6 +259,31 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
     });
   };
 
+  // Ganztagszeile: eigene ganztägige Termine über Tage ziehen bzw. am Ende verlängern (wie in Apple Kalender)
+  const [adrag, setADragState] = useState<AllDayDrag | null>(null);
+  const adragRef = useRef<AllDayDrag | null>(null);
+  const setADrag = (a: AllDayDrag | null) => { adragRef.current = a; setADragState(a); };
+  const onAllDayDown = (e: ReactPointerEvent, id: string, grab: string, mode: DragMode) => {
+    const ev = data.events.find(x => x.id === id);
+    if (!ev?.date) return; // wöchentliche: nur per Popup
+    const from: DaySpan = ev.endDate && ev.endDate > ev.date ? { date: ev.date, endDate: ev.endDate } : { date: ev.date };
+    const base: AllDayDrag = { id, mode, from, ...from, title: ev.title, color: itemColor(data, { kind: 'event', ev }) };
+    startGesture(e, {
+      onStart: () => setADrag(base),
+      onMove: x => {
+        const to = colAt(x, grab);
+        setADrag({ ...base, ...(mode === 'resize' ? resizeDays(from, to) : moveDays(from, grab, to)) });
+      },
+      onEnd: ok => {
+        const a = adragRef.current;
+        suppressUntil.current = performance.now() + 500;
+        setADrag(null);
+        if (!ok || !a || (a.date === a.from.date && (a.endDate ?? a.date) === (a.from.endDate ?? a.from.date))) return;
+        update(d => ({ ...d, events: d.events.map(x => (x.id === a.id ? withDays(x, a) : x)) }));
+      },
+    });
+  };
+
   const suppressed = () => performance.now() < suppressUntil.current;
   const single = days.length === 1;
 
@@ -294,10 +324,36 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
 
   const headCell = (d: string) => {
     const away = absenceOn(data, d);
+    const ghost = adrag && daySegment(adrag, d);
     return (
-      <div key={d} className={'dh' + (d === now.date ? ' today' + (d === focusDay ? ' focus' : '') : '') + (away ? ' absent' : '')}>
+      <div key={d} className={'dh' + (d === now.date ? ' today' + (d === focusDay ? ' focus' : '') : '') + (away ? ' absent' : '')}
+        onClick={e => {
+          // freie Stelle der Ganztagszeile: ganztägigen Termin anlegen (wie in Apple Kalender)
+          if (e.target !== e.currentTarget || suppressed()) return;
+          onCreate({ date: d, start: 0, end: 24 * 60, allDay: true });
+        }}>
         {!single && <>{WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b></>}
         {away && <span className="abs" title={`${urlaubLabel(away)} – es wird nichts automatisch geplant`}>🏖 {away.title}</span>}
+        {allDayOn(data, d).map(ev => {
+          const full = (ev.date && data.events.find(x => x.id === ev.id)) || ev;
+          const seg = full.date ? daySegment(full as DaySpan, d) : { first: true, last: true };
+          const movable = !!full.date;
+          return (
+            <button key={'own:' + ev.id} type="button" data-allday={ev.id}
+              className={'allday own' + (movable ? ' draggable' : '') + (seg && !seg.first ? ' cont-before' : '') + (seg && !seg.last ? ' cont-after' : '') + (adrag?.id === ev.id ? ' dragging' : '')}
+              style={{ ['--c' as string]: itemColor(data, { kind: 'event', ev }) }}
+              title={`${ev.title} · ${full.date ? allDayText(full as DaySpan) : 'ganztägig · wöchentlich'}`}
+              onPointerDown={movable ? e => onAllDayDown(e, ev.id, d, 'move') : undefined}
+              onClick={e => { if (!suppressed()) onSelect({ kind: 'event', id: ev.id, date: d }, e.currentTarget.getBoundingClientRect()); }}>
+              <EntryIcon icons={entryIcons({ kind: 'event', ev })} />{seg && !seg.first ? '… ' : ''}{ev.title}
+              {movable && seg?.last && <i className="rs-x" aria-hidden onPointerDown={e => { e.stopPropagation(); onAllDayDown(e, ev.id, d, 'resize'); }} />}
+            </button>
+          );
+        })}
+        {ghost && adrag && (
+          <div className={'allday own ghost' + (ghost.first ? '' : ' cont-before') + (ghost.last ? '' : ' cont-after')} aria-hidden
+            style={{ ['--c' as string]: adrag.color }}>{ghost.first ? adrag.title : '…'}</div>
+        )}
         {externalOn(data, d, true).map(x => (
           <button key={x.id} type="button" className="allday" style={{ ['--c' as string]: externalColor(data, x) }}
             title={`${x.title} · ganztägig · aus Apple Kalender: ${x.calendar}`} onClick={e => onSelect({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>
@@ -313,7 +369,7 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
     <div ref={root} className={'week full' + (single ? ' single' : '')} onPointerDownCapture={() => { suppressUntil.current = 0; }}
       style={{ ['--h' as string]: `${H}px`, ['--n' as string]: days.length, ['--plan-a' as string]: `${y(st.dayStart)}px`, ['--plan-b' as string]: `${y(st.dayEnd)}px` }}>
       {/* Tagesansicht: Datum steht schon in der Wochenleiste – hier nur eine schmale Ganztagszeile (Abwesenheit, Apple ganztägig) */}
-      {(!single || allDays.some(d => absenceOn(data, d) || externalOn(data, d, true).length)) && <div className={'week-head' + (single ? ' allday-row' : '')}>
+      {(!single || allDays.some(d => absenceOn(data, d) || externalOn(data, d, true).length || allDayOn(data, d).length)) && <div className={'week-head' + (single ? ' allday-row' : '')}>
         <div />
         <div className="car-clip">
           <div className="car-track">

@@ -371,11 +371,21 @@ data.appleCalendars?: AppleCalendarInfo[];
   Wöchentliche Termine sind immer eintägig. Geschrieben wird **ein** Kalenderobjekt (Schlüssel und UID mit dem
   Beginntag) mit `DTSTART` am Beginn- und `DTEND` am Endtag, sobald der Termin das Schreibfenster berührt;
   höchstens 366 Tage lang (sonst wird er nicht geschrieben).
+- **Ganztägige Termine** (`allDay: true`, App: Kontrollkästchen „Ganztägig“; einmalig, mehrtägig über `endDate` oder
+  wöchentlich; `start` 0, `end` 1440, nie bei Zeitfenstern): `DTSTART;VALUE=DATE:<date>` und
+  `DTEND;VALUE=DATE:<Tag nach endDate bzw. date>` (Ende exklusiv wie in Apple), `TRANSP:TRANSPARENT`; keine
+  Standard-Erinnerung (`settings.defaultAlarms` gilt nicht), eigene `alarms` zählen ab 0:00. Wie ganztägige
+  Apple-Termine blockieren sie die Planung nicht (App: Ganztagszeile). Der Fingerabdruck bekommt nur bei
+  ganztägigen Terminen ein Zusatzfeld – bestehende Termine werden nach dem Update nicht neu geschrieben.
 - `UID: allplan-ev-<eventId>-<YYYYMMDD>`, Datei `allplan-ev-<eventId>-<YYYYMMDD>.ics`, Kennzeichen
   `X-ALLPLAN-EVENT:<eventId>`; Titel, Ort, Notiz, Link, Erinnerungen vom Termin; Anfahrt/Rückweg nicht.
 - **Nur Richtung AllPlan → Apple:** Wird ein solches Vorkommen in Apple Kalender verschoben oder geändert, stellt
   der nächste Abgleich die AllPlan-Fassung wieder her; wird es dort gelöscht, legt er es neu an. Feste Termine also
   in AllPlan ändern (absagen/verschieben über „Nur diesen Termin …“). Blöcke behalten ihre Rückrichtung (siehe oben).
+  **Ausnahme ganztägige einmalige Termine:** Werden sie in Apple auf andere Tage gelegt oder verlängert (weiterhin
+  ganztägig), übernimmt der Abgleich die neuen Tage (`date`/`endDate`, zählt als `movedFromApple`). Ändert sich der
+  Beginntag, wird das Objekt unter der neuen UID neu angelegt und das alte gelöscht. Andere Änderungen (Titel, Uhrzeit
+  statt ganztägig …) werden wie bei allen festen Terminen überschrieben.
 
 ### Schutz fremder Termine
 

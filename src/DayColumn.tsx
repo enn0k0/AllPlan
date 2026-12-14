@@ -163,12 +163,22 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         const p = placeById(data, w.placeId)!;
         const top = y(Math.max(w.start, lo)), bottom = y(Math.min(w.end, hi));
         if (bottom <= top) return null;
+        // Ziehbar wie ein Termin: am Namen verschieben (auch über Tage), am unteren Rand die Länge ändern.
+        // Die Fläche selbst bleibt durchlässig – Tippen ins Fenster legt dort einen Eintrag an.
+        const it: Item = { key: `win:${w.id}`, kind: 'event', ev: w, start: w.start, end: w.end, lane: 0, lanes: 1 };
+        const full = w.date ? data.events.find(x => x.id === w.id) ?? w : w;
+        const edge = segmentEdges(full, d);
+        const span = isMultiDay(full) ? rangeText({ date: full.date!, start: full.start, endDate: full.endDate, end: full.end }) : `${minToHm(w.start)}–${minToHm(w.end)}`;
         return (
-          <div key={`win:${w.id}`} className="place-window" data-window={w.id} style={{ top, height: bottom - top, ['--c' as string]: safeHex(p.color) ?? 'var(--event)' }}
-            title={`Zeitfenster ${p.name} ${minToHm(w.start)}–${minToHm(w.end)}`}>
-            <button type="button" className="place-window-label" onClick={e => onItemClick({ kind: 'event', id: w.id, date: d }, e.currentTarget.getBoundingClientRect())}>
-              📍 {p.name}
+          <div key={it.key} className={'place-window' + (edge.first ? '' : ' cont-before') + (edge.last ? '' : ' cont-after') + (drag?.key === it.key ? ' dragging' : '')}
+            data-window={w.id} style={{ top, height: bottom - top, ['--c' as string]: safeHex(p.color) ?? 'var(--event)' }}
+            title={`Zeitfenster ${p.name} ${span}`}>
+            <button type="button" className="place-window-label" aria-label={`Zeitfenster ${p.name} ${span}`}
+              onPointerDown={e => onItemDown(e, it, d, 'move')}
+              {...tap(it.key, a => onItemClick({ kind: 'event', id: w.id, date: d }, a))}>
+              {!edge.first && '… '}📍 {p.name}
             </button>
+            {edge.last && <i className="rs place-window-rs" aria-hidden onPointerDown={e => { e.stopPropagation(); onItemDown(e, it, d, 'resize'); }} />}
           </div>
         );
       })}
@@ -225,7 +235,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         );
       })}
       {dragSeg && drag && (
-        <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '') + (dragSeg.first ? '' : ' cont-before') + (dragSeg.last ? '' : ' cont-after')}
+        <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '') + (drag.key.startsWith('win:') ? ' window' : '') + (dragSeg.first ? '' : ' cont-before') + (dragSeg.last ? '' : ' cont-after')}
           style={{ top: y(dragSeg.start), height: Math.max(16, y(dragSeg.end) - y(dragSeg.start) - 2), ['--c' as string]: drag.color }}>
           <b>{drag.title}</b>
           <span className="ghost-time">{rangeText(drag)}{drag.series ? ' · wöchentlich' : ''}</span>

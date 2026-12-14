@@ -637,6 +637,152 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     return `${files.length} Sport-Blöcke in „Privat“, ${d.external.length} fremde Termine`;
   });
 
+  /** Tage der laufenden Woche (Mo–So) und Index von heute (0 = Mo). */
+  const weekOfToday = () => {
+    const t = today0();
+    const i = (new Date(`${t}T12:00:00Z`).getUTCDay() + 6) % 7;
+    const add = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    return { i, days: Array.from({ length: 7 }, (_, k) => add(t, k - i)), add };
+  };
+  /** Ziehen mit der Maus von (x0, y0) nach (x1, y1) in mehreren Schritten. */
+  const mouseDrag = async (page, x0, y0, x1, y1) => {
+    await page.mouse.move(x0, y0);
+    await page.mouse.down();
+    await page.mouse.move(x0 + 6, y0 + 3, { steps: 2 });
+    await page.mouse.move(x1, y1, { steps: 10 });
+    await page.mouse.up();
+  };
+  const center = b => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+
+  await step('Apple 4d) Ganztägiger Termin (Mac): in der Ganztagszeile anlegen, ziehen, verlängern → Apple VALUE=DATE; in Apple verschoben → zurück in AllPlan', async () => {
+    try {
+    const { i, days, add } = weekOfToday();
+    // Beginn heute; Ziel ein Tag weiter (am Wochenende ein Tag früher), Ende ziehen auf den Tag danach (bleibt in der Woche)
+    const t = i < 5 ? i + 1 : i - 1, r = t + 1;
+    await closeSheet(B);
+    await B.getByRole('button', { name: 'Woche', exact: true }).click();
+    await B.getByRole('button', { name: 'Heute', exact: true }).click();
+    const head = d => B.locator(`.week-head .car-pane[data-off="0"] .dh:nth-child(${days.indexOf(d) + 1})`);
+    // Tippen auf eine freie Stelle der Ganztagszeile → „Neu“ mit „Ganztägig“ angehakt
+    await head(days[i]).click({ position: { x: 3, y: 3 } });
+    const dlg = B.locator('form.create');
+    await dlg.waitFor({ timeout: 5000 });
+    assert(await dlg.getByLabel('Ganztägig').isChecked(), '„Ganztägig“ nicht vorausgewählt');
+    await dlg.getByLabel('Titel').fill('E2E-Ganztag');
+    await dlg.getByRole('button', { name: 'Anlegen' }).click();
+    const ev0 = await waitFor(async () => (await localData(B)).events.find(e => e.title === 'E2E-Ganztag'), 'Termin angelegt');
+    assert(ev0.allDay === true && ev0.date === days[i] && ev0.start === 0 && ev0.end === 1440 && !ev0.endDate, JSON.stringify(ev0));
+    const chip = () => B.locator('.week-head .car-pane[data-off="0"] .allday.own', { hasText: 'E2E-Ganztag' });
+    await chip().first().waitFor({ timeout: 5000 });
+    assert(!(await B.locator('.item.event', { hasText: 'E2E-Ganztag' }).count()), 'ganztägiger Termin im Zeitraster');
+    // Verschieben: Chip auf die Spalte des Zieltags ziehen
+    const from = center(await chip().first().boundingBox());
+    const to = center(await head(days[t]).boundingBox());
+    await mouseDrag(B, from.x, from.y, to.x, from.y);
+    await waitFor(async () => (await localData(B)).events.find(e => e.id === ev0.id)?.date === days[t], `auf ${days[t]} verschoben`, 5000);
+    // Ende ziehen (Griff am rechten Rand) bis in die nächste Spalte
+    const grip = B.locator(`.week-head .car-pane[data-off="0"] .allday.own[data-allday="${ev0.id}"] .rs-x`);
+    await grip.waitFor({ timeout: 5000 });
+    const g = center(await grip.boundingBox());
+    const tr = center(await head(days[r]).boundingBox());
+    await mouseDrag(B, g.x, g.y, tr.x, g.y);
+    const ev1 = await waitFor(async () => { const e = (await localData(B)).events.find(x => x.id === ev0.id); return e?.endDate === days[r] && e; }, `bis ${days[r]} verlängert`, 5000);
+    assert(ev1.date === days[t] && ev1.allDay, JSON.stringify(ev1));
+    assert(await chip().count() >= 2, 'mehrtägiger Termin nicht an beiden Tagen');
+    await shot(B, 'allday-mac-woche');
+    await settled(B);
+    // Apple: ganztägig (DATE-Werte, Ende exklusiv), „frei“
+    const ymd = d => d.replace(/-/g, '');
+    const file = d => `allplan-ev-${ev0.id}-${ymd(d)}.ics`;
+    let obj;
+    await appleSyncUntil(B, async () => {
+      obj = (await fakeCal('AllPlan')).objects.find(o => o.name === file(days[t]));
+      return obj && obj.data.includes(`DTEND;VALUE=DATE:${ymd(add(days[r], 1))}`);
+    }, 'ganztägiger Termin im Kalender „AllPlan“');
+    assert(obj.data.includes(`DTSTART;VALUE=DATE:${ymd(days[t])}`) && obj.data.includes('TRANSP:TRANSPARENT') && !obj.data.includes('BEGIN:VALARM'), obj.data);
+    assert(!(await fakeCal('AllPlan')).objects.some(o => o.name === file(days[i])), 'altes Objekt (vor dem Verschieben) noch da');
+    // In Apple Kalender auf einen Tag (den bisherigen letzten) verschoben → AllPlan übernimmt die Tage
+    const moved = obj.data.replace(`DTSTART;VALUE=DATE:${ymd(days[t])}`, `DTSTART;VALUE=DATE:${ymd(days[r])}`);
+    await fake('PUT', `/__fake/object?cal=AllPlan&name=${encodeURIComponent(obj.name)}`, moved);
+    await appleSyncUntil(B, async () => {
+      const e = (await localData(B)).events.find(x => x.id === ev0.id);
+      const names = new Set((await fakeCal('AllPlan')).objects.map(o => o.name));
+      return e?.date === days[r] && !e.endDate && names.has(file(days[r])) && !names.has(file(days[t]));
+    }, 'Änderung aus Apple übernommen');
+    const sd = (await serverDoc()).data.events.find(x => x.id === ev0.id);
+    assert(sd.date === days[r] && !sd.endDate && sd.allDay, `Server: ${JSON.stringify(sd)}`);
+    await closeSheet(B);
+    return `angelegt ${days[i]}, gezogen → ${days[t]}–${days[r]}, aus Apple → ${days[r]}`;
+    } catch (e) { await shot(B, 'allday-fail-mac'); throw e; }
+  });
+
+  await step('Zeitfenster (Mac): am Namen auf einen anderen Tag/später ziehen, am unteren Rand verlängern; Tippen ins Fenster legt einen Eintrag an', async () => {
+    try {
+    const { i, days } = weekOfToday();
+    const t = i < 6 ? i + 1 : i - 1;
+    // Ort und Zeitfenster (heute 2:00–4:00, nachts: dort plant der Assistent nichts) über „Verwalten“ anlegen
+    await tab(B, 'Orte');
+    const pf = B.locator('.msheet form.form').first();
+    // Feld nach seiner Beschriftung (<label class="field"><span>…</span>…</label>; getByLabel enthielte bei <select> die Optionen)
+    const field = (form, text) => form.locator('label.field', { has: B.locator(':scope > span', { hasText: new RegExp(`^${text}$`) }) }).locator('input, select').first();
+    await field(pf, 'Name').fill('E2E-Ort');
+    await pf.getByRole('button', { name: 'Hinzufügen' }).click();
+    await tab(B, 'Termine');
+    const f = B.locator('.msheet form.form').first();
+    await field(f, 'Art').selectOption('window');
+    await field(f, 'Ort').selectOption({ label: 'E2E-Ort' });
+    await field(f, 'Datum').fill(days[i]);
+    await field(f, 'Von').fill('02:00');
+    await field(f, 'Bis').fill('04:00');
+    await f.getByRole('button', { name: 'Hinzufügen' }).click();
+    const w0 = await waitFor(async () => {
+      const d = await localData(B);
+      const p = d.places.find(x => x.name === 'E2E-Ort');
+      return p && d.events.find(e => e.kind === 'window' && e.placeId === p.id);
+    }, 'Zeitfenster angelegt');
+    assert(w0.date === days[i] && w0.start === 120 && w0.end === 240, JSON.stringify(w0));
+    await closeSheet(B);
+    await B.getByRole('button', { name: 'Heute', exact: true }).click();
+    const stripe = () => B.locator(`.week-body .car-pane[data-off="0"] .place-window[data-window="${w0.id}"]`);
+    // Raster so scrollen, dass 1:00 direkt unter dem (klebenden) Tageskopf steht – das Fenster liegt dann frei darunter
+    await B.evaluate(() => {
+      for (let p = document.querySelector('.week')?.parentElement; p && p !== document.body; p = p.parentElement) {
+        const o = getComputedStyle(p).overflowY;
+        if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) { p.scrollTop = 44; return; }
+      }
+      window.scrollTo(0, 44);
+    });
+    await sleep(200);
+    const label = stripe().first().locator('.place-window-label');
+    const lb = await label.boundingBox();
+    const col = await B.locator(`.week-body .car-pane[data-off="0"] .day[data-date="${days[t]}"]`).boundingBox();
+    // +1 Stunde (44 px) und in die Spalte des Zieltags
+    await mouseDrag(B, lb.x + lb.width / 2, lb.y + lb.height / 2, col.x + col.width / 2, lb.y + lb.height / 2 + 44);
+    const w1 = await waitFor(async () => { const e = (await localData(B)).events.find(x => x.id === w0.id); return e?.date === days[t] && e; }, 'Zeitfenster verschoben', 5000);
+    assert(w1.start === 180 && w1.end === 300 && w1.kind === 'window', JSON.stringify(w1));
+    // Länge: unteren Rand um 1 Stunde nach unten ziehen
+    const grip = stripe().first().locator('.place-window-rs');
+    await grip.waitFor({ timeout: 5000 });
+    const g = center(await grip.boundingBox());
+    await mouseDrag(B, g.x, g.y, g.x, g.y + 44);
+    const w2 = await waitFor(async () => { const e = (await localData(B)).events.find(x => x.id === w0.id); return e?.end === 360 && e; }, 'Zeitfenster verlängert', 5000);
+    assert(w2.start === 180 && w2.date === days[t], JSON.stringify(w2));
+    await shot(B, 'window-mac-woche');
+    // Tippen in die Fläche des Fensters (nicht auf den Namen) → „Neuer Eintrag“ wie auf freier Fläche
+    const sb = await stripe().first().boundingBox();
+    await B.mouse.click(sb.x + 10, sb.y + sb.height - 20);
+    const dlg = B.locator('form.create');
+    await dlg.waitFor({ timeout: 5000 });
+    await dlg.getByRole('button', { name: 'Abbrechen' }).click();
+    // Antippen des Namens öffnet das Popup des Zeitfensters
+    await stripe().first().locator('.place-window-label').click();
+    await B.locator('.event-dialog', { hasText: 'Zeitfenster an einem Ort' }).waitFor({ timeout: 5000 });
+    await B.keyboard.press('Escape');
+    await settled(B);
+    return `${days[i]} 2:00–4:00 → ${days[t]} 3:00–6:00`;
+    } catch (e) { await shot(B, 'window-fail-mac'); throw e; }
+  });
+
   await step('Apple 5) ausgeschaltet: es passiert nichts', async () => {
     await tab(A, '⚙');
     await A.getByLabel('Mit Apple Kalender abgleichen').uncheck();

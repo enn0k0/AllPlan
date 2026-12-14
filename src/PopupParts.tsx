@@ -91,14 +91,16 @@ export function DateStepper({ value, onChange, min, max }: { value: string; onCh
 }
 
 /** Zeit-Bearbeitung im Popup: optional Datum, dann Beginn/Ende als Drehräder. */
-export function TimeEditor({ date, onDate, minDate, maxDate, span, onSpan, children }: {
+export function TimeEditor({ date, onDate, minDate, maxDate, span, onSpan, children, noTime }: {
   date?: string; onDate?: (d: string) => void; minDate?: string; maxDate?: string;
   span: Span; onSpan: (r: Span) => void; children?: ReactNode;
+  /** ganztägig: nur das Datum */
+  noTime?: boolean;
 }) {
   return (
     <div className="pop-edit">
       {date && onDate && <DateStepper value={date} onChange={onDate} min={minDate} max={maxDate} />}
-      <TimeRangeWheel value={span} onChange={onSpan} />
+      {!noTime && <TimeRangeWheel value={span} onChange={onSpan} />}
       {children}
     </div>
   );
@@ -129,8 +131,10 @@ export function TimeRow({ span, editable, open, onToggle, extra, text }: {
  * Eintägig: die gewohnten gekoppelten Drehräder (Ende bleibt nach dem Beginn). Mehrtägig: Beginn und Ende
  * unabhängig, das Ende gilt am Endtag. Beginn-Datum ändern verschiebt den ganzen Termin (Dauer bleibt).
  */
-export function RangeEditor({ value, onChange, children, endDateLabel = 'Endet am' }: {
+export function RangeEditor({ value, onChange, children, endDateLabel = 'Endet am', allDay }: {
   value: DayRange; onChange: (r: DayRange) => void; children?: ReactNode; endDateLabel?: string;
+  /** ganztägig: nur erster und letzter Tag (keine Uhrzeiten) */
+  allDay?: boolean;
 }) {
   const last = value.endDate && value.endDate > value.date ? value.endDate : value.date;
   const multi = last > value.date;
@@ -141,7 +145,7 @@ export function RangeEditor({ value, onChange, children, endDateLabel = 'Endet a
         <span className="trange-label">{endDateLabel}</span>
         <DateStepper value={last} min={value.date} onChange={d => onChange(withEndDate(value, d))} />
       </div>
-      {multi ? (
+      {allDay ? null : multi ? (
         <div className="trange">
           <div className="trange-col">
             <span className="trange-label">Beginn</span>
@@ -160,6 +164,22 @@ export function RangeEditor({ value, onChange, children, endDateLabel = 'Endet a
       {children}
     </div>
   );
+}
+
+/** Kontrollkästchen „Ganztägig“ (wie in Apple Kalender) – Anlegen, Popup und Termin-Formular. */
+export function AllDayToggle({ value, onChange }: { value: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="allday-toggle">
+      <input type="checkbox" checked={value} onChange={e => onChange(e.target.checked)} />
+      <span>Ganztägig</span>
+    </label>
+  );
+}
+
+/** „ganztägig“ bzw. „ganztägig · bis Mittwoch, 16. Dezember“ */
+export function AllDayRangeText({ r }: { r: DayRange }) {
+  const multi = !!r.endDate && r.endDate > r.date;
+  return <><span className="pm-time">ganztägig</span>{multi && <span className="pm-sub">bis {fmtLongDay(r.endDate!)}</span>}</>;
 }
 
 /** „Mo, 14.12. 14:00 – Di, 15.12. 10:00“ bzw. eintägig wie TimeText. */

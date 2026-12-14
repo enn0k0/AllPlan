@@ -8,7 +8,8 @@ import { Popup } from './Popup';
 import { TimeRangeWheel } from './TimeWheel';
 import { Span, withStart } from './wheel';
 import { DayRange, isMultiDay, validRange, withRange } from './multiday';
-import { RangeEditor } from './PopupParts';
+import { AllDayToggle, RangeEditor } from './PopupParts';
+import { allDayText } from './allday';
 import { PlaceSelect } from './PlacesUI';
 
 type Kind = 'event' | 'task' | 'goal' | 'window';
@@ -36,6 +37,9 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
   const [range, setRange] = useState<DayRange>(() => at.endDate && at.endDate > at.date && at.end !== undefined
     ? { date: at.date, start: at.start, end: at.end, endDate: at.endDate }
     : { date: at.date, start: at.start, end: Math.min(24 * 60, at.end && at.end > at.start ? at.end : at.start + DEFAULT_MIN) });
+  // Ganztägig nur für feste Termine (Tippen in die Ganztagszeile schlägt es vor)
+  const [allDayOn, setAllDayOn] = useState(!!at.allDay);
+  const allDay = kind === 'event' && allDayOn;
   // Termine und Zeitfenster dürfen mehrtägig sein
   const ranged = kind === 'event' || kind === 'window';
   const multi = ranged && isMultiDay(range);
@@ -44,7 +48,12 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
   const setSpan = (sp: Span | ((r: Span) => Span)) => setRange(r => ({ date: r.date, ...(typeof sp === 'function' ? sp(span) : sp) }));
   const { start, end } = span;
   const [appleCalendar, setAppleCalendar] = useState<string | undefined>();
-  const ok = (kind === 'goal' ? data.goals.some(g => g.id === goalId) : kind === 'window' ? !!place : title.trim() !== '') && (multi ? validRange(range) : end > start);
+  const ok = (kind === 'goal' ? data.goals.some(g => g.id === goalId) : kind === 'window' ? !!place : title.trim() !== '') && (allDay || (multi ? validRange(range) : end > start));
+  const toggleAllDay = (on: boolean) => {
+    setAllDayOn(on);
+    // aus der Ganztagszeile (0–24 Uhr) zurück auf Uhrzeit: 9:00–10:00
+    if (!on && range.start === 0 && range.end >= 24 * 60) setRange(r => ({ ...r, start: 9 * 60, end: 10 * 60 }));
+  };
 
   const lockedBlock = (source: Block['source']): Block => ({
     id: uid(), weekStart: weekStartOf(range.date), date: range.date, start, end, source, status: 'planned', locked: true,
@@ -57,6 +66,11 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
     if (kind === 'window') {
       // Spontanes Zeitfenster (einmalig): blockiert nichts, Titel = Name des Orts
       const ev = withRange({ id: uid(), kind: 'window' as const, placeId: place!.id, title: place!.name, start, end, date: range.date, appleCalendar }, multi ? range : { date: range.date, start, end });
+      update(d => ({ ...d, events: [...d.events, ev] }));
+    } else if (allDay) {
+      // Ganztägig (auch mehrtägig): 0–24 Uhr je Tag, blockiert die Planung nicht
+      const ev = withRange({ id: uid(), title: t, allDay: true, start: 0, end: 24 * 60, date: range.date, appleCalendar },
+        { date: range.date, start: 0, endDate: range.endDate, end: 24 * 60 });
       update(d => ({ ...d, events: [...d.events, ev] }));
     } else if (kind === 'event') {
       const ev = withRange({ id: uid(), title: t, start, end, date: range.date, appleCalendar }, multi ? range : { date: range.date, start, end });
@@ -104,11 +118,13 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
               placeholder={kind === 'event' ? 'z. B. Zahnarzt' : 'z. B. Steuererklärung'} />
           </label>
         )}
-        {ranged ? <RangeEditor value={range} onChange={setRange} /> : <TimeRangeWheel value={span} onChange={setSpan} />}
+        {kind === 'event' && <AllDayToggle value={allDayOn} onChange={toggleAllDay} />}
+        {ranged ? <RangeEditor value={range} onChange={setRange} allDay={allDay} /> : <TimeRangeWheel value={span} onChange={setSpan} />}
         {kind !== 'goal' && <AppleCalendarField calendars={appleCals} value={appleCalendar} onChange={setAppleCalendar} />}
         <p className="muted small">
-          {multi ? `${fmtDay(range.date)} ${minToHm(range.start)} – ${fmtDay(range.endDate!)} ${minToHm(range.end)}` : `${minToHm(start)}–${minToHm(end)}`}
-          {kind === 'event' && (multi ? ' · mehrtägiger Termin' : ' · einmaliger Termin')}
+          {allDay ? allDayText(range) + (multi ? ` (${fmtDay(range.date)} – ${fmtDay(range.endDate!)})` : '')
+            : multi ? `${fmtDay(range.date)} ${minToHm(range.start)} – ${fmtDay(range.endDate!)} ${minToHm(range.end)}` : `${minToHm(start)}–${minToHm(end)}`}
+          {allDay ? ' · blockiert die Planung nicht' : kind === 'event' && (multi ? ' · mehrtägiger Termin' : ' · einmaliger Termin')}
           {kind === 'window' && ' · Zeitfenster: blockiert nichts, der Assistent plant hier bevorzugt'}
           {kind === 'task' && ' · neue Aufgabe, an dieser Stelle fixiert'}
           {kind === 'goal' && ' · fixierte Einheit, zählt zum Wochenziel'}
