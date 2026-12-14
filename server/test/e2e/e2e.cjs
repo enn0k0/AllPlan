@@ -600,6 +600,49 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     return `${files.length} Sport-Blöcke + 1 Termin in „Arbeit“`;
   });
 
+  await step('Vorschläge beim Tippen: „E2E-K“ schlägt „E2E-Kurs“ vor (iPhone antippen, Mac Pfeiltaste + Enter), übernimmt Kalender und Dauer', async () => {
+    // iPhone: ＋ → Titel tippen → Vorschlag antippen
+    await closeSheet(A);
+    await A.getByRole('button', { name: 'Neuer Eintrag', exact: true }).click();
+    const dlg = A.locator('form.create');
+    await dlg.waitFor({ timeout: 5000 });
+    await dlg.getByLabel('Titel').pressSequentially('e2e-k', { delay: 20 });
+    const opt = dlg.getByRole('option', { name: /E2E-Kurs/ });
+    await opt.waitFor({ timeout: 5000 });
+    const hint = await opt.innerText();
+    assert(/Arbeit/.test(hint), `Hinweis ohne Kalender: ${hint}`);
+    const box = await opt.boundingBox();
+    const vh = A.viewportSize().height;
+    assert(box && box.y >= 0 && box.y + box.height <= vh, `Vorschlag nicht sichtbar: ${JSON.stringify(box)}`);
+    await shot(A, 'vorschlaege-iphone');
+    await opt.tap();
+    assert((await dlg.getByLabel('Titel').inputValue()) === 'E2E-Kurs', 'Titel nicht übernommen');
+    assert(!(await dlg.getByRole('listbox').count()), 'Liste nach dem Übernehmen noch offen');
+    const arbeitId = (await localData(A)).appleCalendars.find(c => c.name === 'Arbeit').id;
+    assert((await dlg.getByLabel('Apple-Kalender').inputValue()) === arbeitId, 'Apple-Kalender nicht übernommen');
+    await dlg.getByRole('button', { name: 'Abbrechen' }).click();
+    // Mac: Termine → Titel tippen → ↓ + Enter wählt, Esc schließt nur die Liste
+    await tab(B, 'Termine');
+    const f = B.locator('form.form').first();
+    const title = f.getByLabel('Titel');
+    await title.pressSequentially('E2E-ku', { delay: 20 });
+    await f.getByRole('option', { name: /E2E-Kurs/ }).waitFor({ timeout: 5000 });
+    await title.press('ArrowDown');
+    await title.press('Enter');
+    assert((await title.inputValue()) === 'E2E-Kurs', 'Titel per Tastatur nicht übernommen');
+    assert((await f.getByLabel('Apple-Kalender').inputValue()) === arbeitId, 'Apple-Kalender (Mac) nicht übernommen');
+    await title.fill('');
+    await title.pressSequentially('E2E', { delay: 20 });
+    await f.getByRole('listbox').waitFor({ timeout: 5000 });
+    await title.press('Escape');
+    assert(!(await f.getByRole('listbox').count()) && (await B.locator('.msheet[aria-label="Verwalten"]').count()), 'Esc hat mehr als die Liste geschlossen');
+    await title.fill('');
+    await closeSheet(B);
+    const d = (await localData(B)).events.filter(e => e.title === 'E2E-Kurs');
+    assert(d.length === 1, `Termin wurde doppelt angelegt (${d.length})`);
+    return 'iPhone antippen + Mac Tastatur';
+  });
+
   await step('Apple 4c) Kalender wechseln (→ „Privat“, wird gelesen): Termine ziehen um, keine Doppel, fremde Termine unberührt', async () => {
     const konzert0 = (await fakeCal('Privat')).objects.find(o => o.name === 'konzert.ics');
     await tab(A, 'Ziele');

@@ -1,6 +1,9 @@
-import { FormEvent, useState } from 'react';
-import { fmtDay, minToHm, uid, weekStartOf } from './time';
-import { AppleCalendarInfo, Block, Data } from './types';
+import { FormEvent, useMemo, useState } from 'react';
+import { fmtDay, minToHm, nowInfo, uid, weekStartOf } from './time';
+import { AppleCalendarInfo, Block, CalendarExtras, Data, FixedEvent, Task } from './types';
+import { alarmsText } from './extras';
+import { endFor, eventPatch, normTitle, suggestIndex, suggestLocations, suggestTitles, Suggestion, taskPatch } from './suggest';
+import { SuggestField } from './Suggest';
 import { AppleCalendarField } from './appleCalendars';
 import type { CreateAt } from './WeekView';
 import { DEFAULT_MIN } from './gridCreate';
@@ -23,6 +26,8 @@ interface Props {
   appleCals?: AppleCalendarInfo[];
   onClose: () => void;
 }
+
+const clean = <T extends object>(x: T): Partial<T> => Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 /** Kleiner Dialog nach Klick in eine freie Stelle des Kalenders (oder nach dem Aufziehen eines Bereichs). */
 export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
@@ -48,6 +53,48 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
   const setSpan = (sp: Span | ((r: Span) => Span)) => setRange(r => ({ date: r.date, ...(typeof sp === 'function' ? sp(span) : sp) }));
   const { start, end } = span;
   const [appleCalendar, setAppleCalendar] = useState<string | undefined>();
+  // Aus einem Vorschlag übernommen (wie Apple): Ort, Erinnerungen, Fahrzeit; bei Aufgaben auch Vorlieben
+  const [extras, setExtras] = useState<Pick<FixedEvent, 'placeId' | 'location' | 'alarms' | 'travelBefore' | 'travelAfter'>>({});
+  const [taskExtra, setTaskExtra] = useState<Partial<Pick<Task, 'priority' | 'window' | 'preferredPlaces' | 'excludedPlaces'>>>({});
+  const idx = useMemo(() => suggestIndex(data, nowInfo().date), [data]);
+  const pickTitle = (s: Suggestion) => {
+    setTitle(s.title);
+    const a = s.attrs;
+    if (s.kind === 'window' && a.placeId && places.some(p => p.id === a.placeId)) {
+      setKind('window');
+      setPlaceId(a.placeId);
+    } else if (s.kind === 'goal' && kind !== 'task') {
+      const g = data.goals.find(x => normTitle(x.title) === s.key);
+      if (g) { setKind('goal'); setGoalId(g.id); }
+    }
+    if (a.appleCalendar) setAppleCalendar(a.appleCalendar);
+    if (kind === 'event' && a.allDay) setAllDayOn(true);
+    else if (a.duration && !(kind === 'event' && allDayOn)) setSpan(r => ({ start: r.start, end: endFor(r.start, a.duration!) }));
+    const p = kind === 'task' ? taskPatch(s) : eventPatch(s, range.start);
+    setExtras(x => ({
+      ...x,
+      ...(p.placeId ? { placeId: p.placeId, location: undefined } : p.location ? { placeId: undefined, location: p.location } : {}),
+      ...(p.alarms ? { alarms: p.alarms } : {}),
+      ...('travelBefore' in p && (p.travelBefore || p.travelAfter) ? { travelBefore: p.travelBefore, travelAfter: p.travelAfter } : {}),
+    }));
+    if (kind === 'task') {
+      const t = taskPatch(s);
+      setTaskExtra({ priority: t.priority, window: t.window, preferredPlaces: t.preferredPlaces, excludedPlaces: t.excludedPlaces });
+    }
+  };
+  const locPlace = places.find(p => p.id === extras.placeId);
+  const locText = locPlace ? locPlace.name : extras.location ?? '';
+  const ext = (x: CalendarExtras): CalendarExtras => {
+    const out: CalendarExtras = {};
+    if (locPlace) out.placeId = locPlace.id; else if (x.location?.trim()) out.location = x.location.trim();
+    if (x.alarms) out.alarms = x.alarms;
+    return out;
+  };
+  const travel = !allDay && kind === 'event' ? { travelBefore: extras.travelBefore || undefined, travelAfter: extras.travelAfter || undefined } : {};
+  const carried = [
+    extras.alarms && `🔔 ${alarmsText(extras.alarms)}`,
+    travel.travelBefore || travel.travelAfter ? `Fahrt ${(travel.travelBefore ?? 0) + (travel.travelAfter ?? 0)} min` : '',
+  ].filter(Boolean).join(' · ');
   const ok = (kind === 'goal' ? data.goals.some(g => g.id === goalId) : kind === 'window' ? !!place : title.trim() !== '') && (allDay || (multi ? validRange(range) : end > start));
   const toggleAllDay = (on: boolean) => {
     setAllDayOn(on);
@@ -69,17 +116,17 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
       update(d => ({ ...d, events: [...d.events, ev] }));
     } else if (allDay) {
       // Ganztägig (auch mehrtägig): 0–24 Uhr je Tag, blockiert die Planung nicht
-      const ev = withRange({ id: uid(), title: t, allDay: true, start: 0, end: 24 * 60, date: range.date, appleCalendar },
+      const ev = withRange({ id: uid(), title: t, allDay: true, start: 0, end: 24 * 60, date: range.date, appleCalendar, ...ext(extras) },
         { date: range.date, start: 0, endDate: range.endDate, end: 24 * 60 });
       update(d => ({ ...d, events: [...d.events, ev] }));
     } else if (kind === 'event') {
-      const ev = withRange({ id: uid(), title: t, start, end, date: range.date, appleCalendar }, multi ? range : { date: range.date, start, end });
+      const ev = withRange({ id: uid(), title: t, start, end, date: range.date, appleCalendar, ...ext(extras), ...travel }, multi ? range : { date: range.date, start, end });
       update(d => ({ ...d, events: [...d.events, ev] }));
     } else if (kind === 'task') {
       const id = uid();
       update(d => ({
         ...d,
-        tasks: [...d.tasks, { id, title: t, minutes: end - start, priority: 2, done: false, appleCalendar }],
+        tasks: [...d.tasks, { id, title: t, minutes: end - start, priority: 2, done: false, appleCalendar, ...ext(extras), ...clean(taskExtra) }],
         blocks: [...d.blocks, lockedBlock({ type: 'task', id })],
       }));
     } else {
@@ -112,11 +159,15 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
         ) : kind === 'window' ? (
           <PlaceSelect places={places} value={placeId} onChange={setPlaceId} />
         ) : (
-          <label className="field">
-            <span>Titel</span>
-            <input autoFocus value={title} onChange={e => setTitle(e.target.value)}
-              placeholder={kind === 'event' ? 'z. B. Zahnarzt' : 'z. B. Steuererklärung'} />
-          </label>
+          <SuggestField label="Titel" autoFocus value={title} onChange={setTitle} enterKeyHint="done"
+            placeholder={kind === 'event' ? 'z. B. Zahnarzt' : 'z. B. Steuererklärung'}
+            suggestions={q => suggestTitles(idx, q)} onPick={pickTitle} />
+        )}
+        {(kind === 'event' || kind === 'task') && (
+          <SuggestField label="Ort (optional)" className="create-loc" value={locText} placeholder={places.length ? 'Ort oder Adresse' : 'z. B. Fitnessstudio'}
+            onChange={v => setExtras(x => ({ ...x, placeId: undefined, location: v }))}
+            suggestions={q => suggestLocations(idx, q)} heading="Orte"
+            onPick={s => setExtras(x => ({ ...x, placeId: s.attrs.placeId, location: s.attrs.placeId ? undefined : s.attrs.location ?? s.title }))} />
         )}
         {kind === 'event' && <AllDayToggle value={allDayOn} onChange={toggleAllDay} />}
         {ranged ? <RangeEditor value={range} onChange={setRange} allDay={allDay} /> : <TimeRangeWheel value={span} onChange={setSpan} />}
@@ -128,6 +179,7 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
           {kind === 'window' && ' · Zeitfenster: blockiert nichts, der Assistent plant hier bevorzugt'}
           {kind === 'task' && ' · neue Aufgabe, an dieser Stelle fixiert'}
           {kind === 'goal' && ' · fixierte Einheit, zählt zum Wochenziel'}
+          {carried && (kind === 'event' || kind === 'task') && ` · übernommen: ${carried}`}
         </p>
         <div className="pop-actions">
           <button type="submit" className="primary" disabled={!ok}>Anlegen</button>

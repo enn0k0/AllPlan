@@ -1,10 +1,12 @@
 import { isMultiDay, lastDay, validRange, withRange } from './multiday';
-import { ReactNode, useState } from 'react';
+import { ReactNode, useMemo, useState } from 'react';
+import { defined, eventPatch, suggestIndex, suggestTitles, Suggestion, taskPatch } from './suggest';
+import { SuggestField } from './Suggest';
 import { emptyData, migrate } from './store';
 import { cleanExtras } from './extras';
 import { AlarmPicker, DetailsSection } from './Details';
 import { exceptionsOf, resetOccurrence } from './exceptions';
-import { fmtDay, fmtDuration, hmToMin, minToHm, uid, WEEKDAYS } from './time';
+import { fmtDay, fmtDuration, hmToMin, minToHm, nowInfo, uid, WEEKDAYS } from './time';
 import { Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
 import { AppleCalendarField } from './appleCalendars';
 import type { AppleCalendarInfo } from './types';
@@ -175,6 +177,18 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
     });
     setEv(blank());
   };
+  // Vorschläge beim Tippen (nur beim Anlegen): Titel und Eigenschaften des zuletzt verwendeten Eintrags
+  const idx = useMemo(() => suggestIndex(data, today), [data, today]);
+  const pickEvent = (s: Suggestion) => {
+    if (s.kind === 'window' && placeById(data, s.attrs.placeId)) {
+      setEv({ ...ev, kind: 'window', placeId: s.attrs.placeId, title: s.title, allDay: undefined, travelBefore: undefined, travelAfter: undefined,
+        ...(s.attrs.duration && !ev.allDay ? { end: Math.min(24 * 60, ev.start + s.attrs.duration) } : {}) });
+      return;
+    }
+    const { allDay: on, ...p } = eventPatch(s, ev.start);
+    const next = { ...ev, ...defined(p) };
+    setEv(on ? setAllDay(next, true) : next);
+  };
   const sorted = [...data.events].sort((a, b) => (a.date ?? '0').localeCompare(b.date ?? '0') || a.start - b.start);
   const live = data.events.find(x => x.id === ev.id);
   const exc = live && !live.date ? exceptionsOf(live) : [];
@@ -201,7 +215,10 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
         )}
         {win
           ? <PlaceSelect places={places} value={winPlace?.id} onChange={placeId => set({ placeId })} />
-          : <Field label="Titel"><input value={ev.title} onChange={e => set({ title: e.target.value })} placeholder="z. B. Arbeit, Arzt" /></Field>}
+          : editing
+            ? <Field label="Titel"><input value={ev.title} onChange={e => set({ title: e.target.value })} placeholder="z. B. Arbeit, Arzt" /></Field>
+            : <SuggestField label="Titel" value={ev.title} onChange={title => set({ title })} placeholder="z. B. Arbeit, Arzt"
+              suggestions={q => suggestTitles(idx, q)} onPick={pickEvent} />}
         {win && <p className="muted small">Ein Zeitfenster blockiert nichts: Der Assistent plant dort zuerst Ziele und Aufgaben, die diesen Ort bevorzugen,
           dann solche ohne Ort – nur so viel, wie sie brauchen. Feste Termine im Fenster blockieren weiterhin.</p>}
         <div className="grid2">
@@ -222,7 +239,7 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
         {allDay && <p className="muted small">Ganztägig: steht in der Ganztagszeile und blockiert die Planung nicht (wie ganztägige Termine aus Apple Kalender). Für freie Tage gibt es „Urlaub“.</p>}
         {weekly && <Field label="Tage"><DayPicker value={ev.weekdays ?? []} onChange={weekdays => set({ weekdays })} /></Field>}
         <AppleCalendarField calendars={appleCals} value={ev.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
-        {!win && <DetailsSection key={ev.id} value={ev} onChange={set} apple={false} places={places} />}
+        {!win && <DetailsSection key={ev.id} value={ev} onChange={set} apple={false} places={places} suggest={idx} />}
         {badTime && <p className="err">Ende muss nach dem Beginn liegen.</p>}
         {editing && weekly && exc.length > 0 && <>
           <h3>Ausnahmen ({exc.length})</h3>
@@ -268,6 +285,8 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
     update(d => ({ ...d, tasks: upsert(d.tasks, clean) }));
     setT(blank());
   };
+  const idx = useMemo(() => suggestIndex(data, nowInfo().date), [data]);
+  const pickTask = (s: Suggestion) => setT({ ...t, ...defined(taskPatch(s)) });
   const sorted = [...data.tasks].sort((a, b) => Number(a.done) - Number(b.done) || (a.deadline ?? '9').localeCompare(b.deadline ?? '9'));
   return (
     <div className="panel">
@@ -283,7 +302,10 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
       </ul>
       <form className="form" onSubmit={e => { e.preventDefault(); save(); }}>
         <h3>{editing ? 'Aufgabe bearbeiten' : 'Neue Aufgabe'}</h3>
-        <Field label="Titel"><input value={t.title} onChange={e => set({ title: e.target.value })} placeholder="z. B. Steuererklärung" /></Field>
+        {editing
+          ? <Field label="Titel"><input value={t.title} onChange={e => set({ title: e.target.value })} placeholder="z. B. Steuererklärung" /></Field>
+          : <SuggestField label="Titel" value={t.title} onChange={title => set({ title })} placeholder="z. B. Steuererklärung"
+            suggestions={q => suggestTitles(idx, q)} onPick={pickTask} />}
         <div className="grid2">
           <Field label="Aufwand (min)"><input type="number" min={15} step={15} value={t.minutes} onChange={e => set({ minutes: Number(e.target.value) })} /></Field>
           <Field label="Deadline (optional)"><input type="date" value={t.deadline ?? ''} onChange={e => set({ deadline: e.target.value || undefined })} /></Field>
@@ -304,7 +326,7 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
         </label>
         <PlacePrefsField places={data.places ?? []} value={t} onChange={set} />
         <AppleCalendarField calendars={appleCals} value={t.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
-        <DetailsSection key={t.id} value={t} onChange={set} places={data.places ?? []} />
+        <DetailsSection key={t.id} value={t} onChange={set} places={data.places ?? []} suggest={idx} />
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
           {editing && <>

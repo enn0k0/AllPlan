@@ -6,17 +6,27 @@ import { effectiveTarget, goalProgress, Issue } from './scheduler';
 import { sampleData } from './store';
 import { fmtDuration, minToHm, Now, weekStartOf } from './time';
 import { Data, Place } from './types';
+import { enrichQuick, suggestIndex, suggestTitles } from './suggest';
+import { SuggestField } from './Suggest';
+import { assignedCalendar } from './appleCalendars';
 import { displayColor } from './theme';
 
 type Update = (fn: (d: Data) => Data) => void;
 
 const EXAMPLES = ['Zahnarzt Do 14 Uhr 1h', 'jeden Mo und Mi 18-19 Uhr Chor', 'Sport 3x pro Woche abends 60min', 'Bericht bis Fr 2h wichtig'];
 
-function QuickAdd({ now, update, places }: { now: Now; update: Update; places: Place[] }) {
+function QuickAdd({ now, update, places, data }: { now: Now; update: Update; places: Place[]; data: Data }) {
   const [text, setText] = useState('');
   const [added, setAdded] = useState<string | null>(null);
+  // Vorschläge beim Tippen (frühere Titel); bekannter Titel übernimmt Ort, Kalender, Erinnerungen, Fahrzeit
+  const idx = useMemo(() => suggestIndex(data, now.date), [data, now.date]);
   // Bekannte Orte: „Uni morgen 13–18“ wird zum Zeitfenster
-  const result = useMemo(() => parseQuick(text, now, places), [text, now, places]);
+  const parsed = useMemo(() => parseQuick(text, now, places), [text, now, places]);
+  const enriched = useMemo(() => (parsed ? enrichQuick(idx, parsed, {
+    calendar: id => assignedCalendar(data, id)?.name,
+    place: id => places.find(p => p.id === id)?.name,
+  }) : null), [parsed, idx, data, places]);
+  const result = enriched?.result ?? null;
   const submit = () => {
     if (!result) return;
     update(d => applyQuick(d, result));
@@ -26,18 +36,22 @@ function QuickAdd({ now, update, places }: { now: Now; update: Update; places: P
   return (
     <div className="quick">
       <form onSubmit={e => { e.preventDefault(); submit(); }} className="quick-row">
-        <input
+        <SuggestField
+          className="quick-suggest"
           value={text}
-          onChange={e => { setText(e.target.value); setAdded(null); }}
+          onChange={v => { setText(v); setAdded(null); }}
           placeholder="Schnelleingabe, z. B. „Zahnarzt Do 14 Uhr“"
           aria-label="Schnelleingabe"
           enterKeyHint="done"
+          suggestions={q => suggestTitles(idx, q, { kinds: ['event', 'external', 'task', 'goal', 'project'] })}
+          // Titel übernehmen und weitertippen (z. B. „ Do 14 Uhr“)
+          onPick={s => { setText(`${s.title} `); setAdded(null); }}
         />
         <button type="submit" className="primary" disabled={!result} aria-label="Übernehmen">＋</button>
       </form>
       {text.trim() ? (
         result
-          ? <button type="button" className={`quick-preview k-${result.kind}`} onClick={submit} title="Klicken oder Enter zum Übernehmen">{describeQuick(result)}</button>
+          ? <button type="button" className={`quick-preview k-${result.kind}`} onClick={submit} title="Klicken oder Enter zum Übernehmen">{describeQuick(result)}{enriched?.carried ? ` · wie zuletzt: ${enriched.carried}` : ''}</button>
           : <p className="muted small quick-hint">Noch nicht verstanden. Beispiele: {EXAMPLES.map(x => `„${x}“`).join(', ')}</p>
       ) : added ? <p className="small quick-ok">✓ Hinzugefügt – {added}</p> : null}
     </div>
@@ -131,7 +145,7 @@ export function Assistant({ data, ws, now, issues, update, notify, onNotify, ext
 
   return (
     <div className="panel">
-      <QuickAdd now={now} update={update} places={data.places ?? []} />
+      <QuickAdd now={now} update={update} places={data.places ?? []} data={data} />
 
       {empty ? (
         <div className="card">
