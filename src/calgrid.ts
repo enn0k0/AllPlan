@@ -1,7 +1,8 @@
 /**
  * Datumsraster und Tageszusammenfassungen für Monats- und Jahresansicht (reine Funktionen, ohne React).
  */
-import { activeEvents, absenceOn, externalOn, titleOf, windowsOn } from './scheduler';
+import { activeEvents, absenceOn, blockTask, externalOn, titleOf, windowsOn } from './scheduler';
+import { goalGroups } from './goalgroup';
 import { placeById } from './places';
 import { allDayOn } from './allday';
 import { safeHex } from './appleCalendars';
@@ -117,7 +118,20 @@ export function makeSummarizer(data: Data): (date: string) => DaySummary {
       entries.push({ key: ev.id, kind: 'event', title: ev.title, color: itemColor(data, it), start: ev.start, end: ev.end,
         series: !ev.date, icons: entryIcons(it, iconOpts) });
     }
-    for (const b of blocks.get(date) ?? []) {
+    // Zielblock mit Aufgaben („Block im Block“): kompakt als ein Eintrag „Ziel: Aufgabe A, Aufgabe B“
+    const dayBlocks = blocks.get(date) ?? [];
+    const groups = goalGroups(dayBlocks);
+    const inGroup = new Set(groups.flat().map(b => b.id));
+    for (const g of groups) {
+      const b = g[0];
+      const it = { kind: 'block' as const, b: { ...b, projectTask: undefined } };
+      const tasks = [...new Set(g.map(x => blockTask(data, x)?.title).filter((t): t is string => !!t))];
+      const goal = data.goals.find(x => x.id === b.source.id)?.title ?? '';
+      entries.push({ key: `grp:${b.id}`, kind: 'block', title: `${goal}: ${tasks.join(', ')}`, color: itemColor(data, it), start: b.start,
+        end: g[g.length - 1].end, status: g.every(x => x.status === 'done') ? 'done' : g.find(x => x.status !== 'done')!.status, icons: entryIcons(it, iconOpts) });
+    }
+    for (const b of dayBlocks) {
+      if (inGroup.has(b.id)) continue;
       const it = { kind: 'block' as const, b };
       entries.push({ key: b.id, kind: 'block', title: titleOf(data, b), color: itemColor(data, it), start: b.start, end: b.end,
         status: b.status, icons: entryIcons(it, iconOpts) });

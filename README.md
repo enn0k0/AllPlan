@@ -162,6 +162,26 @@ als Blöcke im Kalender.
   eingeplant, und der Assistent sagt es („… braucht mehr Zeit als das Ziel … hergibt – zusätzlich eingeplant“).
   Karten und Liste zeigen das Ziel als Chip, die Ziel-Liste die Zahl der zugeordneten offenen Aufgaben.
   Zielblöcke an Ziele mit Einheiten („3× …“, täglich) werden nicht geteilt: ein Block gehört ganz einer Aufgabe.
+- **Block im Block:** Im Kalender (Tag/Woche) erscheint ein Zielblock mit Aufgaben als **äußerer Block** (Ziel,
+  Farbe, ganze Dauer; Zielname senkrecht am linken Streifen), die Aufgaben-Teile als **innere Blöcke** an ihrer Zeit;
+  freie Zielzeit bleibt leer (antippbar). Die Monatsansicht zeigt kompakt „Ziel: Aufgabe A, Aufgabe B“. Apple
+  Kalender bekommt weiter **einen Termin je Teil** (Titel = Aufgabe bzw. Ziel) – so steht dort, woran man gerade
+  arbeitet. Am Streifen verschiebt man den ganzen Zielblock. Innere Blöcke lassen sich ziehen und in der Länge ändern
+  (Maus und Touch, auch die Zeit im Popup): **länger** schiebt die folgenden Aufgaben (gleiche Länge) nach hinten,
+  passt es nicht mehr, **wächst der Zielblock** (Änderung der Zielzeit: andere, nicht fixierte Blöcke des Ziels
+  werden gekürzt); **kürzer** zieht die folgenden nach vorn, die frei gewordene Zeit am Ende bleibt Zielzeit
+  (bekommt die nächste offene Aufgabe); **verschieben** im Block ordnet die anderen Teile um ihn herum; **heraus
+  ziehen** (andere Zeit/anderer Tag) macht ihn zu einem eigenen Block des Ziels, weiter mit der Aufgabe, die übrigen
+  Teile rücken zusammen. Bearbeitete Teile sind fixiert (📌) wie jede Handänderung. Das Popup eines inneren Blocks
+  zeigt „Aufgabe · Ziel · Projekt“, „Dieser Teil erledigt“, „Aufgabe erledigt“ und „Aufgabe öffnen“.
+- **Früher fertig:** Wird eine Aufgabe (oder Unteraufgabe) des Ziels erledigt, bevor ihre Zielzeit verbraucht ist –
+  im Projektmanager, per „Aufgabe erledigt“ im Popup oder „Als Erledigt markieren“ –, bekommen die **nächsten
+  Aufgaben** die Zeit sofort (gleiche Reihenfolge-Regeln): Läuft ihr Block gerade, wird bei „jetzt“ geteilt – die
+  verstrichene Zeit zählt als **erledigt für die Aufgabe**, der Rest (samt direkt folgender Teile) geht ab jetzt an
+  die nächste Aufgabe und wird bei Bedarf wieder geteilt. Spätere Teile werden nur neu beschriftet, **keine
+  Blockzeit verschiebt sich**, andere Ziele bleiben unberührt; ohne weitere Aufgabe zeigt die Zeit den Zielnamen.
+  Die Wochenzeit des Ziels bleibt gleich. Hinweis (Meldung und Assistent): „„X“ früher erledigt – „Y“ rückt nach
+  (heute 14:30)“.
 - **Offline & Sync:** Projekte liegen auf dem Gerät (IndexedDB) und gehen auch ohne Anmeldung. Angemeldet werden
   Änderungen einzeln abgeglichen (gleichzeitige Änderungen auf mehreren Geräten oder durch Claude werden je Feld
   zusammengeführt); beim ersten Anmelden wird alles Lokale hochgeladen. Das Backup (Einstellungen → „Backup
@@ -758,6 +778,15 @@ as blocks in the calendar.
   scheduled **additionally** like a normal project task and the assistant says so. Cards and the list show the goal as
   a chip, the goal list shows the number of assigned open tasks. Blocks of goals counted in sessions (“3× …”, daily)
   are not split: a block belongs to one task.
+- **Block within a block:** a goal block with tasks shows as an **outer block** (goal, colour, full duration) with the
+  task parts as **inner blocks**; free goal time stays empty; the month view shows “Goal: Task A, Task B”. Apple
+  Calendar keeps one event per part. Inner blocks can be dragged and resized: longer pushes the following tasks back
+  (the goal block grows if needed), shorter pulls them forward, moving re-flows the others, dragging out makes it a
+  goal block of its own (still linked to the task). Edited parts are pinned. The popup offers “part done”, “task
+  done” and “open task”.
+- **Finished early:** when a goal-linked task is marked done before its goal time is used up, the next tasks get the
+  time immediately; a running block is split at “now” (elapsed time counts as done for the finished task), later
+  parts are relabelled, no block times move. Hint: “„X“ früher erledigt – „Y“ rückt nach (heute 14:30)”.
 - **Offline & sync:** projects are stored on the device (IndexedDB) and work without signing in. When signed in,
   changes are synced one by one (simultaneous edits on several devices or by Claude are merged per field); on the
   first sign-in everything local is uploaded. The backup (settings → „Backup exportieren“) includes the projects.

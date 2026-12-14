@@ -950,12 +950,14 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
 }
 
 /**
- * Trägt der Zielblock eine Aufgabe, die nicht mehr an diesem Ziel arbeitet (erledigt, gelöscht oder einem anderen
- * Ziel zugeordnet)? Dann vergibt der Planer seine Zeit neu (siehe planCore).
+ * Trägt der (fixierte) Zielblock eine Aufgabe, die nicht mehr an diesem Ziel arbeitet (erledigt oder einem anderen
+ * Ziel zugeordnet)? Dann vergibt der Planer seine Zeit neu (siehe planCore). Unbekannte Aufgaben (gelöscht bzw. auf
+ * diesem Gerät noch nicht abgeglichen) behalten ihre Beschriftung – sonst löschte ein Gerät mit altem Projektstand
+ * die von Hand gesetzte Zuordnung.
  */
 function finishedLabel(d: Pick<Data, 'projectTasks'>, b: Block): boolean {
   const t = d.projectTasks?.find(x => x.id === b.projectTask);
-  return !t || t.done || t.goalId !== b.source.id;
+  return !!t && (t.done || t.goalId !== b.source.id);
 }
 
 /** Kleinster Teil eines aufgeteilten Zielblocks (min); kleinere Reste bekommt die Aufgabe davor. */

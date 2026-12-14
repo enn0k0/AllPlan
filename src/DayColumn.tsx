@@ -3,6 +3,7 @@ import { absenceOn, activeEvents, blockTask, externalOn, titleOf, windowsOn } fr
 import { blockLocation } from './extras';
 import { eventTitle, itemPlace, placeById } from './places';
 import { reschedulable } from './blockMove';
+import { goalGroups } from './goalgroup';
 import { minToHm, Now, weekdayOf, WEEKDAYS } from './time';
 import { DayRange, isMultiDay, rangeSegment, segmentEdges } from './multiday';
 import { displayColor } from './theme';
@@ -14,7 +15,7 @@ export type Selection = { kind: 'block'; id: string } | { kind: 'event'; id: str
 
 export type Item = { key: string; start: number; end: number; lane: number; lanes: number } & (
   | { kind: 'event'; ev: FixedEvent }
-  | { kind: 'block'; b: Block }
+  | { kind: 'block'; b: Block; /** äußerer Zielblock mit Aufgaben-Teilen („Block im Block“, siehe goalgroup.ts) */ group?: Block[] }
   | { kind: 'external'; x: ExternalEvent }
 );
 
@@ -36,6 +37,8 @@ export interface Drag {
   end: number;
   /** Mehrtägiger Termin: letzter Tag (end gilt dort); Vorschau erscheint als Abschnitt je Tag */
   endDate?: string;
+  /** Ganzer äußerer Zielblock („Block im Block“): ids aller Teile */
+  group?: string[];
 }
 
 export const H = 44; // Pixel pro Stunde
@@ -141,11 +144,16 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
   const recurring = useMemo(() => recurringExternal(data.external), [data.external]);
   const tap = useTap();
   const iconsOf = (it: Item) => <EntryIcon icons={entryIcons(it, { highlightApple, recurringExternal: recurring })} />;
+  const dayBlocks = data.blocks.filter(b => b.date === d && b.weekStart === ws);
+  const groups = goalGroups(dayBlocks);
+  const inGroup = new Set(groups.flat().map(b => b.id));
   const items: Item[] = [
     ...activeEvents(data, d, { external: false }).map(ev => ({ key: ev.id, kind: 'event' as const, ev, start: ev.start, end: ev.end, lane: 0, lanes: 1 })),
     // Apple-Termine: immer sichtbar (auch an Abwesenheitstagen), ganztägige stehen im Tageskopf
     ...externalOn(data, d, false).map(x => ({ key: `ext:${x.id}`, kind: 'external' as const, x, start: x.start, end: Math.max(x.end, x.start + 15), lane: 0, lanes: 1 })),
-    ...data.blocks.filter(b => b.date === d && b.weekStart === ws).map(b => ({ key: b.id, kind: 'block' as const, b, start: b.start, end: b.end, lane: 0, lanes: 1 })),
+    ...dayBlocks.filter(b => !inGroup.has(b.id)).map(b => ({ key: b.id, kind: 'block' as const, b, start: b.start, end: b.end, lane: 0, lanes: 1 })),
+    // Zielblock mit Aufgaben: ein äußerer Block, die Teile darin (siehe unten)
+    ...groups.map(g => ({ key: `grp:${g[0].id}`, kind: 'block' as const, b: g[0], group: g, start: g[0].start, end: g[g.length - 1].end, lane: 0, lanes: 1 })),
   ];
 
   // Zeitfenster an Orten: farbiger Hintergrundstreifen mit Namen (blockieren nichts, liegen unter den Einträgen)
@@ -223,6 +231,45 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           );
         }
         const b = it.b;
+        if (it.group) {
+          // „Block im Block“: äußerer Zielblock (Ziel, Farbe, ganze Dauer), innen die Aufgaben-Teile nach ihrer Zeit;
+          // freie Zielzeit bleibt leer. Am Ziel-Streifen links wird der ganze Block verschoben.
+          const g = it.group;
+          const goal = data.goals.find(x => x.id === b.source.id);
+          const all = g.every(x => reschedulable(x));
+          const done = g.every(x => x.status === 'done');
+          const tasks = g.map(x => blockTask(data, x)?.title).filter(Boolean);
+          return (
+            <div key={it.key} className={'item block goal-outer' + (done ? ' done' : '') + (g.some(x => x.locked) ? ' locked' : '') + dragging}
+              style={{ ...style, ['--c' as string]: itemColor(data, { kind: 'block', b: { ...b, projectTask: undefined } }) }}
+              data-goal-block={b.source.id} title={`🎯 ${goal?.title ?? ''} ${time}${tasks.length ? ` · ${tasks.join(', ')}` : ''}`}>
+              <button type="button" className={'goal-outer-label' + (all ? ' draggable' : '')} aria-label={`Ziel ${goal?.title ?? ''} ${time}`}
+                onPointerDown={all ? e => onItemDown(e, it, d, 'move') : undefined}
+                {...tap(it.key, a => onItemClick({ kind: 'block', id: (g.find(x => !x.projectTask) ?? g[0]).id }, a))}>
+                <span>{done ? '✓ ' : ''}{goal?.title}</span>
+              </button>
+              {g.map(x => {
+                const pt = blockTask(data, x);
+                const top = y(x.start) - y(it.start);
+                const h = Math.max(10, y(x.end) - y(x.start) - 1);
+                const part: Item = { key: x.id, kind: 'block', b: x, start: x.start, end: x.end, lane: 0, lanes: 1 };
+                const mv = reschedulable(x);
+                const t = `${minToHm(x.start)}–${minToHm(x.end)}`;
+                const label = pt ? pt.title : `${goal?.title ?? ''} (frei)`;
+                return (
+                  <button key={x.id} type="button" className={'inner ' + x.status + (pt ? '' : ' free') + (mv ? ' draggable' : '') + (drag?.key === x.id ? ' dragging' : '')}
+                    style={{ top, height: h }} data-block={x.id} title={`${label} ${t}`} aria-label={`${label} ${t}`}
+                    onPointerDown={mv ? e => { e.stopPropagation(); onItemDown(e, part, d, 'move'); } : undefined}
+                    {...tap(x.id, a => onItemClick({ kind: 'block', id: x.id }, a))}>
+                    {pt && <b>{x.status === 'done' ? '✓ ' : ''}{x.locked ? '📌 ' : ''}{pt.title}</b>}
+                    {pt && h >= 30 && <span>{t}</span>}
+                    {mv && <i className="rs" aria-hidden onPointerDown={e => { e.stopPropagation(); onItemDown(e, part, d, 'resize'); }} />}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        }
         const movable = reschedulable(b);
         // Zielblock, der an einer Projektaufgabe arbeitet: Titel der Aufgabe, Farbe des Ziels, kleines Ziel-Label
         const goalOf = blockTask(data, b) ? data.goals.find(g => g.id === b.source.id) : undefined;

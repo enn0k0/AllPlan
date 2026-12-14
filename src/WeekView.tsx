@@ -6,6 +6,7 @@ import { addDays, minToHm, Now, nowInfo, parseISODate, weekdayOf, weekStartOf, W
 import { Data } from './types';
 import { moveOccurrence, resetOccurrence } from './exceptions';
 import { rescheduleBlock } from './blockMove';
+import { moveGroup } from './goalgroup';
 import { dragRange, tapRange } from './gridCreate';
 import { absMin, DayRange, dragRangeDays, fromAbs, isMultiDay, moveRange, resizeRangeEnd, withRange } from './multiday';
 import { paneProps, reducedMotion } from './swipe';
@@ -162,7 +163,9 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
   const commit = (dr: Drag, scope: 'one' | 'series' = 'series') => {
     const { date, start, end, from } = dr;
     if (unchanged(dr)) return;
-    if (dr.kind === 'block') {
+    if (dr.kind === 'block' && dr.group) {
+      update(d => moveGroup(d, dr.group!, { date, start }));
+    } else if (dr.kind === 'block') {
       update(d => rescheduleBlock(d, dr.id, { date, start, end }, nowInfo()));
     } else if (!dr.series) {
       update(d => ({ ...d, events: d.events.map(e => (e.id === dr.id ? withRange(e, { date, start, end, endDate: dr.endDate }) : e)) }));
@@ -190,7 +193,8 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
       : { date, start: it.start, end: it.end };
     const base: Drag = {
       key: it.key, kind: it.kind, id: it.kind === 'event' ? it.ev.id : it.b.id, mode, series,
-      title: it.kind === 'event' ? eventTitle(data, it.ev) : titleOf(data, it.b),
+      title: it.kind === 'event' ? eventTitle(data, it.ev) : it.group ? data.goals.find(g => g.id === it.b.source.id)?.title ?? '' : titleOf(data, it.b),
+      group: it.kind === 'block' && it.group ? it.group.map(b => b.id) : undefined,
       color: it.kind === 'event' && isWindow(it.ev) ? windowColor(data, it.ev) : itemColor(data, it),
       from: { ...full }, ...full,
     };

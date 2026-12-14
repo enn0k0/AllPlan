@@ -31,6 +31,7 @@ import { useProjects } from './projects/useProjects';
 import { ProjectsSheet, ProjectSuggestions, ProjectsTarget } from './projects/ProjectsUI';
 import { TokensPanel } from './projects/TokensPanel';
 import { syncMirror } from './projects/adapter';
+import { doneColumn } from './projects/model';
 import { isAtToday, nextFullHour, todayTarget } from './today';
 import { H } from './DayColumn';
 import { Popup } from './Popup';
@@ -319,7 +320,12 @@ export default function App() {
       {(block || ev || ext) && (
         <Popup onClose={() => setSel(null)} anchor={anchor} label={block ? 'Block' : ext ? 'Apple-Termin' : 'Termin'}>
             {block && <BlockDialog key={block.id} data={data} block={block} update={update} onClose={() => setSel(null)}
-              onOpenItem={(projectId, itemId) => openProjects({ projectId, itemId })} />}
+              onOpenItem={(projectId, itemId) => openProjects({ projectId, itemId })}
+              onTaskDone={itemId => {
+                const it = psnap.items.find(x => x.id === itemId);
+                const col = doneColumn(psnap.projects.find(p => p.id === it?.projectId)?.columns ?? []);
+                if (it && col) projects.updateItem(itemId, { status: col });
+              }} />}
             {ext && <ExternalDialog ev={ext} data={data} onClose={() => setSel(null)} />}
             {ev && sel?.kind === 'event' && (
               <EventDialog key={`${ev.id}|${sel.date}`} data={data} ev={ev} date={sel.date} update={update}

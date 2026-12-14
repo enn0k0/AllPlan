@@ -87,7 +87,18 @@ Aufgaben (App-API und per MCP `create_task`), ein Apple-Termin aus „Privat“,
   Fehler. Eine Rückfrage „Deadline verschieben?“ gibt es nicht.
 - Push und Erinnerungen-Kurzbefehl sind nur als Schnittstelle geprüft (ohne echtes Gerät).
 - **Aufgaben im Ziel** (Projektaufgabe → Wochenziel) sind noch nicht Teil des Probelaufs, nur der Unit-Tests
-  (`src/projects/goaltasks.test.ts`). Bewusst so: Ob eine Aufgabe bis zur Fälligkeit in spätere Wochen passt, schätzt
+  (`src/projects/goaltasks.test.ts`, `earlydone.test.ts`, `src/goalgroup.test.ts`) und eines E2E-Schritts („Projekte im
+  Ziel“: Block im Block, früher erledigt, inneren Block verlängern). Bewusst so: Ob eine Aufgabe bis zur Fälligkeit in spätere Wochen passt, schätzt
   der Planer aus dem Wochenziel (gleichmäßig auf die erlaubten Tage verteilt), nicht aus einem echten Plan; Ziele mit
   Einheiten („3×“, täglich) werden nicht geteilt (ein Block = eine Aufgabe, damit die Einheiten stimmen); mehrere
   Aufgaben ohne Schätzung bekommen die übrige Zielzeit nacheinander (die erste nimmt alles, bis sie erledigt ist).
+- **Früher erledigt** teilt einen laufenden Zielblock bei „jetzt“ des Geräts, das die Erledigung zuerst sieht (es gibt
+  keinen Erledigt-Zeitpunkt der Aufgabe). Ein Gerät, das lange offline war, setzt den Schnitt also später; der Rest
+  hat eine feste id (`<id>-n`), so führen zwei Geräte ihre Stände ohne Doppel zusammen (Zeiten: Server gewinnt).
+- **Block im Block:** Ein über den Zielblock hinaus verlängerter innerer Block vergrößert den Zielblock (statt den
+  Überlauf in den nächsten Zielblock zu schieben) – sichtbar und vorhersehbar; die Woche gleicht der Planer an
+  anderen, nicht fixierten Blöcken aus (ein Rest unter dem Mindestblock wird wie immer aufgerundet). Kürzer ziehen
+  lässt die Zielzeit stehen; der Planer gibt sie der ersten offenen Aufgabe (nach Schätzung ggf. derselben). Nach
+  einer Handänderung sind alle Teile des Zielblocks fixiert; Beschriftungen freier Zeit vergibt der Planer weiter.
+  Ziehen per Touch (Gedrückthalten) nutzt dieselbe Gestensteuerung wie andere Blöcke, ist aber nicht automatisiert
+  geprüft (E2E zieht mit der Maus).

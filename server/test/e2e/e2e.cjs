@@ -1105,6 +1105,78 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     } catch (e) { await shot(B, 'p-fail-mac'); await shot(A, 'p-fail-iphone'); throw e; }
   });
 
+  await step('Projekte im Ziel (Mac): Block im Block, Aufgabe früher erledigt → nächste rückt nach, inneren Block verlängern', async () => {
+    try {
+    await closeSheet(B);
+    const goal = (await localData(B)).goals.find(g => g.title === 'Projekt');
+    assert(goal, 'Ziel „Projekt“ fehlt');
+    const r = await api(WORKER, 'POST', '/api/projects/batch', { ops: [
+      { type: 'project', id: 'e2e-g', base: 0, set: { name: 'E2E-Ziel', goalId: goal.id } },
+      { type: 'item', id: 'e2e-g1', base: 0, set: { projectId: 'e2e-g', title: 'Gliederung', estimate: 30, sort: 1 } },
+      { type: 'item', id: 'e2e-g2', base: 0, set: { projectId: 'e2e-g', title: 'Einleitung', estimate: 45, sort: 2 } },
+      { type: 'item', id: 'e2e-g3', base: 0, set: { projectId: 'e2e-g', title: 'Hauptteil', estimate: 120, sort: 3 } },
+    ] }, TOKEN);
+    assert(r.status === 200 && r.json.results.every(x => x.ok), `Batch: ${JSON.stringify(r.json)}`);
+    await syncNow(B);
+    await closeSheet(B);
+    const labelled = (d, id) => d.blocks.filter(b => b.projectTask === id && b.status === 'planned').sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+    const p1 = await waitFor(async () => labelled(await localData(B), 'e2e-g1')[0], 'Zielblock mit „Gliederung“ (B)', 15000);
+    // Woche des Blocks anzeigen
+    await B.getByRole('button', { name: 'Woche', exact: true }).click();
+    await B.getByRole('button', { name: 'Heute', exact: true }).click();
+    const wsOf = x => { const t = new Date(`${x}T12:00:00Z`); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
+    if (p1.weekStart !== wsOf(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }))) await B.getByRole('button', { name: 'Nächste Woche' }).click();
+    // Äußerer Zielblock „Projekt“ mit innerem Block „Gliederung“
+    const inner1 = B.locator(`.goal-outer .inner[data-block="${p1.id}"]`);
+    await inner1.waitFor({ timeout: 10000 });
+    assert((await inner1.innerText()).includes('Gliederung'), 'innerer Block zeigt nicht „Gliederung“');
+    assert((await inner1.locator('xpath=ancestor::div[contains(@class,"goal-outer")]').locator('.goal-outer-label').innerText()).includes('Projekt'), 'äußerer Block zeigt nicht das Ziel');
+    await shot(B, 'g-mac-block-im-block');
+    // Popup des inneren Blocks: Aufgabe · Ziel · Projekt, „Aufgabe erledigt“
+    await inner1.click();
+    await B.getByText('Aufgabe · Ziel „Projekt“ · Projekt E2E-Ziel').waitFor({ timeout: 5000 });
+    await B.getByLabel('Aufgabe erledigt').click();
+    // Die nächste Aufgabe rückt in denselben Block nach (Zeit bleibt)
+    const p2 = await waitFor(async () => {
+      const d = await localData(B);
+      if (labelled(d, 'e2e-g1').length) return false;
+      return labelled(d, 'e2e-g2').find(b => b.date === p1.date && b.start >= p1.start && b.start < p1.end);
+    }, '„Einleitung“ rückt in den Block von „Gliederung“ nach', 15000);
+    await B.locator('.toast', { hasText: '„Einleitung“ rückt nach' }).waitFor({ timeout: 5000 });
+    const inner2 = B.locator(`.goal-outer .inner[data-block="${p2.id}"]`);
+    await inner2.waitFor({ timeout: 5000 });
+    assert((await inner2.innerText()).includes('Einleitung'), 'innerer Block zeigt nicht „Einleitung“');
+    // Inneren Block am unteren Rand verlängern (Maus): folgende Teile rücken nach hinten, alles fixiert
+    await inner2.scrollIntoViewIfNeeded();
+    const hb = await inner2.locator('.rs').boundingBox();
+    await B.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await B.mouse.down();
+    await B.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 + 10, { steps: 3 });
+    await B.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 + 30, { steps: 6 });
+    await B.mouse.up();
+    const after = await waitFor(async () => {
+      const d = await localData(B);
+      const x = d.blocks.find(b => b.id === p2.id);
+      return x && x.end > p2.end && x.locked && d;
+    }, 'innerer Block verlängert und fixiert', 10000);
+    const x2 = after.blocks.find(b => b.id === p2.id);
+    const nextPart = after.blocks.find(b => b.source.type === 'goal' && b.source.id === goal.id && b.date === x2.date && b.start === x2.end);
+    assert(nextPart && nextPart.locked, `folgender Teil rückt nicht nach hinten: ${JSON.stringify(after.blocks.filter(b => b.source.id === goal.id && b.date === x2.date))}`);
+    await settled(B, 'Planer nach dem Ziehen hochgeladen');
+    // A (iPhone) übernimmt die Änderung
+    await syncNow(A);
+    await closeSheet(A);
+    await waitFor(async () => { const d = await localData(A); const y = d.blocks.find(b => b.id === p2.id); return y && y.end === x2.end && y.projectTask === 'e2e-g2'; }, 'Änderung auf A')
+      .catch(async e => {
+        const d = await localData(A);
+        const fmt = bs => bs.filter(b => b.source.id === goal.id && b.date === x2.date).map(b => `${b.id.slice(0, 6)} ${b.start}-${b.end} ${b.projectTask ?? '–'} ${b.status}${b.locked ? ' L' : ''}`).join('; ');
+        throw new Error(`${e.message}: A ${fmt(d.blocks)} | B ${fmt(after.blocks)} | A-Spiegel ${JSON.stringify((d.projectTasks ?? []).map(t => [t.id, t.done]))}`);
+      });
+    await shot(B, 'g-mac-verlaengert');
+    return `Gliederung ${p1.date} ${p1.start}-${p1.end} → Einleitung ab ${p2.start}, verlängert bis ${x2.end}`;
+    } catch (e) { await shot(B, 'g-fail-mac'); throw e; }
+  });
+
   await step('CSP: Content-Security-Policy aktiv, keine Verstöße', async () => {
     const meta = await A.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
     assert(meta && meta.includes("script-src 'self'"), 'CSP-meta-Tag fehlt');

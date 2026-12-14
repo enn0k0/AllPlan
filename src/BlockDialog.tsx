@@ -4,7 +4,7 @@ import { blockLocation, resolveExtras, sourceOf } from './extras';
 import { BlockExtrasForm } from './Details';
 import { addDays, nowInfo } from './time';
 import { reschedulable, rescheduleBlock } from './blockMove';
-import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent, Goal } from './types';
+import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent } from './types';
 import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons, ENTRY_ICONS, recurringExternal } from './entryIcon';
 import { appleCalendarLink, currentNav } from './appleLink';
@@ -28,10 +28,12 @@ export function CalendarRow({ name, color, suffix }: { name: string; color?: str
 }
 
 /** Inhalt des Popups beim Antippen eines geplanten Blocks: Status, Zeit (Drehräder), fixieren, Block-Felder („nur dieser Termin“). */
-export function BlockDialog({ data, block, update, onClose, onOpenItem }: {
+export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDone }: {
   data: Data; block: Block; update: Update; onClose: () => void;
   /** Projektaufgabe im Bereich „Projekte“ öffnen (nur bei Blöcken von Projektaufgaben) */
   onOpenItem?: (projectId: string, itemId: string) => void;
+  /** Projektaufgabe als erledigt markieren (Spalte „Erledigt“ im Projektmanager) – innere Blöcke eines Zielblocks */
+  onTaskDone?: (itemId: string) => void;
 }) {
   const [draft, setDraft] = useState<CalendarExtras>(() => Object.fromEntries(FIELDS.map(f => [f, block[f]])));
   const dirty = FIELDS.some(f => JSON.stringify(draft[f]) !== JSON.stringify(block[f]));
@@ -63,7 +65,8 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem }: {
   // Projektaufgabe: eigener Block oder Zielblock, der an ihr arbeitet (dann Aufgabe · Ziel · Projekt)
   const inGoal = blockTask(data, block);
   const proj = block.source.type === 'project' ? data.projectTasks?.find(t => t.id === block.source.id) : inGoal;
-  const kind = inGoal ? `Ziel „${(src as Goal | undefined)?.title ?? '?'}“ · Projekt ${inGoal.project}`
+  const goalTitle = block.source.type === 'goal' ? data.goals.find(g => g.id === block.source.id)?.title ?? '?' : '';
+  const kind = inGoal ? `Aufgabe · Ziel „${goalTitle}“ · Projekt ${inGoal.project}`
     : block.source.type === 'goal' ? 'Einheit eines Ziels' : block.source.type === 'project' ? `Projektaufgabe${proj ? ` · ${proj.project}` : ''}` : 'Aufgabe';
 
   return (
@@ -91,10 +94,22 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem }: {
       )}
       {!editing && (
         <div className="pop-actions">
-          {block.status !== 'done' && <button className="primary" onClick={() => set({ status: 'done' })}>✓ Erledigt</button>}
+          {inGoal ? (
+            // Innerer Block eines Zielblocks: Teil erledigt (zählt für Aufgabe und Ziel) bzw. ganze Aufgabe erledigt
+            <>
+              {(block.status === 'planned' || block.status === 'done') && (
+                <label className="pop-check"><input type="checkbox" checked={block.status === 'done'}
+                  onChange={e => set({ status: e.target.checked ? 'done' : 'planned' })} /> Dieser Teil erledigt</label>
+              )}
+              {onTaskDone && !inGoal.done && (
+                <label className="pop-check"><input type="checkbox" checked={false}
+                  onChange={() => { onTaskDone(inGoal.id); onClose(); }} /> Aufgabe erledigt</label>
+              )}
+            </>
+          ) : block.status !== 'done' && <button className="primary" onClick={() => set({ status: 'done' })}>✓ Erledigt</button>}
           {planned && <button onClick={() => set({ status: 'skipped', locked: false })} title="Gibt den Zeitpunkt frei; der Assistent plant den Block an anderer Stelle neu">Verschieben</button>}
           {planned && <button onClick={() => set({ locked: !block.locked })} title="Fixierte Blöcke werden nicht umgeplant">{block.locked ? 'Lösen' : '📌 Fixieren'}</button>}
-          {block.status !== 'planned' && block.status !== 'missed' && <button onClick={() => set({ status: 'planned' })}>Zurücksetzen</button>}
+          {block.status !== 'planned' && block.status !== 'missed' && !(inGoal && block.status === 'done') && <button onClick={() => set({ status: 'planned' })}>Zurücksetzen</button>}
           {block.status === 'skipped' && <button className="danger" onClick={() => { update(d => ({ ...d, blocks: d.blocks.filter(x => x.id !== block.id) })); onClose(); }}>Entfernen</button>}
           {proj && onOpenItem && <button onClick={() => { onOpenItem(proj.projectId, proj.id); onClose(); }}>▤ Aufgabe öffnen</button>}
         </div>

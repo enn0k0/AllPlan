@@ -959,3 +959,29 @@ button.icon-x { border: none; background: none; color: var(--muted); padding: 2p
   text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
 @media (pointer: coarse) { .pop-actions > a.apple-open { min-height: 44px; } }
 /* ==== Ganztägige Termine … – Ende ==== */
+
+/* ===== „Block im Block“: Zielblock mit Aufgaben (goalgroup.ts) =====
+   Äußerer Block = Ziel (Farbe, ganze Dauer, Name senkrecht am linken Streifen); innen die Aufgaben-Teile nach ihrer
+   Zeit, dezent abgesetzt; freie Zielzeit bleibt leer. */
+.item.block.goal-outer { padding: 0; display: block; overflow: visible; background: color-mix(in srgb, var(--c) 12%, var(--surface)); }
+.item.block.goal-outer:hover { filter: none; }
+.goal-outer-label { position: absolute; left: 0; top: 0; bottom: 0; width: 15px; padding: 2px 0; border: none; background: none;
+  color: inherit; font: 600 10px/1 inherit; cursor: pointer; overflow: hidden; display: flex; justify-content: center; }
+.goal-outer-label.draggable { cursor: grab; touch-action: manipulation; -webkit-touch-callout: none; }
+.goal-outer-label span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-height: 100%; opacity: .85; }
+.goal-outer .inner { position: absolute; left: 16px; right: 2px; padding: 1px 4px; border: none; border-radius: 4px; text-align: left;
+  display: flex; flex-direction: column; overflow: hidden; font-size: 11px; line-height: 1.2; color: inherit;
+  background: color-mix(in srgb, var(--c) 30%, var(--surface)); border-left: 2px solid color-mix(in srgb, var(--c) 80%, var(--text, #000)); }
+.goal-outer .inner b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goal-outer .inner span { opacity: .75; font-size: 10px; }
+.goal-outer .inner.free { background: transparent; border-left-color: transparent; }
+.goal-outer .inner.free:hover { outline: 1px dashed color-mix(in srgb, var(--c) 60%, transparent); }
+.goal-outer .inner:not(.free):hover { filter: brightness(.97); outline: 1px solid var(--c); }
+.goal-outer .inner.done { opacity: .6; }
+.goal-outer .inner.missed { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--danger) 14%, var(--surface)) 0 6px, var(--surface) 6px 12px); }
+.goal-outer .inner.draggable { cursor: grab; touch-action: manipulation; -webkit-touch-callout: none; }
+.goal-outer .inner.dragging { opacity: .35; }
+.goal-outer .inner .rs { position: absolute; left: 0; right: 0; bottom: 0; height: min(7px, 35%); cursor: ns-resize; }
+@media (pointer: coarse) { .goal-outer .inner .rs { height: min(12px, 35%); } }
+.pop-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
