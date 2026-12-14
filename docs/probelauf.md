@@ -74,6 +74,9 @@ Aufgaben (App-API und per MCP `create_task`), ein Apple-Termin aus „Privat“,
 - Stabile Planung prüft Änderungen am Ziel nur über die Blöcke: Tage, Uhrzeitgrenzen, Blocklänge, Orte und Tageszeit
   lösen ein Neuverteilen aus, eine geänderte Vorliebe für Wochentage (`preferredDays`) allein nicht. Ein verpasster
   Block verteilt das ganze Ziel neu (außer heute), nicht nur den verpassten Teil.
+- Weil der Plan jetzt vom bisherigen Plan abhängt, können zwei Geräte bis zum nächsten Abgleich kurz verschiedene
+  Pläne zeigen (z. B. Mac plant eine neue Projektaufgabe, bevor der Stand vom iPhone da ist); nach dem Abgleich
+  kommen beide zum selben Plan (Probelauf „iPhone und Mac planen identisch“).
 - Der Hinweis „Block … verschoben“ steht 30 min im Assistenten und nur auf dem Gerät, auf dem das Verlegen bemerkt
   wurde (er wird nicht synchronisiert); es gibt keinen eigenen Toast.
 - Sonntagabend zeigt der Assistent für die ablaufende Woche viele Warnungen („passen nicht mehr“) – korrekt, aber
