@@ -1177,6 +1177,91 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     } catch (e) { await shot(B, 'g-fail-mac'); throw e; }
   });
 
+  await step('Zielblöcke zusammenlegen (Mac): Block auf einen Block desselben Ziels ziehen → ein Block, Gesamtzeit gleich', async () => {
+    try {
+    await closeSheet(B);
+    const goal = (await localData(B)).goals.find(g => g.title === 'Projekt');
+    assert(goal, 'Ziel „Projekt“ fehlt');
+    const shown = async () => B.locator('.week-body .car-pane[data-off="0"] .day').evaluateAll(els => els.map(e => e.dataset.date));
+    const nowMin = () => { const p = new Date().toLocaleTimeString('sv-SE', { timeZone: 'Europe/Berlin' }).split(':'); return +p[0] * 60 + +p[1]; };
+    const today = today0();
+    // Blöcke des Ziels, wie der Kalender sie zeigt: direkt aufeinanderfolgende Teile = ein Block
+    const units = (d, days) => {
+      const bs = d.blocks.filter(b => b.source.type === 'goal' && b.source.id === goal.id && b.status !== 'skipped' && days.includes(b.date) && b.weekStart === days[0])
+        .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+      const out = [];
+      for (const b of bs) { const u = out[out.length - 1]; if (u && u[0].date === b.date && u[u.length - 1].end === b.start) u.push(b); else out.push([b]); }
+      return out;
+    };
+    const future = u => u.every(b => b.status === 'planned') && (u[0].date > today || (u[0].date === today && u[0].start > nowMin() + 30));
+    const sum = d => d.blocks.filter(b => b.source.type === 'goal' && b.source.id === goal.id && b.weekStart === wk[0] && (b.status === 'planned' || b.status === 'done')).reduce((s, b) => s + b.end - b.start, 0);
+    let wk = await shown();
+    let us = units(await localData(B), wk).filter(future);
+    if (us.length < 2) {
+      await B.getByRole('button', { name: 'Nächste Woche' }).click();
+      wk = await shown();
+      us = await waitFor(async () => { const x = units(await localData(B), wk).filter(future); return x.length >= 2 && x; }, 'zwei künftige Blöcke des Ziels „Projekt“', 10000);
+    }
+    const [dst, src] = [us[0], us[us.length - 1]];
+    const before = await localData(B);
+    const total0 = sum(before);
+    const nUnits0 = units(before, wk).length;
+    // Griff: äußerer Zielblock („Block im Block“) am Ziel-Streifen, sonst der Block selbst
+    const handle = u => (u.some(b => b.projectTask)
+      ? B.locator(`.week-body .car-pane[data-off="0"] .goal-outer:has(.inner[data-block="${u[0].id}"]) .goal-outer-label`)
+      : B.locator(`.week-body .car-pane[data-off="0"] .item.block[data-block="${u[0].id}"]`));
+    const target = u => (u.some(b => b.projectTask)
+      ? B.locator(`.week-body .car-pane[data-off="0"] .goal-outer:has(.inner[data-block="${u[0].id}"])`)
+      : handle(u));
+    // Raster so scrollen, dass beide Blöcke sichtbar sind (beide liegen meist morgens)
+    const top = Math.min(dst[0].start, src[0].start);
+    await B.evaluate(m => {
+      for (let p = document.querySelector('.week')?.parentElement; p && p !== document.body; p = p.parentElement) {
+        const o = getComputedStyle(p).overflowY;
+        if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) { p.scrollTop = Math.max(0, m / 60 * 44 - 60); return; }
+      }
+      window.scrollTo(0, Math.max(0, m / 60 * 44 - 60));
+    }, top);
+    await sleep(200);
+    const hb = await handle(src).boundingBox();
+    const tb = await target(dst).boundingBox();
+    assert(hb && tb, 'Blöcke nicht sichtbar');
+    // In die untere Hälfte des Ziel-Blocks ziehen: Vorschau „Zusammenlegen“, Ziel-Block markiert
+    const from = { x: hb.x + hb.width / 2, y: hb.y + Math.min(hb.height / 2, 10) };
+    const to = { x: tb.x + tb.width / 2, y: tb.y + tb.height * 0.75 };
+    await B.mouse.move(from.x, from.y);
+    await B.mouse.down();
+    await B.mouse.move(from.x + 6, from.y + 3, { steps: 2 });
+    await B.mouse.move(to.x, to.y, { steps: 12 });
+    const ghost = B.locator('.week-body .car-pane[data-off="0"] .item.ghost.merge');
+    await ghost.waitFor({ timeout: 5000 });
+    const gtext = await ghost.innerText();
+    assert(/Zusammenlegen/.test(gtext) && !(await ghost.evaluate(e => e.classList.contains('merge-bad'))), `Vorschau: ${gtext}`);
+    assert(await B.locator('.week-body .car-pane[data-off="0"] .merge-target').count() === 1, 'Ziel-Block nicht markiert');
+    await shot(B, 'm-mac-zusammenlegen');
+    await B.mouse.up();
+    const after = await waitFor(async () => {
+      const d = await localData(B);
+      return d.blocks.every(b => !src.some(x => x.id === b.id && b.date === x.date && b.start === x.start)) && units(d, wk).length === nUnits0 - 1 && d;
+    }, 'Blöcke zusammengelegt', 10000);
+    const merged = units(after, wk).find(u => u.some(b => b.id === dst[0].id));
+    const len = u => u.reduce((s, b) => s + b.end - b.start, 0);
+    assert(merged && len(merged) === len(dst) + len(src), `neuer Block: ${JSON.stringify(merged)}`);
+    assert(merged.every(b => b.locked), 'neuer Block nicht fixiert');
+    // hinten angefügt (untere Hälfte); nur wenn dort etwas Festes liegt, vorn
+    assert(merged[0].start === dst[0].start || merged[merged.length - 1].end === dst[dst.length - 1].end, `Ziel-Block nicht verlängert: ${JSON.stringify(merged)}`);
+    // Aufgaben-Reihenfolge: erst die des Ziel-Blocks, dann die des gezogenen
+    const tasks = u => u.map(b => b.projectTask).filter(Boolean);
+    const want = [...tasks(dst), ...tasks(src)].filter((t, i, a) => a[i - 1] !== t);
+    const got = tasks(merged).filter((t, i, a) => a[i - 1] !== t);
+    assert(JSON.stringify(got.slice(0, tasks(dst).length)) === JSON.stringify(want.slice(0, tasks(dst).length)), `Aufgaben: ${got} statt ${want}`);
+    assert(sum(after) === total0, `Gesamtzeit ${sum(after)} statt ${total0}`);
+    await settled(B, 'Planer nach dem Zusammenlegen hochgeladen');
+    await shot(B, 'm-mac-zusammengelegt');
+    return `${src[0].date} ${src[0].start}-${src[src.length - 1].end} → ${dst[0].date} ${merged[0].start}-${merged[merged.length - 1].end}, ${total0} min`;
+    } catch (e) { await shot(B, 'm-fail-mac'); throw e; }
+  });
+
   await step('CSP: Content-Security-Policy aktiv, keine Verstöße', async () => {
     const meta = await A.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
     assert(meta && meta.includes("script-src 'self'"), 'CSP-meta-Tag fehlt');

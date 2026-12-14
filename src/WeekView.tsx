@@ -6,7 +6,8 @@ import { addDays, minToHm, Now, nowInfo, parseISODate, weekdayOf, weekStartOf, W
 import { Data } from './types';
 import { moveOccurrence, resetOccurrence } from './exceptions';
 import { rescheduleBlock } from './blockMove';
-import { moveGroup } from './goalgroup';
+import { groupOf, moveGroup } from './goalgroup';
+import { mergeGoalBlocks, mergeTargetAt, planMerge } from './goalmerge';
 import { dragRange, tapRange } from './gridCreate';
 import { absMin, DayRange, dragRangeDays, fromAbs, isMultiDay, moveRange, resizeRangeEnd, withRange } from './multiday';
 import { paneProps, reducedMotion } from './swipe';
@@ -162,6 +163,15 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
   /** scope: bei wöchentlichen Terminen nur dieses Vorkommen ('one') oder die ganze Serie ('series', nur Uhrzeit). */
   const commit = (dr: Drag, scope: 'one' | 'series' = 'series') => {
     const { date, start, end, from } = dr;
+    if (dr.merge) {
+      // Auf einen Block desselben Ziels gezogen: zusammenlegen (siehe goalmerge.ts)
+      const m = dr.merge;
+      const ids = dr.group ?? [dr.id];
+      const r = m.ok ? mergeGoalBlocks(data, m.into, ids, m.where, nowInfo()) : { error: m.text };
+      if ('error' in r) { setHint(r.error); return; }
+      update(d => { const x = mergeGoalBlocks(d, m.into, ids, m.where, nowInfo()); return 'data' in x ? x.data : d; });
+      return;
+    }
     if (unchanged(dr)) return;
     if (dr.kind === 'block' && dr.group) {
       update(d => moveGroup(d, dr.group!, { date, start }));
@@ -199,6 +209,9 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
       from: { ...full }, ...full,
     };
     const grab = minuteAt(date, e.clientY) - it.start;
+    // Ganzer Zielblock (nicht ein innerer Teil eines „Block im Block“): über einem Block desselben Ziels zusammenlegen
+    const mergeIds = mode === 'move' && it.kind === 'block' && it.b.source.type === 'goal' && (it.group || !groupOf(data.blocks, it.b.id))
+      ? (it.group ?? [it.b]).map(b => b.id) : null;
     const dur = it.end - it.start;
     // Über Tagesgrenzen: einmalige Termine in der Wochenansicht (bzw. schon mehrtägige auch in der Tagesansicht)
     const cross = !!once && (!single || isMultiDay(once));
@@ -222,6 +235,15 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
           return;
         }
         const target = colAt(x, date);
+        const t = mergeIds && mergeTargetAt(data, mergeIds, target, minuteAt(target, yy));
+        if (t) {
+          const p = planMerge(data, t.keepIds, mergeIds, t.where, nowInfo());
+          const into = data.blocks.filter(b => t.keepIds.includes(b.id));
+          setDrag('error' in p
+            ? { ...base, date: target, start: Math.min(...into.map(b => b.start)), end: Math.max(...into.map(b => b.end)), merge: { into: t.keepIds, where: t.where, ok: false, text: p.error } }
+            : { ...base, date: p.date, start: p.start, end: p.end, merge: { into: t.keepIds, where: t.where, ok: true, text: 'Zusammenlegen' } });
+          return;
+        }
         const start = clamp(snap15(minuteAt(target, yy) - grab), lo, Math.max(lo, hi - dur));
         setDrag({ ...base, date: target, start, end: start + dur });
       },

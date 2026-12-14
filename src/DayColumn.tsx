@@ -4,6 +4,7 @@ import { blockLocation } from './extras';
 import { eventTitle, itemPlace, placeById } from './places';
 import { reschedulable } from './blockMove';
 import { goalGroups } from './goalgroup';
+import type { MergeWhere } from './goalmerge';
 import { minToHm, Now, weekdayOf, WEEKDAYS } from './time';
 import { DayRange, isMultiDay, rangeSegment, segmentEdges } from './multiday';
 import { displayColor } from './theme';
@@ -39,6 +40,11 @@ export interface Drag {
   endDate?: string;
   /** Ganzer äußerer Zielblock („Block im Block“): ids aller Teile */
   group?: string[];
+  /**
+   * Über einem Block desselben Ziels: Zusammenlegen statt Verschieben (siehe goalmerge.ts). into = Teile des
+   * Ziel-Blocks; ok = möglich (Vorschau zeigt den neuen Block), sonst text = Grund.
+   */
+  merge?: { into: string[]; where: MergeWhere; ok: boolean; text: string };
 }
 
 export const H = 44; // Pixel pro Stunde
@@ -199,7 +205,8 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         const short = it.end - it.start < 45;
         // Ort nur, wenn genug Platz ist (ab 60 min)
         const loc = (l?: string) => (l && it.end - it.start >= 60 ? <span className="loc">📍 {l}</span> : null);
-        const dragging = drag?.key === it.key ? ' dragging' : '';
+        const dragging = (drag?.key === it.key ? ' dragging' : '')
+          + (it.kind === 'block' && drag?.merge && (it.group ?? [it.b]).some(x => drag.merge!.into.includes(x.id)) ? ' merge-target' : '');
         const handle = (
           <i className="rs" aria-hidden onPointerDown={e => { e.stopPropagation(); onItemDown(e, it, d, 'resize'); }} />
         );
@@ -274,7 +281,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         // Zielblock, der an einer Projektaufgabe arbeitet: Titel der Aufgabe, Farbe des Ziels, kleines Ziel-Label
         const goalOf = blockTask(data, b) ? data.goals.find(g => g.id === b.source.id) : undefined;
         return (
-          <button key={it.key} className={`item block ${b.status}` + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)}${goalOf ? ` · 🎯 ${goalOf.title}` : ''} ${time}`}
+          <button key={it.key} data-block={b.id} className={`item block ${b.status}` + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)}${goalOf ? ` · 🎯 ${goalOf.title}` : ''} ${time}`}
             style={{ ...style, ['--c' as string]: itemColor(data, it) }}
             onPointerDown={movable ? e => onItemDown(e, it, d, 'move') : undefined}
             {...tap(it.key, a => onItemClick({ kind: 'block', id: b.id }, a))}>
@@ -284,10 +291,12 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         );
       })}
       {dragSeg && drag && (
-        <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '') + (drag.key.startsWith('win:') ? ' window' : '') + (dragSeg.first ? '' : ' cont-before') + (dragSeg.last ? '' : ' cont-after')}
+        <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '') + (drag.merge ? ' merge' + (drag.merge.ok ? '' : ' merge-bad') : '') + (drag.key.startsWith('win:') ? ' window' : '') + (dragSeg.first ? '' : ' cont-before') + (dragSeg.last ? '' : ' cont-after')}
           style={{ top: y(dragSeg.start), height: Math.max(16, y(dragSeg.end) - y(dragSeg.start) - 2), ['--c' as string]: drag.color }}>
-          <b>{drag.title}</b>
-          <span className="ghost-time">{rangeText(drag)}{drag.series ? ' · wöchentlich' : ''}</span>
+          {drag.merge
+            // Zusammenlegen: Vorschau des neuen Blocks bzw. Grund, warum es nicht geht
+            ? <><b>{drag.merge.ok ? `⇲ ${drag.merge.text}` : drag.merge.text}</b>{drag.merge.ok && <span className="ghost-time">{drag.title} · {rangeText(drag)}</span>}</>
+            : <><b>{drag.title}</b><span className="ghost-time">{rangeText(drag)}{drag.series ? ' · wöchentlich' : ''}</span></>}
         </div>
       )}
       {createSeg && creating && (

@@ -112,7 +112,7 @@ export function reflowGroup(blocks: Block[], id: string, at: At): Block[] | null
 }
 
 /** Direkt aufeinanderfolgende gleiche Teile (gleiche Aufgabe, Status, fixiert) wieder zu einem Block. */
-function mergeSame(bs: Block[]): Block[] {
+export function mergeSame(bs: Block[]): Block[] {
   const out: Block[] = [];
   for (const b of [...bs].sort(byTime)) {
     const l = out[out.length - 1];

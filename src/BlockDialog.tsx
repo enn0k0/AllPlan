@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { blockTask, titleOf } from './scheduler';
 import { blockLocation, resolveExtras, sourceOf } from './extras';
 import { BlockExtrasForm } from './Details';
-import { addDays, nowInfo } from './time';
+import { addDays, minToHm, nowInfo } from './time';
 import { reschedulable, rescheduleBlock } from './blockMove';
+import { mergeWithNeighbour, neighbourUnit } from './goalmerge';
 import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent } from './types';
 import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons, ENTRY_ICONS, recurringExternal } from './entryIcon';
@@ -46,6 +47,17 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDo
   const [span, setSpan] = useState<Span>({ start: block.start, end: block.end });
   const [date, setDate] = useState(block.date);
   const timeChanged = date !== block.date || span.start !== block.start || span.end !== block.end;
+  // Zielblöcke zusammenlegen (nur Stunden-Ziele): mit dem nächsten bzw. vorherigen Block desselben Ziels in der Woche
+  const next = block.status !== 'skipped' ? neighbourUnit(data, block.id, 1) : undefined;
+  const prev = block.status !== 'skipped' ? neighbourUnit(data, block.id, -1) : undefined;
+  const [mergeMsg, setMergeMsg] = useState<string | null>(null);
+  const merge = (dir: 1 | -1) => {
+    const r = mergeWithNeighbour(data, block.id, dir, nowInfo());
+    if ('error' in r) { setMergeMsg(r.error); return; }
+    update(d => { const x = mergeWithNeighbour(d, block.id, dir, nowInfo()); return 'data' in x ? x.data : d; });
+    onClose();
+  };
+  const when = (u: Block[]) => `${u[0].date === block.date ? '' : `${fmtLongDay(u[0].date)} `}${minToHm(u[0].start)}–${minToHm(u[u.length - 1].end)}`;
 
   /** at: neue Zeit (fixiert; ein verpasster Block wird in der Zukunft wieder „geplant“, siehe rescheduleBlock). */
   const set = (p: Partial<Block>, at?: { date: string; start: number; end: number }) => {
@@ -112,8 +124,11 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDo
           {block.status !== 'planned' && block.status !== 'missed' && !(inGoal && block.status === 'done') && <button onClick={() => set({ status: 'planned' })}>Zurücksetzen</button>}
           {block.status === 'skipped' && <button className="danger" onClick={() => { update(d => ({ ...d, blocks: d.blocks.filter(x => x.id !== block.id) })); onClose(); }}>Entfernen</button>}
           {proj && onOpenItem && <button onClick={() => { onOpenItem(proj.projectId, proj.id); onClose(); }}>▤ Aufgabe öffnen</button>}
+          {next && <button onClick={() => merge(1)} title={`Die Zeit des nächsten Blocks (${when(next)}) kommt hinten an diesen Block`}>Mit nächstem Block zusammenlegen</button>}
+          {prev && <button onClick={() => merge(-1)} title={`Die Zeit des vorherigen Blocks (${when(prev)}) kommt vorn an diesen Block`}>Mit vorherigem Block zusammenlegen</button>}
         </div>
       )}
+      {mergeMsg && !editing && <p className="pop-hint merge-msg" role="status">{mergeMsg}</p>}
       <BlockExtrasForm value={draft} inherited={inherited} onChange={p => setDraft(x => ({ ...x, ...p }))} />
       {dirty && <div className="pop-actions"><button className="primary" onClick={() => set({})}>Details speichern</button><button onClick={onClose}>Verwerfen</button></div>}
       {planned && !editing && <p className="pop-hint">„Verschieben“ gibt den Zeitpunkt frei, der Assistent plant neu. „Fixieren“ verhindert das Umplanen.</p>}

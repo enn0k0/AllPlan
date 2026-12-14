@@ -985,3 +985,9 @@ button.icon-x { border: none; background: none; color: var(--muted); padding: 2p
 .goal-outer .inner .rs { position: absolute; left: 0; right: 0; bottom: 0; height: min(7px, 35%); cursor: ns-resize; }
 @media (pointer: coarse) { .goal-outer .inner .rs { height: min(12px, 35%); } }
 .pop-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+
+/* Zielblöcke zusammenlegen (Ziehen auf einen Block desselben Ziels, siehe goalmerge.ts) */
+.item.ghost.merge { background: color-mix(in srgb, var(--c) 22%, var(--surface)); }
+.item.ghost.merge-bad { --c: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
+.item.ghost.merge-bad b { white-space: normal; }
+.item.merge-target { outline: 2px solid var(--c); outline-offset: 1px; z-index: 2; }

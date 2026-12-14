@@ -174,6 +174,18 @@ als Blöcke im Kalender.
   ziehen** (andere Zeit/anderer Tag) macht ihn zu einem eigenen Block des Ziels, weiter mit der Aufgabe, die übrigen
   Teile rücken zusammen. Bearbeitete Teile sind fixiert (📌) wie jede Handänderung. Das Popup eines inneren Blocks
   zeigt „Aufgabe · Ziel · Projekt“, „Dieser Teil erledigt“, „Aufgabe erledigt“ und „Aufgabe öffnen“.
+- **Zielblöcke zusammenlegen** (Stunden-Ziele, mit oder ohne Aufgaben): Einen Zielblock (am Streifen bzw. den
+  Block selbst) auf einen **anderen Block desselben Ziels** ziehen – die Vorschau zeigt „⇲ Zusammenlegen“ und den
+  neuen Block, der Ziel-Block ist umrandet. Untere Hälfte: die Zeit kommt **hinten** an, obere Hälfte: **vorn**; der
+  gezogene Block verschwindet, die **Gesamtzeit bleibt gleich**. Aufgaben-Teile behalten Reihenfolge und Länge
+  (erst die des Ziel-Blocks, dann die des gezogenen bzw. umgekehrt), freie Zielzeit an der Nahtstelle wird eins.
+  Alternativ im Popup: **„Mit nächstem Block zusammenlegen“** / **„Mit vorherigem Block zusammenlegen“** (nächster
+  bzw. vorheriger Block des Ziels in der Woche, gleicher Tag zuerst; seine Zeit kommt hinten bzw. vorn an diesen
+  Block). Erledigte Teile bleiben, wo sie sind. Der neue Block ist fixiert (📌); andere Ziele werden nicht neu
+  verteilt, nicht fixierte Blöcke im Weg weichen (Assistent meldet es). Liegt auf der gewünschten Seite ein fester
+  Termin, ein Apple-Termin, ein fixierter/erledigter Block, das Tagesende oder die Vergangenheit, wird die andere
+  Seite genommen, sonst abgelehnt (kurze Meldung). Über dem Block eines **anderen** Ziels bleibt Ziehen ein normales
+  Verschieben. Ziele mit Einheiten („3× …“, täglich) werden nicht zusammengelegt, weil dort jeder Block zählt.
 - **Früher fertig:** Wird eine Aufgabe (oder Unteraufgabe) des Ziels erledigt, bevor ihre Zielzeit verbraucht ist –
   im Projektmanager, per „Aufgabe erledigt“ im Popup oder „Als Erledigt markieren“ –, bekommen die **nächsten
   Aufgaben** die Zeit sofort (gleiche Reihenfolge-Regeln): Läuft ihr Block gerade, wird bei „jetzt“ geteilt – die
@@ -784,6 +796,15 @@ as blocks in the calendar.
   (the goal block grows if needed), shorter pulls them forward, moving re-flows the others, dragging out makes it a
   goal block of its own (still linked to the task). Edited parts are pinned. The popup offers “part done”, “task
   done” and “open task”.
+- **Merging goal blocks** (hour goals, with or without tasks): drag a goal block (its strip or the block itself) onto
+  **another block of the same goal** – the preview shows “⇲ Zusammenlegen” and the resulting block, the target is
+  outlined. Lower half: the time is appended **after** it, upper half: **before** it; the dragged block disappears,
+  the **total goal time stays the same**. Task parts keep order and length, free goal time at the seam merges. Or
+  use the popup buttons **„Mit nächstem Block zusammenlegen“ / „Mit vorherigem Block zusammenlegen“** (next/previous
+  block of the goal in that week, same day first). Done parts stay where they are. The merged block is pinned; other
+  goals are not redistributed, unpinned blocks in the way are relocated. If a fixed/Apple event, a pinned/done block,
+  the end of the day or the past is in the way, the other side is used, otherwise it is rejected with a short
+  message. Dropping onto a **different** goal's block is a normal move. Session/daily goals are not merged.
 - **Finished early:** when a goal-linked task is marked done before its goal time is used up, the next tasks get the
   time immediately; a running block is split at “now” (elapsed time counts as done for the finished task), later
   parts are relabelled, no block times move. Hint: “„X“ früher erledigt – „Y“ rückt nach (heute 14:30)”.
