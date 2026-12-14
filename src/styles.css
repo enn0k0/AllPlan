@@ -985,3 +985,28 @@ button.icon-x { border: none; background: none; color: var(--muted); padding: 2p
 .goal-outer .inner .rs { position: absolute; left: 0; right: 0; bottom: 0; height: min(7px, 35%); cursor: ns-resize; }
 @media (pointer: coarse) { .goal-outer .inner .rs { height: min(12px, 35%); } }
 .pop-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+
+/* ===== Vorschläge beim Tippen (Suggest.tsx, suggest.ts) =====
+   Liste im Fluss direkt unter dem Feld (nie abgeschnitten, auch im Popup und über der iPhone-Tastatur). */
+.suggest { min-width: 0; }
+.form .suggest > .field, .dialog.create .suggest > .field { margin-bottom: 0; }
+.suggest { margin-bottom: 10px; }
+.field .suggest, .quick-row .suggest { margin-bottom: 0; }
+.quick-row { align-items: flex-start; }
+.quick-row .suggest { flex: 1; }
+.quick-row .suggest input { width: 100%; padding: 8px 10px; box-sizing: border-box; }
+.quick-row .suggest input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 0; border-color: var(--accent); }
+.suggest-list { margin-top: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden;
+  box-shadow: 0 4px 14px rgb(0 0 0 / .08); }
+.suggest-head { padding: 6px 10px 2px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.suggest-opt { display: flex; align-items: center; gap: 10px; padding: 7px 10px; cursor: pointer; min-height: 40px; box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.suggest-opt + .suggest-opt { border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.suggest-opt.on, .suggest-opt:active { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.suggest-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--event)); }
+.suggest-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.suggest-text b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.suggest-hint { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.suggest-tag { flex: none; font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; }
+@media (pointer: coarse) { .suggest-opt { min-height: 44px; } }
+/* ==== Vorschläge beim Tippen – Ende ==== */

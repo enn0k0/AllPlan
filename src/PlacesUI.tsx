@@ -8,6 +8,8 @@ import { isWindow, placeLocation, removePlace, tidyPlace } from './places';
 import { minToHm, fmtDay, uid, WEEKDAYS } from './time';
 import { paletteOf } from './theme';
 import { safeHex } from './appleCalendars';
+import { suggestLocations, SuggestIndex } from './suggest';
+import { SuggestField } from './Suggest';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -38,7 +40,7 @@ function PlaceChips({ places, value, onToggle, label }: { places: Place[]; value
  * Ort in „Details“: Ort per Chip wählen (verknüpft, Apple bekommt dessen Adresse) oder freien Text eingeben.
  * Tippen löst die Verknüpfung; ein Chip ersetzt den freien Text.
  */
-export function PlaceField({ places, value, onChange }: { places: Place[]; value: CalendarExtras; onChange: (p: CalendarExtras) => void }) {
+export function PlaceField({ places, value, onChange, suggest }: { places: Place[]; value: CalendarExtras; onChange: (p: CalendarExtras) => void; suggest?: SuggestIndex }) {
   const sel = places.find(p => p.id === value.placeId);
   return (
     <Group label="Ort">
@@ -52,9 +54,14 @@ export function PlaceField({ places, value, onChange }: { places: Place[]; value
           ))}
         </div>
       )}
-      <input aria-label="Ort als freier Text" value={sel ? '' : value.location ?? ''}
-        placeholder={sel ? `${placeLocation(sel)} (oder freier Text)` : places.length ? 'oder freier Text' : 'z. B. Fitnessstudio'}
-        onChange={e => onChange({ placeId: undefined, location: e.target.value })} />
+      {suggest
+        ? <SuggestField aria-label="Ort als freier Text" value={sel ? '' : value.location ?? ''} heading="Orte"
+          placeholder={sel ? `${placeLocation(sel)} (oder freier Text)` : places.length ? 'oder freier Text' : 'z. B. Fitnessstudio'}
+          onChange={v => onChange({ placeId: undefined, location: v })} suggestions={q => suggestLocations(suggest, q)}
+          onPick={s => onChange(s.attrs.placeId ? { placeId: s.attrs.placeId, location: undefined } : { placeId: undefined, location: s.attrs.location ?? s.title })} />
+        : <input aria-label="Ort als freier Text" value={sel ? '' : value.location ?? ''}
+          placeholder={sel ? `${placeLocation(sel)} (oder freier Text)` : places.length ? 'oder freier Text' : 'z. B. Fitnessstudio'}
+          onChange={e => onChange({ placeId: undefined, location: e.target.value })} />}
     </Group>
   );
 }

@@ -2,6 +2,7 @@ import { ReactNode } from 'react';
 import { ALARM_OPTIONS, alarmLabel, alarmsText } from './extras';
 import { CalendarExtras, Place } from './types';
 import { PlaceField } from './PlacesUI';
+import type { SuggestIndex } from './suggest';
 
 /**
  * Mehrfachauswahl für Erinnerungen. undefined = nicht gesetzt (Beschriftung `unsetLabel`, z. B. „Standard“),
@@ -43,8 +44,10 @@ function summary(x: CalendarExtras, places?: Place[]) {
  * Einklappbarer Abschnitt „Details“ (Ort, Notiz, Link, Erinnerungen) für Termine, Ziele und Aufgaben.
  * Leere Texte werden beim Speichern entfernt (cleanExtras); Erinnerungen „Standard“ = settings.defaultAlarms.
  */
-export function DetailsSection({ value, onChange, apple = true, places }: {
+export function DetailsSection({ value, onChange, apple = true, places, suggest }: {
   value: CalendarExtras; onChange: (p: CalendarExtras) => void; apple?: boolean;
+  /** Ortsvorschläge beim Tippen (Orte und früher verwendete Ortsangaben), siehe suggest.ts */
+  suggest?: SuggestIndex;
   /** Orte zur Auswahl (Ort-Chips statt nur freiem Text) */
   places?: Place[];
 }) {
@@ -53,7 +56,7 @@ export function DetailsSection({ value, onChange, apple = true, places }: {
     <details className="extras">
       <summary>Details{s && <span className="muted small"> · {s}</span>}</summary>
       {places
-        ? <PlaceField places={places} value={value} onChange={onChange} />
+        ? <PlaceField places={places} value={value} onChange={onChange} suggest={suggest} />
         : <F label="Ort"><input value={value.location ?? ''} onChange={e => onChange({ location: e.target.value })} placeholder="z. B. Fitnessstudio" /></F>}
       <F label="Notiz"><textarea rows={3} value={value.notes ?? ''} onChange={e => onChange({ notes: e.target.value })} /></F>
       <F label="Link"><input type="url" inputMode="url" value={value.url ?? ''} onChange={e => onChange({ url: e.target.value })} placeholder="https://…" /></F>
