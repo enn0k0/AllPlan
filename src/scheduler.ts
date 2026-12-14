@@ -404,6 +404,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
    * Prüft die bisherigen Blöcke eines Eintrags und übernimmt sie, soweit möglich:
    *  'stable' alle, 'repair' alle ohne Kollision (kollidierte werden neu eingeplant), sonst nur die heutigen.
    */
+  const noPrev = new Set<string>();
   const carry = (it: Item) => {
     const cs = prevOf.get(itemKey(it)) ?? [];
     if (!cs.length) return;
@@ -466,12 +467,15 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
       totalsOk = taken => sum(taken) === n0;
       take = b => {
         if (need <= 0) return null;
-        if (minutes(b) > need) { if (need < 15) return null; b = { ...b, end: b.start + need }; }
+        if (minutes(b) > need) { if (need < 30) return null; b = { ...b, end: b.start + need }; }
         need -= minutes(b);
         return b;
       };
     }
 
+    // Mehr geplant als nötig (z. B. zwei Geräte haben unabhängig geplant und die Stände wurden zusammengeführt):
+    // ohne Vorliebe für bisherige Uhrzeiten neu verteilen – so kommen alle Geräte zum selben Plan wie das erste.
+    if (it.kind === 'goal' && it.g.kind !== 'hours' ? cs.length > need : sum(cs) > need) noPrev.add(itemKey(it));
     if (mode === 'all') {
       const taken: Block[] = [];
       for (const b of cs) {
@@ -574,7 +578,8 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
           let best: { d: string; L: number; w: Iv | null } | null = null;
           for (const w of wins)
             for (const d of order) {
-              const L = fitLen(d, Math.min(30, dur), dur - 15, w);
+              // kein Rest unter 30 min (z. B. nicht 105 + 15, sondern 90 + 30)
+              const L = fitLen(d, Math.min(30, dur), dur >= 60 ? dur - 30 : dur - 15, w);
               if (L !== null && (!best || L > best.L)) best = { d, L, w };
             }
           if (!best) break;
@@ -758,7 +763,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
       if (it.kind === 'task' && !job) continue;
       zone = { avoid: new Set(excluded), only: phase === 'only' ? new Set(preferred) : undefined, prefer: phase === 'rest' };
       prevStarts = new Map();
-      for (const b of prevOf.get(itemKey(it)) ?? []) prevStarts.set(b.date, [...(prevStarts.get(b.date) ?? []), b.start]);
+      if (!noPrev.has(itemKey(it))) for (const b of prevOf.get(itemKey(it)) ?? []) prevStarts.set(b.date, [...(prevStarts.get(b.date) ?? []), b.start]);
       if (it.kind === 'goal') placeGoal(it.g); else placeTask(job!);
     }
   zone = {};

@@ -319,4 +319,15 @@ describe('Überschneidungen: ungefixte Blöcke weichen automatisch aus', () => {
     const d2 = run({ ...d1, tasks: [{ ...task, done: true }] }, N0);
     expect(planned(d2.blocks, 't')).toHaveLength(0);
   });
+
+  it('zwei Geräte haben unabhängig geplant: nach dem Zusammenführen derselbe Plan wie auf dem ersten Gerät', () => {
+    const N0 = at(MO, h(6));
+    const d0 = run(base(), N0);
+    const task: Task = { id: 't', title: 'Kartons packen', minutes: 120, deadline: SA, priority: 2, done: false };
+    const a = run({ ...d0, tasks: [task] }, N0); // Gerät A plant die neue Aufgabe
+    // Gerät B hatte sie (anderer Stand) woanders geplant; Zusammenführen ergibt beide Blöcke
+    const other: Block = { id: 'zz-b', weekStart: WS, date: FR, start: h(10), end: h(12), source: { type: 'task', id: 't' }, status: 'planned' };
+    const merged = run({ ...a, blocks: [...a.blocks, other] }, N0);
+    expect(pos(planned(merged.blocks, 't'))).toEqual(pos(planned(a.blocks, 't')));
+  });
 });
