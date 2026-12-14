@@ -44,13 +44,38 @@ Aufgaben (App-API und per MCP `create_task`), ein Apple-Termin aus „Privat“,
 - **Assistent:** verpasste Blöcke als eine Zeile je Ziel/Aufgabe mit tatsächlichem Ergebnis („neu eingeplant“,
   „nicht mehr alles passt in diese Woche“, „tägliche Routine, vergangene Tage werden nicht nachgeholt“) statt einer
   Zeile je Block mit „wird, wenn möglich, neu eingeplant“. Tägliche Routinen warnen nicht mehr wegen vergangener Tage.
+- **Bevorzugter Ort, gleichmäßig über alle Fenster:** Ziele mit bevorzugtem Ort bekommen je Fenster-Tag höchstens
+  ihren Wochenanteil (Ziel ÷ Fenster-Tage der Woche, auf 15 min aufgerundet, mind. 60 min). Fällt ein Fenster aus
+  (verpasst, Urlaub, voll), nehmen die übrigen Fenster dessen Anteil nur bis 2 h je Fenster mit auf
+  (`WINDOW_SPREAD_MAX`), der Rest kommt gleichmäßig auf andere Tage. Beispiel Probelauf ohne erledigten Montag:
+  Mittwoch höchstens 2 h an der Uni (der bisherige 1-h-45-Block bleibt) und der Rest an einem anderen Tag statt
+  3,5 h am Stück; mit zwei übrigen Fenstern (Mi/Fr) je 2 h an der Uni.
+- **Planung bleibt stabil:** Neuplanen räumt nicht mehr alles neu ein. Ziele/Aufgaben, deren Blöcke noch gültig
+  sind und genau den Bedarf decken, bleiben liegen; kollidiert ein Block (Termin, Apple-Termin, darüber gezogener
+  Block, Urlaub), wird nur dieser verlegt. Neu verteilt wird ein Eintrag, wenn sich sein Bedarf ändert (Block
+  gekürzt, verlängert, von Hand hinzugefügt, entfernt/„Verschieben“, verpasst, Ziel geändert) oder die Verteilung
+  nicht mehr passt (z. B. zwei Blöcke an einem Tag nach dem Ziehen, Tageszeit/Ort geändert). Der bearbeitete Block
+  bleibt fixiert, wie der Nutzer ihn gesetzt hat. **Heute bleibt stabil:** Liegt heute schon ein Block des Ziels
+  (geplant, fixiert oder erledigt), bleibt der heutige Tag unverändert und verteilt wird ab morgen; ohne Block heute
+  darf heute einer dazukommen. Passt dadurch etwas nicht mehr, was ein Neuplanen von Grund auf unterbrächte (z. B.
+  eine dringende Aufgabe), plant der Planer wie früher von Grund auf (`planWeek` in `src/scheduler.ts`).
+- **Überschneidungen:** Ungefixte Blöcke unter einem gezogenen Block, einem neuen Apple-Termin (nach dem Abgleich)
+  oder einem festen Termin werden automatisch verlegt; der Assistent zeigt dazu „Block „Sport“ verschoben (Do 17:45 →
+  Fr 18:00), weil dort jetzt der Apple-Termin „Kino“ liegt.“ (bzw. eine Warnung, wenn er nicht mehr in die Woche
+  passt; `src/relocate.ts`). Fixierte/erledigte Blöcke bleiben; liegen zwei davon übereinander, warnt der Assistent.
 - **iPhone:** Der Griff zum Ändern der Länge nahm bei 30-min-Blöcken ~60 % der Höhe ein – Ziehen änderte meist die
   Länge statt den Block zu verschieben. Er ist jetzt höchstens 35 % der Eintragshöhe.
 
 ## Offen / bewusst so belassen
 
-- Bevorzugter Ort hat Vorrang vor gleichmäßiger Verteilung: Nach einem verpassten Uni-Tag landet der ganze Rest der
-  Thesis im nächsten Uni-Fenster (z. B. 3,5 h am Stück), solange das Fenster reicht. Ggf. „längster Block“ setzen.
+- Bevorzugter Ort: Die Grenze, bis zu der übrige Fenster einen Ausfall auffangen (2 h je Fenster bzw. der
+  Wochenanteil, wenn er größer ist), ist eine feste Annahme; wer längere Blöcke an der Uni will, setzt keinen
+  „längsten Block“ und hat bei großen Zielen ohnehin den größeren Wochenanteil. Nicht einstellbar.
+- Stabile Planung prüft Änderungen am Ziel nur über die Blöcke: Tage, Uhrzeitgrenzen, Blocklänge, Orte und Tageszeit
+  lösen ein Neuverteilen aus, eine geänderte Vorliebe für Wochentage (`preferredDays`) allein nicht. Ein verpasster
+  Block verteilt das ganze Ziel neu (außer heute), nicht nur den verpassten Teil.
+- Der Hinweis „Block … verschoben“ steht 30 min im Assistenten und nur auf dem Gerät, auf dem das Verlegen bemerkt
+  wurde (er wird nicht synchronisiert); es gibt keinen eigenen Toast.
 - Sonntagabend zeigt der Assistent für die ablaufende Woche viele Warnungen („passen nicht mehr“) – korrekt, aber
   laut; denkbar wäre, sie ab dem letzten Planungstag als Wochenbilanz zusammenzufassen.
 - Ein in die Vergangenheit gezogener Block wird „verpasst“, nicht „erledigt“ – wer nachträglich eintragen will, muss

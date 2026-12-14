@@ -182,10 +182,45 @@ export function titleOf(d: Data, b: Block) {
 }
 
 /**
+ * Längster Block (min), bis zu dem ein Ziel mit bevorzugtem Ort den Anteil eines ausgefallenen Zeitfensters in den
+ * übrigen Fenstern dieses Orts auffängt (siehe placeGoal, 1. Durchgang). Was darüber hinausgeht, kommt auf andere Tage.
+ */
+export const WINDOW_SPREAD_MAX = 120;
+
+/**
+ * Wie viel vom bisherigen Plan beim Neuplanen liegen bleibt (siehe planWeek):
+ *  - 'all': alle noch gültigen Blöcke unveränderter Ziele/Aufgaben; nur betroffene werden neu verteilt,
+ *  - 'today': nur die heutigen Blöcke (alles andere neu),
+ *  - 'none': nichts (alles neu wie früher).
+ */
+type Carry = 'all' | 'today' | 'none';
+
+/**
  * Plant eine Woche neu. Erledigte, verschobene, fixierte und bereits begonnene Blöcke bleiben erhalten,
  * vergangene geplante Blöcke werden als „verpasst“ markiert, alles andere wird in freie Zeit gelegt.
+ *
+ * Stabilität: Der bisherige Plan bleibt so weit wie möglich liegen (kein Umräumen ohne Grund):
+ *  - Ziele/Aufgaben, deren Blöcke noch gültig sind und genau den Bedarf decken, bleiben unverändert.
+ *  - Kollidiert ein Block (neuer/verschobener Termin, Apple-Termin, darüber gezogener Block, Urlaub …), wird nur er
+ *    neu eingeplant; die übrigen Blöcke dieses Eintrags bleiben.
+ *  - Ändert sich der Bedarf (Block gekürzt/verlängert/hinzugefügt/entfernt/verpasst, Ziel geändert) oder passt die
+ *    Verteilung nicht mehr (Regeln, Tageszeit, Ort), wird dieser Eintrag neu verteilt – außer heute: Liegt heute
+ *    schon ein Block des Ziels (geplant, fixiert oder erledigt), bleibt der heutige Tag, wie er ist, und neu verteilt
+ *    wird auf die folgenden Tage.
+ * Bleibt so etwas ungeplant, was ein Neuplanen von Grund auf unterbrächte (z. B. eine dringende Aufgabe), wird das
+ * genommen ('today', dann 'none'); bei Gleichstand gewinnt der stabilere Plan.
  */
 export function planWeek(data: Data, ws: string, now: Now): Block[] {
+  let best: { blocks: Block[]; short: number } | null = null;
+  for (const mode of ['all', 'today', 'none'] as const) {
+    const r = planCore(data, ws, now, mode);
+    if (!best || r.short < best.short) best = r;
+    if (best.short === 0) break;
+  }
+  return best!.blocks;
+}
+
+function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Block[]; short: number } {
   const { goals, settings: st } = data;
   const freeDays = st.freeDays ?? [];
   const days = weekDays(ws);
@@ -255,14 +290,19 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     return [ivs];
   };
 
+  // Bisherige Anfangszeiten des gerade eingeplanten Eintrags je Tag: Passt ein Block dort noch, bleibt er auf seiner
+  // Uhrzeit, statt auf die früheste freie Zeit zu rutschen (weniger Umräumen, gleiche Wahl auf allen Geräten).
+  let prevStarts = new Map<string, number[]>();
   /** Frühester Start für dur Minuten an Tag d innerhalb von win (weich) und hard (hart), Orte nach `zone`. */
   const slot = (d: string, dur: number, win: Iv | null, hard: Iv | null = null): number | null => {
     if (load[d] + dur > st.maxPerDay) return null;
+    const prev = prevStarts.get(d) ?? [];
     for (const list of zoneIvs(d)) {
-      const ivs = hard ? list.map(([a, b]): Iv => [Math.max(a, hard[0]), Math.min(b, hard[1])]).filter(([a, b]) => b > a) : list;
-      for (const [a0, b0] of ivs) {
-        const a = ceil15(win ? Math.max(a0, win[0]) : a0);
-        const b = win ? Math.min(b0, win[1]) : b0;
+      const ivs = (hard ? list.map(([a, b]): Iv => [Math.max(a, hard[0]), Math.min(b, hard[1])]).filter(([a, b]) => b > a) : list)
+        .map(([a0, b0]): Iv => [win ? Math.max(a0, win[0]) : a0, win ? Math.min(b0, win[1]) : b0]);
+      for (const s of prev) if (ivs.some(([a, b]) => a <= s && s + dur <= b)) return s;
+      for (const [a0, b] of ivs) {
+        const a = ceil15(a0);
         if (b - a >= dur) return a;
       }
     }
@@ -282,25 +322,191 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     load[d] += dur;
     if (source.type !== 'goal') placedNew[source.id] = (placedNew[source.id] ?? 0) + dur;
     out.push({ id: '', weekStart: ws, date: d, start, end: start + dur, source, status: 'planned' }); // id: siehe assignIds
-
   };
   const idx = (d: string) => days.indexOf(d);
+  const weekEnd = days[6];
+
+  // --- Regeln je Ziel bzw. Aufgabe (für das Einplanen und für die Prüfung bisheriger Blöcke) ---
+  const goalRules = (g: Goal) => {
+    const win = WINDOWS[g.window];
+    const hard: Iv | null = g.earliest != null || g.latest != null ? [g.earliest ?? 0, g.latest ?? 24 * 60] : null;
+    const wins = (win ? [win, null] : [null]).map(w => {
+      if (!w || !hard) return w;
+      const c: Iv = [Math.max(w[0], hard[0]), Math.min(w[1], hard[1])];
+      return c[1] > c[0] ? c : null;
+    });
+    // Stunden-Ziel: sessionMinutes ist der Mindestblock, maxBlock die optionale Obergrenze.
+    const minB = g.kind === 'hours' ? Math.max(15, Math.round(g.sessionMinutes) || 15) : g.sessionMinutes;
+    const maxB = g.kind === 'hours' ? Math.min(st.maxPerDay, g.maxBlock && g.maxBlock >= minB ? g.maxBlock : Infinity) : g.sessionMinutes;
+    const perDay = g.kind === 'hours' ? Math.max(1, g.maxPerDay ?? Infinity) : 1;
+    const allowed = days.filter(d => goalDays(g, freeDays).includes(weekdayOf(d)));
+    // Blöcke dieses Ziels aus angrenzenden Wochen zählen für noConsecutive mit.
+    const outside = data.blocks.filter(b => b.weekStart !== ws && isOf(b, 'goal', g.id) && counts(b)).map(b => b.date);
+    return { win, hard, wins, minB, maxB, perDay, allowed, outside };
+  };
+  const chunkOf = (t: Task) => (t.chunkMinutes && t.chunkMinutes > 0 ? Math.max(15, Math.round(t.chunkMinutes)) : 120);
+  /** Schon verbrauchte bzw. sicher geplante Minuten einer Aufgabe (ohne die neu zu planenden Blöcke dieser Woche). */
+  const usedOf = (t: Task, type: SrcType) => {
+    let used = 0;
+    for (const b of data.blocks) {
+      if (!isOf(b, type, t.id)) continue;
+      if (b.status === 'done') used += minutes(b);
+      else if (b.status === 'planned' && b.weekStart < ws && !past(b.date, b.end)) used += minutes(b);
+    }
+    for (const b of out) if (isOf(b, type, t.id) && b.status === 'planned') used += minutes(b);
+    for (const w of data.history ?? []) used += w.tasks[t.id] ?? 0; // archivierte Wochen
+    return used;
+  };
+  const sum = (bs: Block[]) => bs.reduce((s, b) => s + minutes(b), 0);
+  const goalHave = (g: Goal) => out.filter(b => isOf(b, 'goal', g.id) && counts(b));
+  /** Tägliche Routine: Tage ab heute, an denen eine Einheit fehlt. */
+  const dailyOpen = (g: Goal, allowed: string[]) => allowed.filter(d => d >= now.date && free[d].length > 0
+    && !out.some(b => b.date === d && isOf(b, 'goal', g.id) && counts(b))).length;
+
+  // Einträge in Planungsreihenfolge: dringende Aufgaben, tägliche Routinen (an feste Tage gebunden und kurz), andere
+  // Ziele, übrige Aufgaben.
+  const open = plannable(data).filter(({ t }) => !t.done);
+  const urgentT = open.filter(({ t }) => t.deadline && t.deadline <= weekEnd);
+  const laterT = open.filter(({ t }) => !(t.deadline && t.deadline <= weekEnd));
+  type Item = { kind: 'goal'; g: Goal } | { kind: 'task'; t: Task; type: 'task' | 'project' };
+  const items: Item[] = [
+    ...urgentT.map(({ t, type }) => ({ kind: 'task' as const, t, type })),
+    ...[...goals.filter(g => g.kind === 'daily'), ...goals.filter(g => g.kind !== 'daily')].map(g => ({ kind: 'goal' as const, g })),
+    ...laterT.map(({ t, type }) => ({ kind: 'task' as const, t, type })),
+  ];
+  const keyOf = (s: Block['source']) => `${s.type}|${s.id}`;
+  const itemKey = (it: Item) => (it.kind === 'goal' ? `goal|${it.g.id}` : `${it.type}|${it.t.id}`);
+  const prevOf = new Map<string, Block[]>();
+  for (const b of [...discarded].sort(byTime)) prevOf.set(keyOf(b.source), [...(prevOf.get(keyOf(b.source)) ?? []), b]);
+
+  // --- Stabilität: bisherige Blöcke übernehmen (siehe planWeek) ---
+  const fitsFree = (b: Block) => (free[b.date] ?? []).some(([a, z]) => a <= b.start && b.end <= z) && load[b.date] + minutes(b) <= st.maxPerDay;
+  const inIv = (b: Block, w: Iv | null) => !w || (w[0] <= b.start && b.end <= w[1]);
+  const hitsExcluded = (b: Block, prefs: PlacePrefs) => {
+    const ex = new Set(prefsOf(data, prefs).excluded);
+    return ex.size > 0 && (winOn[b.date] ?? []).some(w => ex.has(w.place) && w.start < b.end && b.start < w.end);
+  };
+  const reserve = (b: Block) => {
+    free[b.date] = subtract(free[b.date], b.start - buf, b.end + buf);
+    load[b.date] += minutes(b);
+    out.push(b);
+  };
+  /** Liegt der Block nicht in einem Fenster eines bevorzugten Orts, obwohl dort noch ein Tag ohne Block Platz hätte? */
+  const missesPreferred = (b: Block, prefs: PlacePrefs, allowed: string[], minLen: number, has: (d: string) => boolean) => {
+    const pref = new Set(prefsOf(data, prefs).preferred);
+    if (!pref.size || !anyWindow) return false;
+    if ((winOn[b.date] ?? []).some(w => pref.has(w.place) && w.start <= b.start && b.end <= w.end)) return false;
+    return allowed.some(d => d >= now.date && !has(d)
+      && intersect(free[d], winOn[d].filter(w => pref.has(w.place)).map((w): Iv => [w.start, w.end])).some(([a, z]) => z - ceil15(a) >= minLen));
+  };
+
+  /**
+   * Prüft die bisherigen Blöcke eines Eintrags und übernimmt sie, soweit möglich:
+   *  'stable' alle, 'repair' alle ohne Kollision (kollidierte werden neu eingeplant), sonst nur die heutigen.
+   */
+  const carry = (it: Item) => {
+    const cs = prevOf.get(itemKey(it)) ?? [];
+    if (!cs.length) return;
+    const snapF = { ...free }, snapL = { ...load }, n0 = out.length;
+    const restore = () => { Object.assign(free, snapF); Object.assign(load, snapL); out.length = n0; };
+    let rule = false, soft = false;
+    /** Harte Regeln je Block (ohne Kollision); `taken` = bereits übernommene/behaltene Blöcke dieses Eintrags. */
+    let hardOk: (b: Block, taken: Block[]) => boolean;
+    let softOk: (b: Block, taken: Block[]) => boolean;
+    let need: number;
+    /** Übernimmt einen Block im Rahmen des Bedarfs (ggf. gekürzt); false = passt nicht mehr in den Bedarf. */
+    let take: (b: Block) => Block | null;
+    let totalsOk: (taken: Block[]) => boolean;
+
+    if (it.kind === 'goal') {
+      const g = it.g;
+      const R = goalRules(g);
+      const target = effectiveTarget(data, g, ws);
+      const have = goalHave(g);
+      const dates = (taken: Block[]) => new Set([...have, ...taken].map(b => b.date).concat(R.outside));
+      hardOk = (b, taken) => {
+        const len = minutes(b);
+        const sameDay = [...have, ...taken].filter(x => x.date === b.date).length;
+        const ds = dates(taken);
+        return R.allowed.includes(b.date) && inIv(b, R.hard) && !hitsExcluded(b, g)
+          && (g.kind === 'hours' ? len >= R.minB && len <= R.maxB : len === g.sessionMinutes)
+          && sameDay < R.perDay
+          // Stunden-Ziel ohne „Blöcke pro Tag“: zwei Blöcke an einem Tag nur, wenn der Planer es so wollte (s. u.)
+          && !(g.noConsecutive && (ds.has(addDays(b.date, -1)) || ds.has(addDays(b.date, 1))));
+      };
+      softOk = (b, taken) => inIv(b, R.wins[0])
+        && !(g.kind === 'hours' && g.maxPerDay == null && [...have, ...taken].some(x => x.date === b.date))
+        && !missesPreferred(b, g, R.allowed, R.minB, d => [...have, ...taken, ...cs].some(x => x.date === d));
+      if (g.kind === 'hours') {
+        need = Math.round(target * 60) - sum(have);
+        const n0 = need;
+        totalsOk = taken => { const tot = sum(taken); return tot === n0 || (n0 > 0 && n0 < R.minB && taken.length === 1 && tot === R.minB); };
+        take = b => {
+          if (need <= 0) return null;
+          const len = minutes(b);
+          if (len > need) { if (need < R.minB) return null; b = { ...b, end: b.start + need }; }
+          need -= minutes(b);
+          return b;
+        };
+      } else {
+        need = g.kind === 'sessions' ? target - have.length : dailyOpen(g, R.allowed);
+        const n0 = need;
+        totalsOk = taken => taken.length === n0;
+        take = b => (need-- > 0 ? b : null);
+      }
+    } else {
+      const { t, type } = it;
+      const c = chunkOf(t);
+      const overdue = !!t.deadline && t.deadline < now.date;
+      need = t.minutes - usedOf(t, type);
+      const n0 = need;
+      hardOk = b => !overdue && (!t.deadline || b.date <= t.deadline) && minutes(b) <= c && !hitsExcluded(b, t);
+      softOk = b => inIv(b, WINDOWS[t.window ?? 'any'])
+        && !missesPreferred(b, t, days.filter(d => !t.deadline || d <= t.deadline), Math.min(minutes(b), 30), () => false);
+      totalsOk = taken => sum(taken) === n0;
+      take = b => {
+        if (need <= 0) return null;
+        if (minutes(b) > need) { if (need < 15) return null; b = { ...b, end: b.start + need }; }
+        need -= minutes(b);
+        return b;
+      };
+    }
+
+    if (mode === 'all') {
+      const taken: Block[] = [];
+      for (const b of cs) {
+        if (!hardOk(b, taken)) { rule = true; continue; }
+        if (!softOk(b, taken)) soft = true;
+        if (!fitsFree(b)) continue; // kollidiert: wird neu eingeplant
+        taken.push(b);
+        reserve(b);
+      }
+      if (!rule && !soft && totalsOk(cs)) return; // unverändert bzw. nur kollidierte Blöcke neu
+      restore();
+    }
+    // Neu verteilen – heute bleibt, wie es ist (soweit noch gültig und nötig)
+    const taken: Block[] = [];
+    for (const b0 of cs) {
+      if (b0.date !== now.date || !hardOk(b0, taken) || !fitsFree(b0)) continue;
+      const b = take(b0);
+      if (!b) break;
+      taken.push(b);
+      reserve(b);
+    }
+  };
+  if (mode !== 'none') for (const it of items) carry(it);
+
+  // Heute schon ein Block des Ziels (geplant, fixiert, erledigt)? Dann bleibt heute, wie es ist: Neu verteilt wird auf
+  // die folgenden Tage (heute nur, wenn sonst kein Tag mehr bleibt).
+  const noToday = new Set<ID>();
+  for (const g of goals) {
+    if (!goalHave(g).some(b => b.date === now.date)) continue;
+    if (goalRules(g).allowed.some(d => d > now.date && free[d].length > 0)) noToday.add(g.id);
+  }
 
   // --- Aufgaben ---
-  const weekEnd = days[6];
-  const jobs = plannable(data)
-    .filter(({ t }) => !t.done)
-    .map(({ t, type }) => {
-      let used = 0;
-      for (const b of data.blocks) {
-        if (!isOf(b, type, t.id)) continue;
-        if (b.status === 'done') used += minutes(b);
-        else if (b.status === 'planned' && b.weekStart < ws && !past(b.date, b.end)) used += minutes(b);
-      }
-      for (const b of kept) if (isOf(b, type, t.id) && b.status === 'planned') used += minutes(b);
-      for (const w of data.history ?? []) used += w.tasks[t.id] ?? 0; // archivierte Wochen
-      return { t, type, rest: Math.max(0, t.minutes - used) };
-    })
+  const jobs = open
+    .map(({ t, type }) => ({ t, type, rest: Math.max(0, t.minutes - usedOf(t, type)) }))
     .filter(j => j.rest > 0)
     .sort((a, b) => (a.t.deadline ?? '9999').localeCompare(b.t.deadline ?? '9999') || a.t.priority - b.t.priority);
 
@@ -318,7 +524,7 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   //    Stück, wenn es kürzer ist) bekommt einen Teil, der Rest kommt wieder in die Reihe.
   //  - Harte Regeln (freie Tage, maxPerDay, Puffer, gesperrte/behaltene Blöcke) stecken in free/load und slot().
   const taskChunks = (t: Task, rest: number) => {
-    const c = t.chunkMinutes && t.chunkMinutes > 0 ? Math.max(15, Math.round(t.chunkMinutes)) : 120;
+    const c = chunkOf(t);
     const sizes: number[] = [];
     while (rest > 0) { const dur = Math.min(c, rest); sizes.push(dur); rest -= dur; }
     return sizes;
@@ -403,20 +609,14 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
   //   4. geringe Tageslast, 5. früher in der Woche.
   // Harte Regeln (erlaubte/freie Tage, noConsecutive, maxPerDay, earliest/latest) filtern vorher bzw. begrenzen den Slot.
   // Die Tageszeit (window) ist weich: erst innerhalb, dann außerhalb des Fensters (aber innerhalb earliest/latest).
+  // Liegt heute schon ein Block des Ziels, kommt heute keiner dazu (noToday, siehe oben).
   const placeGoal = (g: Goal) => {
     const mine = () => out.filter(b => isOf(b, 'goal', g.id) && counts(b));
     const have = mine();
     const target = effectiveTarget(data, g, ws);
-    const allowed = days.filter(d => goalDays(g, freeDays).includes(weekdayOf(d)));
-    const win = WINDOWS[g.window];
-    const hard: Iv | null = g.earliest != null || g.latest != null ? [g.earliest ?? 0, g.latest ?? 24 * 60] : null;
-    const wins = (win ? [win, null] : [null]).map(w => {
-      if (!w || !hard) return w;
-      const c: Iv = [Math.max(w[0], hard[0]), Math.min(w[1], hard[1])];
-      return c[1] > c[0] ? c : null;
-    });
-    // Blöcke dieses Ziels aus angrenzenden Wochen zählen für noConsecutive mit.
-    const outside = data.blocks.filter(b => b.weekStart !== ws && isOf(b, 'goal', g.id) && counts(b)).map(b => b.date);
+    const R = goalRules(g);
+    const { hard, wins, outside, perDay } = R;
+    const allowed = noToday.has(g.id) ? R.allowed.filter(d => d !== now.date) : R.allowed;
     const blocksNeighbour = (d: string, used: Block[]) =>
       !!g.noConsecutive && [addDays(d, -1), addDays(d, 1)].some(n => outside.includes(n) || used.some(b => b.date === n));
 
@@ -442,7 +642,6 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
 
     const chunks: number[] = [];
     if (g.kind === 'sessions') for (let i = have.length; i < target; i++) chunks.push(g.sessionMinutes);
-    const perDay = g.kind === 'hours' ? Math.max(1, g.maxPerDay ?? Infinity) : 1;
     const pref = (d: string) => (g.preferredDays?.includes(weekdayOf(d)) ? 0 : 1);
     // Bei noConsecutive mit 1 Einheit pro Tag: wie viele weitere Tage blieben nach diesen Daten noch frei?
     // (Greedy von vorne ist für eine Tagesfolge optimal.) Dieser Vorausblick hat Vorrang vor allen weichen
@@ -470,44 +669,63 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
       // Blöcke wie freie Tage, aber keiner kürzer als max(Mindestblock, PREFERRED_MIN) – lieber wenige lange als
       // viele kurze Blöcke, auch kein kurzer Rest-Block –, höchstens maxBlock bzw. die Tagesgrenze. Die Länge wird
       // nach jedem Block neu berechnet. Kürzere Blöcke (≥ Mindestblock) nur, wenn nirgends eine passende Lücke frei ist.
-      const minB = Math.max(15, Math.round(g.sessionMinutes) || 15);
-      const maxB = Math.min(st.maxPerDay, g.maxBlock && g.maxBlock >= minB ? g.maxBlock : Infinity);
+      const { minB, maxB } = R;
+      // Ein Rest unter dem Mindestblock wird auf den Mindestblock aufgerundet (nie kürzere Blöcke, z. B. kein
+      // 15-min-Block, wenn 3 h 45 von 4 h erledigt sind und der Mindestblock 30 min ist).
+      const lo = minB;
+      const prefLen = Math.min(maxB, Math.max(minB, PREFERRED_MIN));
       let rest = Math.round(target * 60) - have.reduce((s, b) => s + minutes(b), 0);
+      // In den Zeitfenstern bevorzugter Orte (1. Durchgang) nur Tage ohne Block dieses Ziels: Wurde ein Block dort
+      // gekürzt, kommt der Rest nicht direkt dahinter, sondern verteilt sich im 2. Durchgang auf andere Tage.
+      const freshOnly = !!zone.only && g.maxPerDay == null;
+      const dayMin = (d: string) => mine().filter(b => b.date === d).reduce((s, b) => s + minutes(b), 0);
+      // 1. Durchgang: gleichmäßig über ALLE Fenster des bevorzugten Orts. Je Fenster-Tag höchstens `cap`: der
+      // Wochenanteil (Ziel ÷ Fenster-Tage der Woche); fällt ein Fenster aus (verpasst, voll), nehmen die übrigen
+      // dessen Anteil nur bis WINDOW_SPREAD_MAX mit auf, der Rest kommt im 2. Durchgang auf andere Tage – statt eines
+      // überlangen Blocks im nächsten Fenster.
+      let cap = Infinity;
+      if (zone.only && rest >= 15) {
+        const winDays = allowed.filter(d => winOn[d].some(w => zone.only!.has(w.place)));
+        const weekShare = ceil15(Math.round(target * 60) / Math.max(1, winDays.length));
+        const remain = winDays.filter(d => d >= now.date && (!freshOnly || !have.some(b => b.date === d)) && wins.some(w => slot(d, lo, w, hard) !== null)).length;
+        cap = Math.min(maxB, Math.max(prefLen, weekShare, Math.min(WINDOW_SPREAD_MAX, ceil15(rest / Math.max(1, remain)))));
+      }
+      const roomOn = (d: string) => cap - dayMin(d);
       while (rest >= 15) {
         const used = mine();
-        // Ein Rest unter dem Mindestblock wird auf den Mindestblock aufgerundet (nie kürzere Blöcke, z. B. kein
-        // 15-min-Block, wenn 3 h 45 von 4 h erledigt sind und der Mindestblock 30 min ist).
-        const lo = minB;
         // Kandidaten mit Platz für mindestens einen Mindestblock; Tage ohne Block dieses Ziels zählen für die Verteilung.
-        // In den Zeitfenstern bevorzugter Orte (1. Durchgang) nur Tage ohne Block dieses Ziels: Wurde ein Block dort
-        // gekürzt, kommt der Rest nicht direkt dahinter, sondern verteilt sich im 2. Durchgang auf andere Tage.
-        const freshOnly = !!zone.only && g.maxPerDay == null;
-        const cand = order(used, 1).filter(d => (!freshOnly || !used.some(b => b.date === d)) && wins.some(w => slot(d, lo, w, hard) !== null));
+        const cand = order(used, 1).filter(d => (!freshOnly || !used.some(b => b.date === d)) && roomOn(d) >= lo
+          && wins.some(w => slot(d, lo, w, hard) !== null));
         if (!cand.length) break;
         const fresh = cand.filter(d => !used.some(b => b.date === d)).length;
         let D = Math.max(1, fresh || cand.length);
         if (g.noConsecutive && perDay === 1) D = Math.max(1, Math.min(D, room(used.map(b => b.date))));
         // Zahl der Blöcke für den Rest: höchstens ein Block je freiem Tag, aber keiner kürzer als die Wunschlänge
         // (z. B. 90 min Rest → ein Block à 90 statt 60 + 30); maxB erzwingt ggf. mehr Blöcke. Gleich lang verteilt.
-        const prefLen = Math.min(maxB, Math.max(minB, PREFERRED_MIN));
         const n = Math.max(1, Math.min(D, Math.floor(rest / prefLen)), Math.ceil(rest / maxB));
         let want = Math.min(maxB, rest, ceil15(rest / n));
         // Keinen Rest unter dem Mindestblock übrig lassen.
         const left = rest - want;
         if (left > 0 && left < minB) want = rest <= maxB ? rest : rest - minB >= minB ? rest - minB : want;
+        if (want > cap) {
+          want = cap;
+          const l = rest - want;
+          if (l > 0 && l < minB && want - (minB - l) >= lo) want -= minB - l;
+        }
         want = Math.max(want, lo);
         const units = Math.max(1, Math.ceil((rest - want) / want));
         const cs = order(used, units).filter(d => cand.includes(d));
+        const lenOn = (d: string) => Math.min(want, roomOn(d));
         let placed = 0;
         for (const w of wins) {
-          const d = cs.find(c => slot(c, want, w, hard) !== null);
-          if (d) { put(d, slot(d, want, w, hard)!, want, { type: 'goal', id: g.id }); placed = want; break; }
+          const d = cs.find(c => slot(c, lenOn(c), w, hard) !== null);
+          if (d) { const L = lenOn(d); put(d, slot(d, L, w, hard)!, L, { type: 'goal', id: g.id }); placed = L; break; }
         }
         if (!placed) {
           let best: { d: string; L: number; w: Iv | null } | null = null;
           for (const w of wins)
             for (const d of cs) {
-              const L = fitLen(d, lo, want - 15, w, hard);
+              const L = fitLen(d, lo, lenOn(d) - 15, w, hard);
               if (L !== null && (!best || L > best.L)) best = { d, L, w };
             }
           if (!best) break;
@@ -525,28 +743,40 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
     }
   };
 
-  const urgent = jobs.filter(j => j.t.deadline && j.t.deadline <= weekEnd);
-  const later = jobs.filter(j => !(j.t.deadline && j.t.deadline <= weekEnd));
-  // Reihenfolge: dringende Aufgaben, tägliche Routinen (an feste Tage gebunden und kurz), andere Ziele, übrige Aufgaben.
-  const order: { prefs: PlacePrefs; run: () => void }[] = [
-    ...urgent.map(j => ({ prefs: j.t as PlacePrefs, run: () => placeTask(j) })),
-    ...[...goals.filter(g => g.kind === 'daily'), ...goals.filter(g => g.kind !== 'daily')].map(g => ({ prefs: g as PlacePrefs, run: () => placeGoal(g) })),
-    ...later.map(j => ({ prefs: j.t as PlacePrefs, run: () => placeTask(j) })),
-  ];
   // Zwei Durchgänge (generisch für alles mit PlacePrefs):
   //  1. Alles mit bevorzugten Orten zuerst NUR in die Zeitfenster dieser Orte – so viel, wie es braucht.
   //  2. Alles (der Rest der Bevorzugten wie Einträge ohne Ort) wie bisher in die freie Zeit; innerhalb eines Tages
   //     zuerst in Zeitfenster (nicht ausgeschlossener Orte), Fenster ausgeschlossener Orte nie.
   // Mehr als nötig wird nicht geplant – der Rest eines Fensters bleibt frei.
+  const jobOf = new Map(jobs.map(j => [`${j.type}|${j.t.id}`, j]));
   for (const phase of anyWindow ? (['only', 'rest'] as const) : (['rest'] as const))
-    for (const it of order) {
-      const { preferred, excluded } = prefsOf(data, it.prefs);
+    for (const it of items) {
+      const prefs: PlacePrefs = it.kind === 'goal' ? it.g : it.t;
+      const { preferred, excluded } = prefsOf(data, prefs);
       if (phase === 'only' && !preferred.length) continue;
+      const job = it.kind === 'task' ? jobOf.get(itemKey(it)) : undefined;
+      if (it.kind === 'task' && !job) continue;
       zone = { avoid: new Set(excluded), only: phase === 'only' ? new Set(preferred) : undefined, prefer: phase === 'rest' };
-      it.run();
+      prevStarts = new Map();
+      for (const b of prevOf.get(itemKey(it)) ?? []) prevStarts.set(b.date, [...(prevStarts.get(b.date) ?? []), b.start]);
+      if (it.kind === 'goal') placeGoal(it.g); else placeTask(job!);
     }
   zone = {};
-  assignIds(out, discarded);
+  prevStarts = new Map();
+
+  // Was fehlt (Minuten): Maß für den Vergleich der Varianten in planWeek.
+  let short = 0;
+  for (const g of goals) {
+    const have = goalHave(g);
+    if (g.kind === 'hours') short += Math.max(0, Math.round(effectiveTarget(data, g, ws) * 60) - sum(have));
+    else if (g.kind === 'sessions') short += Math.max(0, effectiveTarget(data, g, ws) - have.length) * g.sessionMinutes;
+    else short += dailyOpen(g, goalRules(g).allowed) * g.sessionMinutes;
+  }
+  for (const j of jobs) short += Math.max(0, j.rest - (placedNew[j.t.id] ?? 0));
+
+  // ids übernommener Blöcke sind vergeben (ein gekürzter heutiger Block behält seine id)
+  const carriedIds = new Set(out.filter(b => b.id).map(b => b.id));
+  assignIds(out, discarded.filter(b => !carriedIds.has(b.id)));
   // Geplante Blöcke, die ganz in einem Zeitfenster liegen, bekommen dessen Ort (Anzeige und LOCATION in Apple).
   for (let i = 0; i < out.length; i++) {
     const b = out[i];
@@ -559,7 +789,7 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
       out[i] = c;
     }
   }
-  return out.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+  return { blocks: out.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start), short };
 }
 
 /** Schnittmenge freier Intervalle mit (ggf. überlappenden) Fenstern. */
@@ -692,6 +922,17 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
             ? `${fmtDay(d)}: „${titleOf(data, b)}“ (fixiert) kollidiert mit Apple-Termin „${hit.title}“ (${hit.ext.calendar}).`
             : `${fmtDay(d)}: „${titleOf(data, b)}“ (fixiert) kollidiert mit einem Termin.`,
         });
+    }
+    // Zwei Blöcke übereinander: kann nur mit fixierten (bzw. erledigten oder laufenden) Blöcken passieren – ungefixte
+    // weichen beim Neuplanen aus. Ab heute melden, der Nutzer entscheidet.
+    if (d >= now.date) {
+      const day = wb.filter(b => b.date === d && counts(b)).sort((a, b) => a.start - b.start);
+      for (let i = 0; i < day.length; i++)
+        for (let j = i + 1; j < day.length; j++) {
+          const [a, b] = [day[i], day[j]];
+          if (!overlap(a, b) || (a.status === 'done' && b.status === 'done')) continue;
+          issues.push({ level: 'warn', text: `Überschneidung ${fmtDay(d)}: „${titleOf(data, a)}“ (${minToHm(a.start)}) und „${titleOf(data, b)}“ (${minToHm(b.start)}) liegen übereinander.` });
+        }
     }
   }
 
