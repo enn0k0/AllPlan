@@ -276,12 +276,46 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     const k = `${b.source.type}|${b.source.id}|${b.date}|${b.start}|${b.end}`;
     if (seenAt.has(k)) twin.add(b.id); else seenAt.set(k, b.id);
   }
+  // Behaltene Zielblöcke, deren Zeit fillGoals (neu) an Aufgaben vergibt, obwohl sie laufen bzw. fixiert sind: Rest
+  // eines laufenden Blocks, dessen Aufgabe gerade erledigt wurde, und fixierte Blöcke ohne (offene) Aufgabe.
+  const freed = new Set<Block>();
+  // In einen solchen Rest aufgenommene Folgeteile (ihre ids bleiben für neue Teile verfügbar, siehe assignIds).
+  const absorbed: Block[] = [];
+  const running: Block[] = [];
   for (const b of data.blocks) {
     if (b.weekStart !== ws || !sourceExists(data, b) || twin.has(b.id)) continue;
     if (b.status !== 'planned') kept.push(b);
     else if (past(b.date, b.end)) kept.push({ ...b, status: 'missed' });
-    else if (b.locked || past(b.date, b.start)) kept.push(b);
-    else discarded.push(b);
+    else if (b.source.type === 'goal' && !!b.projectTask && !!data.projectTasks?.find(t => t.id === b.projectTask)?.done
+      && past(b.date, b.start)) {
+      // Aufgabe früher erledigt, während ihr Block läuft: Die verstrichene Zeit zählt als erledigt für sie, der Rest
+      // (ab jetzt) geht an die nächsten Aufgaben des Ziels – gleiche Zeit, neue Beschriftung (siehe fillGoals).
+      const cut = now.min;
+      const rest: Block = { ...b, id: cut > b.start ? `${b.id}-n` : b.id, start: cut };
+      delete rest.projectTask;
+      if (cut > b.start) kept.push({ ...b, end: cut, status: 'done' });
+      kept.push(rest);
+      freed.add(rest);
+      running.push(rest);
+    } else if (b.locked || past(b.date, b.start)) {
+      // Fixierter künftiger Zielblock ohne offene Aufgabe: Zeit bleibt, Beschriftung vergibt fillGoals neu
+      if (b.source.type === 'goal' && b.locked && !past(b.date, b.start) && (!b.projectTask || finishedLabel(data, b))) {
+        const c = { ...b };
+        delete c.projectTask;
+        kept.push(c);
+        freed.add(c);
+      } else kept.push(b);
+    } else discarded.push(b);
+  }
+  // Direkt folgende, noch nicht begonnene Teile desselben Zielblocks gehören zum freigewordenen Rest (ein Block,
+  // den fillGoals neu aufteilt) – so rückt die nächste Aufgabe in denselben Block nach.
+  for (const r of running) {
+    for (;;) {
+      const i = discarded.findIndex(c => isOf(c, 'goal', r.source.id) && c.date === r.date && c.start === r.end);
+      if (i < 0) break;
+      r.end = discarded[i].end;
+      absorbed.push(...discarded.splice(i, 1));
+    }
   }
   const out = [...kept];
 
@@ -833,7 +867,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     if (!tasks.length) continue;
     const split = g.kind === 'hours';
     const pieces = out.map((b, i) => ({ b, i }))
-      .filter(({ b }) => isOf(b, 'goal', g.id) && b.status === 'planned' && !b.locked && !past(b.date, b.start))
+      .filter(({ b }) => isOf(b, 'goal', g.id) && b.status === 'planned' && (freed.has(b) || (!b.locked && !past(b.date, b.start))))
       .sort((x, y) => byTime(x.b, y.b));
     const cap = pieces.map(p => minutes(p.b));
     const segs: { task: ID; len: number }[][] = pieces.map(() => []);
@@ -899,7 +933,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
 
   // ids übernommener Blöcke sind vergeben (ein gekürzter heutiger Block behält seine id)
   const carriedIds = new Set(out.filter(b => b.id).map(b => b.id));
-  assignIds(out, discarded.filter(b => !carriedIds.has(b.id)));
+  assignIds(out, [...discarded, ...absorbed].filter(b => !carriedIds.has(b.id)));
   // Geplante Blöcke, die ganz in einem Zeitfenster liegen, bekommen dessen Ort (Anzeige und LOCATION in Apple).
   for (let i = 0; i < out.length; i++) {
     const b = out[i];
@@ -913,6 +947,15 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     }
   }
   return { blocks: out.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start), short };
+}
+
+/**
+ * Trägt der Zielblock eine Aufgabe, die nicht mehr an diesem Ziel arbeitet (erledigt, gelöscht oder einem anderen
+ * Ziel zugeordnet)? Dann vergibt der Planer seine Zeit neu (siehe planCore).
+ */
+function finishedLabel(d: Pick<Data, 'projectTasks'>, b: Block): boolean {
+  const t = d.projectTasks?.find(x => x.id === b.projectTask);
+  return !t || t.done || t.goalId !== b.source.id;
 }
 
 /** Kleinster Teil eines aufgeteilten Zielblocks (min); kleinere Reste bekommt die Aufgabe davor. */
@@ -1048,6 +1091,47 @@ export function goalProgress(g: Goal, weekBlocks: Block[], target?: number) {
 
 export interface Issue { level: 'error' | 'warn' | 'info'; text: string }
 
+/** „heute 14:30“, „morgen 9:00“ bzw. „Mi 3.12. 9:00“. */
+function whenText(date: string, min: number, now: Now) {
+  const day = date === now.date ? 'heute' : date === addDays(now.date, 1) ? 'morgen' : fmtDay(date);
+  return `${day} ${minToHm(min)}`;
+}
+
+/**
+ * Hinweis, wenn eine Aufgabe eines Ziels erledigt ist: wer ihre Zielzeit bekommt („„X“ früher erledigt – „Y“ rückt
+ * nach (heute 14:30)“) bzw. dass die Zeit beim Ziel bleibt. „früher“ nur, wenn die Schätzung noch nicht verbraucht
+ * war. `done` = erledigte Minuten der Aufgabe (Blöcke und Archiv).
+ */
+export function earlyDoneText(data: Data, t: Pick<ProjectTask, 'title' | 'minutes'>, g: Goal, done: number, now: Now): string {
+  const next = data.blocks
+    .filter(b => isOf(b, 'goal', g.id) && b.status === 'planned' && (b.date > now.date || (b.date === now.date && b.end > now.min)))
+    .sort(byTime)[0];
+  const head = `„${t.title}“ ${t.minutes > 0 && done < t.minutes ? 'früher ' : ''}erledigt`;
+  if (!next) return `${head}.`;
+  const y = blockTask(data, next);
+  const at = whenText(next.date, Math.max(next.start, next.date === now.date ? now.min : 0), now);
+  return y ? `${head} – „${y.title}“ rückt nach (${at}).` : `${head} – die Zeit bleibt für „${g.title}“ (${at}).`;
+}
+
+/**
+ * Hinweise für Aufgaben mit Ziel, die zwischen `before` und `after` erledigt wurden (bzw. aus dem Spiegel fielen),
+ * nach dem Neuplanen (`after`). Für eine kurze Meldung direkt beim Erledigen (beide Geräte, siehe App.tsx).
+ */
+export function earlyDoneNotes(before: Data, after: Data, now: Now): string[] {
+  const out: string[] = [];
+  for (const t of before.projectTasks ?? []) {
+    if (t.done || !t.goalId) continue;
+    const n = after.projectTasks?.find(x => x.id === t.id);
+    if (n && !n.done) continue;
+    const g = after.goals.find(x => x.id === t.goalId);
+    if (!g) continue;
+    const done = after.blocks.filter(b => countsFor(b, 'project', t.id) && b.status === 'done').reduce((s, b) => s + minutes(b), 0)
+      + (after.history ?? []).reduce((s, w) => s + (w.tasks[t.id] ?? 0), 0);
+    out.push(earlyDoneText(after, t, g, done, now));
+  }
+  return out;
+}
+
 /** Der „Assistent“: findet Überschneidungen, Lücken bei Zielen, gefährdete Deadlines und verpasste Blöcke. */
 export function analyze(data: Data, ws: string, now: Now): Issue[] {
   const issues: Issue[] = [];
@@ -1132,6 +1216,18 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
     if (!g || !wb.some(b => isOf(b, 'project', t.id) && b.status === 'planned' && !b.locked)) continue;
     issues.push({ level: 'info', text: `Aufgabe „${t.title}“ braucht mehr Zeit als das Ziel „${g.title}“ bis zur Fälligkeit hergibt – zusätzlich eingeplant.` });
   }
+
+  // Heute erledigte Aufgaben mit Ziel: wer ihre Zielzeit bekommt (siehe earlyDoneText)
+  if (ws === weekStartOf(now.date))
+    for (const t of data.projectTasks ?? []) {
+      const g = t.done && t.goalId ? data.goals.find(x => x.id === t.goalId) : undefined;
+      if (!g) continue;
+      const mine = data.blocks.filter(b => isOf(b, 'goal', g.id) && b.projectTask === t.id);
+      if (!mine.some(b => b.status === 'done' && b.date === now.date) || mine.some(b => b.status === 'planned')) continue;
+      const done = data.blocks.filter(b => countsFor(b, 'project', t.id) && b.status === 'done').reduce((s, b) => s + minutes(b), 0)
+        + (data.history ?? []).reduce((s, w) => s + (w.tasks[t.id] ?? 0), 0);
+      issues.push({ level: 'info', text: earlyDoneText(data, t, g, done, now) });
+    }
 
   if (ws >= weekStartOf(now.date)) issues.push(...placeHints(data, ws, now));
 

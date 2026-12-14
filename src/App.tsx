@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { analyze, Issue, planWeeks, replan } from './scheduler';
+import { analyze, earlyDoneNotes, Issue, planWeeks, replan } from './scheduler';
 import { MOVE_HINT_MS, relocations } from './relocate';
 import { loadData, saveData } from './store';
 import { addDays, minToHm, nowInfo, weekStartOf } from './time';
@@ -89,7 +89,15 @@ export default function App() {
   const { store: projects, snap: psnap } = useProjects(sync);
   useEffect(() => {
     if (!psnap.ready) return;
-    setData(d => { const m = syncMirror(d, psnap.projects, psnap.items); return m === d ? d : plan(m); });
+    setData(d => {
+      const m = syncMirror(d, psnap.projects, psnap.items);
+      if (m === d) return d;
+      const n = plan(m);
+      // Aufgabe eines Ziels erledigt: kurz melden, wer ihre Zielzeit bekommt (Planen geschieht hier sofort)
+      const notes = earlyDoneNotes(d, n, nowInfo());
+      if (notes.length) queueMicrotask(() => setToast(notes.join(' ')));
+      return n;
+    });
   }, [psnap, data.blocks, data.goals, plan]);
   const [pTarget, setPTarget] = useState<ProjectsTarget | null>(null);
   const pSeq = useRef(0);
