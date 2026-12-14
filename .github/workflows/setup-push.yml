@@ -1,0 +1,78 @@
+name: Push-Mitteilungen einrichten (VAPID-Schlüssel)
+
+# Einmalig von Hand starten: GitHub → Actions → „Push-Mitteilungen einrichten“ → „Run workflow“.
+# Erzeugt ein VAPID-Schlüsselpaar direkt im Runner und speichert es als Worker-Secrets (VAPID_PUBLIC_KEY,
+# VAPID_PRIVATE_KEY, VAPID_SUBJECT) – die Schlüssel erscheinen nirgends im Log und landen nie im Repository.
+# Sind die Secrets schon gesetzt, passiert nichts (außer „neu erzeugen“ ist angehakt – dann müssen alle Geräte
+# Benachrichtigungen neu aktivieren).
+# Braucht dieselben Secrets wie der Server-Deploy: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID.
+on:
+  workflow_dispatch:
+    inputs:
+      regenerate:
+        description: 'Vorhandene Schlüssel ersetzen (alle Geräte müssen Push danach neu aktivieren)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-server
+  cancel-in-progress: false
+
+jobs:
+  vapid:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - run: npm ci
+
+      - name: VAPID-Schlüssel erzeugen und als Worker-Secrets speichern
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          REGENERATE: ${{ inputs.regenerate }}
+          # Kontakt für die Push-Dienste: die Adresse der App (keine persönliche E-Mail nötig).
+          SUBJECT: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN fehlt (GitHub → Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+          SUBJECT=$(printf '%s' "$SUBJECT" | tr '[:upper:]' '[:lower:]')
+          if npx wrangler secret list 2>/dev/null | grep -q '"VAPID_PRIVATE_KEY"'; then
+            if [ "$REGENERATE" != "true" ]; then
+              echo "::notice::VAPID-Schlüssel sind schon eingerichtet – nichts zu tun."
+              exit 0
+            fi
+            echo "Vorhandene Schlüssel werden ersetzt."
+          fi
+          umask 077
+          FILE=$(mktemp)
+          trap 'rm -f "$FILE"' EXIT
+          node --input-type=module -e '
+            import { webcrypto as crypto } from "node:crypto";
+            import { writeFileSync } from "node:fs";
+            const b64url = b => Buffer.from(b).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+            const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+            const pub = b64url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
+            const { d } = await crypto.subtle.exportKey("jwk", pair.privateKey);
+            console.log("::add-mask::" + d);
+            writeFileSync(process.argv[1], JSON.stringify({ VAPID_PUBLIC_KEY: pub, VAPID_PRIVATE_KEY: d, VAPID_SUBJECT: process.env.SUBJECT }));
+          ' "$FILE"
+          npx wrangler secret bulk "$FILE" > /dev/null
+          echo "::notice::Push-Mitteilungen sind eingerichtet. In der App: Zahnrad → Benachrichtigungen → „Auf diesem Gerät aktivieren“."
