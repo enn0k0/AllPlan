@@ -585,10 +585,12 @@ async function openBlock(page, b) {
     if (k) {
       await B.bringToFront();
       await syncNow(B);
-      await openBlock(B, k);
+      // Block so, wie der Mac ihn gerade zeigt (bis zum nächsten Abgleich kann er noch auf dem eigenen Plan stehen)
+      const kb = planned(await localData(B), 'ti-kartons').sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))[0] || k;
+      await openBlock(B, kb);
       await B.getByRole('button', { name: '✓ Erledigt' }).click();
       await settled(B);
-      await openBlock(B, k);
+      await openBlock(B, kb);
       await B.getByRole('button', { name: '▤ Aufgabe öffnen' }).click();
       const prog = await B.locator('.pj-detail .pj-progress').innerText({ timeout: 5000 }).catch(() => '');
       check('Projekte', 'Fortschritt der Aufgabe zeigt die erledigte Zeit aus dem Kalender', /erledigt/.test(prog) && !/^0 min/.test(prog), prog.replace(/\s+/g, ' '));

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { analyze, planWeeks, replan } from './scheduler';
+import { analyze, Issue, planWeeks, replan } from './scheduler';
+import { MOVE_HINT_MS, relocations } from './relocate';
 import { loadData, saveData } from './store';
 import { addDays, minToHm, nowInfo, weekStartOf } from './time';
 import { CarouselPages, useCarousel } from './swipe';
@@ -211,7 +212,21 @@ export default function App() {
 
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t); }, [toast]);
 
-  const issues = useMemo(() => analyze(data, ws, now), [data, ws, now]);
+  // Blöcke, die wegen eines darüber gezogenen Blocks, eines (Apple-)Termins oder Urlaubs ausweichen mussten:
+  // kurzer Hinweis im Assistenten (MOVE_HINT_MS lang, neueste zuerst)
+  const [moves, setMoves] = useState<{ at: number; issue: Issue }[]>([]);
+  const prevData = useRef(data);
+  useEffect(() => {
+    const prev = prevData.current;
+    prevData.current = data;
+    if (prev.blocks === data.blocks) return;
+    const found = relocations(prev, data, nowInfo());
+    if (found.length) setMoves(m => [...found.map(issue => ({ at: Date.now(), issue })), ...m.filter(x => !found.some(f => f.text === x.issue.text))].slice(0, 6));
+  }, [data]);
+  const issues = useMemo(() => [
+    ...moves.filter(m => Date.now() - m.at < MOVE_HINT_MS).map(m => m.issue),
+    ...analyze(data, ws, now),
+  ], [data, ws, now, moves]);
   const warn = issues.some(i => i.level === 'error' || i.level === 'warn');
   const block = sel?.kind === 'block' ? data.blocks.find(b => b.id === sel.id) : undefined;
   const ev = sel?.kind === 'event' ? data.events.find(e => e.id === sel.id) : undefined;
