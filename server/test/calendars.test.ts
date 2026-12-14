@@ -407,3 +407,79 @@ describe('Mehrtägige feste Termine (endDate)', () => {
     expect(c[0].input).not.toBe(a[0].input);
   });
 });
+
+describe('Ganztägige feste Termine (allDay)', () => {
+  const data = (...events: Array<Record<string, unknown>>): Data => ({ ...sampleData(), blocks: [], events: events as Data['events'] });
+  const ad = (p: Record<string, unknown> = {}) => ({ id: 'fei', title: 'Feiertag', allDay: true, start: 0, end: 1440, date: '2026-12-11', ...p });
+
+  it('VALUE=DATE mit exklusivem Ende, „frei“ (TRANSP), ohne Standard-Erinnerung', async () => {
+    const [one] = await buildDesired(data(ad()), TODAY, TZ, new Map(), NOW, TARGETS);
+    expect(one.key).toBe(eventKey('fei', '2026-12-11'));
+    expect(one.ics).toContain('DTSTART;VALUE=DATE:20261211');
+    expect(one.ics).toContain('DTEND;VALUE=DATE:20261212');
+    expect(one.ics).toContain('TRANSP:TRANSPARENT');
+    expect(one.ics).not.toContain('TZID=Europe/Berlin:2026');
+    expect(one.ics).not.toContain('VALARM'); // settings.defaultAlarms gilt nicht für Ganztägiges
+    // eigene Erinnerung bleibt (Minuten vor 0:00)
+    const [own] = await buildDesired(data(ad({ alarms: [720] })), TODAY, TZ, new Map(), NOW, TARGETS);
+    expect(own.ics).toContain('TRIGGER:-PT720M');
+  });
+
+  it('mehrtägig: DTEND = Tag nach dem letzten Tag; wöchentlich: je Vorkommen ein ganzer Tag', async () => {
+    const [m] = await buildDesired(data(ad({ endDate: '2026-12-13' })), TODAY, TZ, new Map(), NOW, TARGETS);
+    expect(m.ics).toContain('DTSTART;VALUE=DATE:20261211');
+    expect(m.ics).toContain('DTEND;VALUE=DATE:20261214');
+    const occ = eventOccurrences(data({ id: 'w', title: 'Homeoffice', allDay: true, start: 0, end: 1440, weekdays: [4], overrides: { '2026-12-11': { start: 600, end: 660 } } }), TODAY);
+    expect(occ.length).toBeGreaterThan(3);
+    expect(occ.every(o => o.allDay && o.start === 0 && o.end === 1440)).toBe(true); // Uhrzeit-Ausnahmen zählen nicht
+  });
+
+  it('Rückleseprüfung: geschriebenes Objekt wird als ganztägig (1 bzw. 3 Tage) gelesen', async () => {
+    const [m] = await buildDesired(data(ad({ endDate: '2026-12-13' })), TODAY, TZ, new Map(), NOW, TARGETS);
+    const ev = evaluateResource(m.ics.replace('UID:allplan-ev-fei-20261211', 'UID:kopie'), TZ, '2026-12-02', '2027-04-08');
+    expect(ev.occ.map(o => [o.date, o.allDay, o.start, o.end])).toEqual([
+      ['2026-12-11', true, 0, 1440], ['2026-12-12', true, 0, 1440], ['2026-12-13', true, 0, 1440],
+    ]);
+  });
+
+  it('Fingerabdrücke bestehender (nicht ganztägiger) Termine bleiben gleich', async () => {
+    const one = { id: 'o', title: 'Arzt', start: 600, end: 660, date: '2026-12-11' };
+    const a = await buildDesired(data(one), TODAY, TZ, new Map(), NOW, TARGETS);
+    const b = await buildDesired(data({ ...one, allDay: false }), TODAY, TZ, new Map(), NOW, TARGETS);
+    expect(b[0].input).toBe(a[0].input);
+    expect(b[0].hash).toBe(a[0].hash);
+    // allDay an einem Zeitfenster zählt nicht
+    expect(eventOccurrences(data({ ...one, kind: 'window', allDay: true, placeId: 'x' }), TODAY)).toEqual([]);
+  });
+
+  it('gegen nachgebautes iCloud: in Apple verschoben/verlängert → Tage in AllPlan übernommen, keine Doppel', async () => {
+    const { sync, db, icloud, objs, allplan, doc } = setup();
+    await saveDoc(db, 0, data(ad()));
+    expect((await sync()).ok).toBe(true);
+    const [path, c] = allplan();
+    expect(objs(path)).toEqual(['allplan-ev-fei-20261211.ics']);
+    const o = c.objects.get('allplan-ev-fei-20261211.ics')!;
+    // In Apple um zwei Tage verschoben und auf 2 Tage verlängert
+    icloud.setObject(path, 'allplan-ev-fei-20261211.ics', o.data.replace('VALUE=DATE:20261211', 'VALUE=DATE:20261213').replace('VALUE=DATE:20261212', 'VALUE=DATE:20261215'));
+    const s = await sync();
+    expect(s.ok, s.error).toBe(true);
+    expect(s.movedFromApple).toBe(1);
+    const ev = (await doc()).data.events.find(e => e.id === 'fei')!;
+    expect([ev.date, ev.endDate]).toEqual(['2026-12-13', '2026-12-14']);
+    // altes Objekt weg, neues am neuen Beginntag
+    expect(objs(path)).toEqual(['allplan-ev-fei-20261213.ics']);
+    expect(c.objects.get('allplan-ev-fei-20261213.ics')!.data).toContain('DTEND;VALUE=DATE:20261215');
+    // nur verlängert (gleicher Beginntag) → gleicher Schlüssel, endDate übernommen
+    const o2 = c.objects.get('allplan-ev-fei-20261213.ics')!;
+    icloud.setObject(path, 'allplan-ev-fei-20261213.ics', o2.data.replace('VALUE=DATE:20261215', 'VALUE=DATE:20261214'));
+    expect((await sync()).movedFromApple).toBe(1);
+    const ev2 = (await doc()).data.events.find(e => e.id === 'fei')!;
+    expect([ev2.date, ev2.endDate]).toEqual(['2026-12-13', undefined]);
+    // in Apple zu einem Termin mit Uhrzeit gemacht → AllPlan-Fassung wird wiederhergestellt
+    const o3 = c.objects.get('allplan-ev-fei-20261213.ics')!;
+    icloud.setObject(path, 'allplan-ev-fei-20261213.ics', o3.data.replace('DTSTART;VALUE=DATE:20261213', 'DTSTART;TZID=Europe/Berlin:20261213T100000').replace('DTEND;VALUE=DATE:20261214', 'DTEND;TZID=Europe/Berlin:20261213T110000'));
+    const s3 = await sync();
+    expect(s3).toMatchObject({ ok: true, movedFromApple: 0, updated: 1 });
+    expect(c.objects.get('allplan-ev-fei-20261213.ics')!.data).toContain('DTSTART;VALUE=DATE:20261213');
+  });
+});

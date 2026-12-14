@@ -58,6 +58,12 @@ export interface FixedEvent extends CalendarExtras, AppleTarget {
   /** Nur einmalig: letzter Tag eines mehrtägigen Termins ('YYYY-MM-DD', nach date). Fehlt = endet am Tag date. */
   endDate?: string;
   weekdays?: number[];
+  /**
+   * Ganztägig (wie in Apple Kalender): start 0, end 1440; einmalig (auch mehrtägig über endDate) oder wöchentlich.
+   * Steht in der Ganztagszeile und blockiert die Planung nicht (wie ganztägige Apple-Termine), siehe allday.ts.
+   * Nach Apple als DTSTART;VALUE=DATE / DTEND;VALUE=DATE (exklusives Ende). Nicht bei Zeitfenstern.
+   */
+  allDay?: boolean;
   /** Anfahrt vor dem Termin (min); gilt bei der Planung als belegt. */
   travelBefore?: number;
   /** Rückweg nach dem Termin (min); gilt bei der Planung als belegt. */

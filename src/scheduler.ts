@@ -92,8 +92,9 @@ export const externalAsEvent = (x: ExternalEvent): CalEvent => ({
  * Mit `{ external: false }` nur die eigenen festen Termine.
  */
 export function activeEvents(data: Pick<Data, 'events' | 'absences' | 'external'>, date: string, opts: { external?: boolean } = {}): CalEvent[] {
-  // Zeitfenster an Orten belegen keine Zeit (siehe windowsOn)
-  const evs: CalEvent[] = eventsOn(date, data.events).filter(e => !isWindow(e));
+  // Zeitfenster an Orten belegen keine Zeit (siehe windowsOn); ganztägige eigene Termine wie ganztägige Apple-Termine
+  // auch nicht (Ganztagszeile, siehe allday.ts)
+  const evs: CalEvent[] = eventsOn(date, data.events).filter(e => !isWindow(e) && !e.allDay);
   const away = (data.absences ?? []).filter(a => a.from <= date && date <= a.to);
   const own = away.some(a => a.skipRecurring !== false) ? evs.filter(e => !!e.date) : evs;
   if (opts.external === false || away.length || !data.external?.length) return own;

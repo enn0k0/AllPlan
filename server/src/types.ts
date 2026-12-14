@@ -32,6 +32,8 @@ export interface Source extends CalendarExtras {
   title: string;
   /** Nur feste Termine: 'window' = „Zeitfenster an einem Ort“ (blockiert nichts; nach Apple nur, wenn eingeschaltet). */
   kind?: unknown;
+  /** Nur feste Termine: ganztägig (start 0, end 1440); nach Apple als VALUE=DATE, siehe eventToIcs. */
+  allDay?: unknown;
   [k: string]: unknown;
 }
 

@@ -7,7 +7,8 @@ import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons } from './entryIcon';
 import { itemColor } from './DayColumn';
 import { CalendarRow } from './BlockDialog';
-import { ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, RangeEditor, RangeText, TimeEditor, TimeRow } from './PopupParts';
+import { AllDayRangeText, AllDayToggle, ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, RangeEditor, RangeText, TimeEditor, TimeRow } from './PopupParts';
+import { isAllDay, setAllDay } from './allday';
 import { DayRange, isMultiDay, validRange, withRange } from './multiday';
 import { Span } from './wheel';
 import { eventTitle, isWindow, itemPlace, placeById, windowColor } from './places';
@@ -39,16 +40,24 @@ export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) 
   const [to, setTo] = useState(date);
   const [span, setSpan] = useState<Span>({ start: occ.start, end: occ.end });
   const [range, setRange] = useState<DayRange>(full);
+  const wasAllDay = isAllDay(ev);
+  const [allDay, setAllDayState] = useState(wasAllDay);
   const changed = weekly && hasException(ev, date);
   const apply = (fn: (d: Data) => Data) => { update(fn); onClose(); };
   const same = (a: DayRange, b: DayRange) => a.date === b.date && a.start === b.start && a.end === b.end && (a.endDate ?? a.date) === (b.endDate ?? b.date);
-  const moved = weekly ? to !== date || span.start !== occ.start || span.end !== occ.end : !same(range, full) && validRange(range);
+  const moved = weekly ? to !== date || span.start !== occ.start || span.end !== occ.end
+    : allDay !== wasAllDay || (!same(range, full) && validRange(range));
   const cal = assignedCalendar(data, ev.appleCalendar);
   const win = isWindow(ev) && !!placeById(data, ev.placeId);
-  const cancelEdit = () => { setEditing(false); setTo(date); setSpan({ start: occ.start, end: occ.end }); setRange(full); };
+  // „Ganztägig“ umschalten: Tage bleiben; ohne Uhrzeit wieder 9:00–10:00 (wie in Apple Kalender)
+  const toggleAllDay = (on: boolean) => {
+    setAllDayState(on);
+    setRange(r => (on ? { date: r.date, start: 0, end: 24 * 60, endDate: r.endDate } : r.start === 0 && r.end === 24 * 60 ? { ...r, start: 9 * 60, end: 10 * 60 } : r));
+  };
+  const cancelEdit = () => { setEditing(false); setTo(date); setSpan({ start: occ.start, end: occ.end }); setRange(full); setAllDayState(wasAllDay); };
   const save = () => apply(d => weekly
     ? moveOccurrence(d, ev.id, date, to, span.start, span.end)
-    : { ...d, events: d.events.map(x => (x.id === ev.id ? withRange(x, range) : x)) });
+    : { ...d, events: d.events.map(x => (x.id === ev.id ? withRange(setAllDay(x, allDay), allDay ? { date: range.date, start: 0, end: 24 * 60, endDate: range.endDate } : range) : x)) });
 
   return (
     <div className="pop-body event-dialog">
@@ -58,14 +67,15 @@ export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) 
         {win && <MetaRow icon={MetaIcons.place} label="Zeitfenster">Zeitfenster an einem Ort<span className="pm-sub">blockiert nichts – hier plant der Assistent bevorzugt</span></MetaRow>}
         <MetaRow icon={MetaIcons.date} label="Datum">{fmtLongDay(weekly ? date : full.date)}</MetaRow>
         <TimeRow span={{ start: occ.start, end: occ.end }} editable open={editing} onToggle={() => (editing ? cancelEdit() : setEditing(true))}
-          text={weekly ? undefined : <RangeText r={full} />}
+          text={wasAllDay ? <AllDayRangeText r={full} /> : weekly ? undefined : <RangeText r={full} />}
           extra={changed ? <span className="pm-sub pm-exc">Ausnahme · Serie {minToHm(ev.start)} – {minToHm(ev.end)}</span> : undefined} />
         {weekly && <MetaRow icon={MetaIcons.repeat} label="Wiederholung">{repeatText(ev)}</MetaRow>}
         {cal && <CalendarRow name={cal.name} color={safeHex(cal.color)} />}
         <ExtrasRows x={{ ...ev, location: itemPlace(data, ev).location }} />
       </Meta>
       {editing && !weekly && (
-        <RangeEditor value={range} onChange={setRange}>
+        <RangeEditor value={range} onChange={setRange} allDay={allDay}>
+          {!win && <AllDayToggle value={allDay} onChange={toggleAllDay} />}
           <div className="pop-actions">
             <button className="primary" disabled={!moved} onClick={save}>Übernehmen</button>
             <button onClick={cancelEdit}>Abbrechen</button>
@@ -73,7 +83,7 @@ export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) 
         </RangeEditor>
       )}
       {editing && weekly && (
-        <TimeEditor date={to} onDate={setTo} span={span} onSpan={setSpan}>
+        <TimeEditor date={to} onDate={setTo} span={span} onSpan={setSpan} noTime={wasAllDay}>
           {weekly && <p className="pop-hint">{to !== date
             ? `Nur dieser Termin: am ${fmtDay(date)} abgesagt und am ${fmtDay(to)} einmalig eingetragen.`
             : 'Nur die Uhrzeit dieses Vorkommens ändert sich; die Serie bleibt.'}</p>}

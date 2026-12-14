@@ -12,6 +12,8 @@ import { displayColor, paletteOf } from './theme';
 import { AppearanceSettings } from './Appearance';
 import { cleanPrefs, eventTitle, isWindow, placeById, windowColor } from './places';
 import { PlacePrefsField, PlaceSelect } from './PlacesUI';
+import { isAllDay, setAllDay } from './allday';
+import { AllDayToggle } from './PopupParts';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -150,12 +152,13 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
   const editing = data.events.some(x => x.id === ev.id);
   const weekly = !ev.date;
   const multi = !weekly && isMultiDay(ev);
-  const badTime = multi ? !validRange({ date: ev.date!, start: ev.start, end: ev.end, endDate: ev.endDate }) : ev.end <= ev.start;
+  const allDay = isAllDay(ev);
+  const badTime = allDay ? false : multi ? !validRange({ date: ev.date!, start: ev.start, end: ev.end, endDate: ev.endDate }) : ev.end <= ev.start;
   const places = data.places ?? [];
   const win = isWindow(ev);
   const winPlace = win ? placeById(data, ev.placeId) : undefined;
   const setKind = (k: string) => set(k === 'window'
-    ? { kind: 'window', placeId: placeById(data, ev.placeId)?.id ?? places[0]?.id, travelBefore: undefined, travelAfter: undefined }
+    ? { kind: 'window', placeId: placeById(data, ev.placeId)?.id ?? places[0]?.id, travelBefore: undefined, travelAfter: undefined, ...(ev.allDay ? { allDay: undefined, start: 9 * 60, end: 10 * 60 } : {}) }
     : { kind: undefined, placeId: undefined });
   const save = () => {
     if ((win ? !winPlace : !ev.title.trim()) || badTime || (weekly && !ev.weekdays?.length)) return;
@@ -163,9 +166,10 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
     update(d => {
       // Ausnahmen immer vom aktuellen Stand nehmen (sie können sich seit dem Öffnen des Formulars geändert haben)
       const cur = d.events.find(x => x.id === ev.id);
+      const base = allDay ? setAllDay(ev, true) : ev;
       const clean: FixedEvent = weekly
-        ? { ...ev, date: undefined, endDate: undefined, skipDates: cur?.skipDates, overrides: cur?.overrides }
-        : withRange({ ...ev, weekdays: undefined, skipDates: undefined, overrides: undefined }, { date: ev.date!, start: ev.start, end: ev.end, endDate: ev.endDate });
+        ? { ...base, date: undefined, endDate: undefined, skipDates: cur?.skipDates, overrides: allDay ? undefined : cur?.overrides }
+        : withRange({ ...base, weekdays: undefined, skipDates: undefined, overrides: undefined }, { date: ev.date!, start: base.start, end: base.end, endDate: ev.endDate });
       return { ...d, events: upsert(d.events, { ...cleanExtras(clean), title }) };
     });
     setEv(blank());
@@ -180,7 +184,7 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
           <li key={x.id} onClick={() => setEv(x)} className={(x.id === ev.id ? 'sel ' : '') + (x.date && (lastDay(x) ?? x.date) < today ? 'old' : '')}>
             {isWindow(x) ? <i style={{ background: windowColor(data, x) }} /> : <i style={{ background: 'var(--event)' }} />}
             <span>{isWindow(x) ? `📍 ${eventTitle(data, x)}` : x.title}</span>
-            <span className="muted">{x.date ? fmtDay(x.date) : (x.weekdays ?? []).map(w => WEEKDAYS[w]).join(' ')} {minToHm(x.start)}–{isMultiDay(x) ? `${fmtDay(x.endDate!)} ` : ''}{minToHm(x.end)}{isWindow(x) ? ' · Zeitfenster' : ''}{x.travelBefore || x.travelAfter ? ` · Fahrt ${(x.travelBefore ?? 0) + (x.travelAfter ?? 0)} min` : ''}{(n => (n ? ` · ${n} ${n === 1 ? 'Ausnahme' : 'Ausnahmen'}` : ''))(exceptionsOf(x).length)}</span>
+            <span className="muted">{x.date ? fmtDay(x.date) : (x.weekdays ?? []).map(w => WEEKDAYS[w]).join(' ')} {isAllDay(x) ? `ganztägig${isMultiDay(x) ? ` bis ${fmtDay(x.endDate!)}` : ''}` : <>{minToHm(x.start)}–{isMultiDay(x) ? `${fmtDay(x.endDate!)} ` : ''}{minToHm(x.end)}</>}{isWindow(x) ? ' · Zeitfenster' : ''}{x.travelBefore || x.travelAfter ? ` · Fahrt ${(x.travelBefore ?? 0) + (x.travelAfter ?? 0)} min` : ''}{(n => (n ? ` · ${n} ${n === 1 ? 'Ausnahme' : 'Ausnahmen'}` : ''))(exceptionsOf(x).length)}</span>
           </li>
         ))}
       </ul>
@@ -208,11 +212,13 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
           </Field>
           {!weekly && <Field label="Datum"><input type="date" value={ev.date} onChange={e => e.target.value && set({ date: e.target.value, endDate: ev.endDate && ev.endDate > e.target.value ? ev.endDate : undefined })} /></Field>}
           {!weekly && <Field label="Endet am (mehrtägig)"><input type="date" min={ev.date} value={ev.endDate && ev.endDate > ev.date! ? ev.endDate : ev.date} onChange={e => set({ endDate: e.target.value && e.target.value > ev.date! ? e.target.value : undefined })} /></Field>}
-          <Field label="Von"><input type="time" value={minToHm(ev.start)} onChange={e => e.target.value && set({ start: hmToMin(e.target.value) })} /></Field>
-          <Field label="Bis"><input type="time" value={minToHm(ev.end)} onChange={e => e.target.value && set({ end: hmToMin(e.target.value) })} /></Field>
-          {!win && <Field label="Anfahrt (min)"><input type="number" min={0} step={5} value={ev.travelBefore ?? 0} onChange={e => set({ travelBefore: Math.max(0, Number(e.target.value)) || undefined })} /></Field>}
-          {!win && <Field label="Rückweg (min)"><input type="number" min={0} step={5} value={ev.travelAfter ?? 0} onChange={e => set({ travelAfter: Math.max(0, Number(e.target.value)) || undefined })} /></Field>}
+          {!allDay && <Field label="Von"><input type="time" value={minToHm(ev.start)} onChange={e => e.target.value && set({ start: hmToMin(e.target.value) })} /></Field>}
+          {!allDay && <Field label="Bis"><input type="time" value={minToHm(ev.end)} onChange={e => e.target.value && set({ end: hmToMin(e.target.value) })} /></Field>}
+          {!win && !allDay && <Field label="Anfahrt (min)"><input type="number" min={0} step={5} value={ev.travelBefore ?? 0} onChange={e => set({ travelBefore: Math.max(0, Number(e.target.value)) || undefined })} /></Field>}
+          {!win && !allDay && <Field label="Rückweg (min)"><input type="number" min={0} step={5} value={ev.travelAfter ?? 0} onChange={e => set({ travelAfter: Math.max(0, Number(e.target.value)) || undefined })} /></Field>}
         </div>
+        {!win && <AllDayToggle value={allDay} onChange={on => setEv(setAllDay(ev, on))} />}
+        {allDay && <p className="muted small">Ganztägig: steht in der Ganztagszeile und blockiert die Planung nicht (wie ganztägige Termine aus Apple Kalender). Für freie Tage gibt es „Urlaub“.</p>}
         {weekly && <Field label="Tage"><DayPicker value={ev.weekdays ?? []} onChange={weekdays => set({ weekdays })} /></Field>}
         <AppleCalendarField calendars={appleCals} value={ev.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
         {!win && <DetailsSection key={ev.id} value={ev} onChange={set} apple={false} places={places} />}

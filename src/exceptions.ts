@@ -57,7 +57,7 @@ export const resetOccurrence = (d: Data, id: string, date: string): Data =>
 
 /**
  * Verschiebt ein Vorkommen: gleiches Datum → Override (bzw. keine Ausnahme, wenn es wieder der Serienzeit entspricht),
- * anderes Datum → Vorkommen absagen und einmaligen Termin anlegen (Titel und Fahrtzeiten kopiert).
+ * anderes Datum → Vorkommen absagen und einmaligen Termin anlegen (Titel, Fahrtzeiten, Art, Ort und Zusatzangaben kopiert).
  */
 export function moveOccurrence(d: Data, id: string, from: string, to: string, start: number, end: number): Data {
   const ev = d.events.find(e => e.id === id);
@@ -72,6 +72,9 @@ export function moveOccurrence(d: Data, id: string, from: string, to: string, st
   const copy: FixedEvent = { id: uid(), title: ev.title, start, end, date: to };
   if (ev.travelBefore) copy.travelBefore = ev.travelBefore;
   if (ev.travelAfter) copy.travelAfter = ev.travelAfter;
+  // Art (Zeitfenster, ganztägig), Ort, Apple-Kalender und Zusatzangaben bleiben erhalten
+  for (const k of ['kind', 'placeId', 'allDay', 'appleCalendar', 'location', 'notes', 'url', 'alarms'] as const)
+    if (ev[k] !== undefined) (copy as unknown as Record<string, unknown>)[k] = ev[k];
   const skipped = skipOccurrence(d, id, from);
   return { ...skipped, events: [...skipped.events, copy] };
 }

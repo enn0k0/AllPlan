@@ -106,7 +106,7 @@ function absencesOn(data: Data, date: string): Array<Record<string, unknown>> {
   return list.filter(a => a && typeof a.from === 'string' && typeof a.to === 'string' && a.from <= date && date <= a.to);
 }
 
-interface Occ { event: Source; date: string; start: number; end: number }
+interface Occ { event: Source; date: string; start: number; end: number; allDay?: boolean }
 
 /** Feste Termine an einem Tag wie in der App: wöchentliche entfallen bei Urlaub (außer skipRecurring: false). */
 function eventsOn(data: Data, occs: Occ[], date: string): Occ[] {
@@ -124,7 +124,10 @@ function plural(n: number, one: string, many: string) { return `${n} ${n === 1 ?
 /** Text des Morgen-Briefings für einen Tag. */
 export function briefingText(data: Data, occs: Occ[], date: string): { title: string; body: string } {
   const away = absencesOn(data, date)[0];
-  const evs = eventsOn(data, occs, date);
+  const all = eventsOn(data, occs, date);
+  // Ganztägige stehen gesondert („Ganztägig: …“), nicht als „Zuerst: … um 0:00“
+  const allDay = all.filter(o => o.allDay);
+  const evs = all.filter(o => !o.allDay);
   const blocks = plannedOn(data, date);
   const items = [
     ...evs.map(e => ({ t: title(e.event.title, 'Termin'), s: e.start })),
@@ -132,6 +135,7 @@ export function briefingText(data: Data, occs: Occ[], date: string): { title: st
   ].sort((a, b) => a.s - b.s);
   const parts: string[] = [];
   if (away) parts.push(`${title(away.title, 'Urlaub')} – heute wird nichts automatisch geplant.`);
+  if (allDay.length) parts.push(`Ganztägig: ${allDay.slice(0, 3).map(o => title(o.event.title, 'Termin')).join(', ')}${allDay.length > 3 ? ' …' : ''}.`);
   parts.push(items.length ? `Heute: ${plural(evs.length, 'Termin', 'Termine')}, ${plural(blocks.length, 'Block', 'Blöcke')}.` : 'Heute ist nichts geplant.');
   if (items.length) parts.push(`Zuerst: ${items[0].t} um ${hm(items[0].s)}.`);
   const limit = addDays(date, 3);
@@ -205,7 +209,7 @@ export function buildCandidates(data: Data, tz: string, now: number): Candidate[
         const start = atUtc(date, o.start, tz);
         for (const a of eventAlarms(data, o.event) ?? []) {
           keep({ key: `r:e:${o.event.id}:${date}:${o.start}:${a}`, group: `e:${o.event.id}:${date}`, alarm: a, kind: 'reminder',
-            at: start - a * MIN, until: start + 5 * MIN, startsAt: start, title: title(o.event.title, 'Termin'), body: `um ${hm(o.start)}`,
+            at: start - a * MIN, until: start + 5 * MIN, startsAt: start, title: title(o.event.title, 'Termin'), body: o.allDay ? 'ganztägig' : `um ${hm(o.start)}`,
             date, ref: { type: 'event', id: o.event.id } });
         }
       }

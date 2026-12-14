@@ -919,3 +919,35 @@ button.icon-x { border: none; background: none; color: var(--muted); padding: 2p
 .tokens .tok-presets { margin-top: 0; }
 @media (pointer: coarse) { .pj-card { padding: 9px 10px; } .pj-add-card { min-height: 40px; } }
 /* ==== Projekte – Ende ==== */
+
+/* ==== Ganztägige Termine, ziehbare Zeitfenster, „In Apple Kalender öffnen“ ==== */
+/* Eigene ganztägige Termine in der Ganztagszeile: wie Apple-Ganztägige, aber kräftiger und ziehbar */
+.dh .allday.own { position: relative; background: color-mix(in srgb, var(--c) 30%, var(--surface)); padding-right: 8px; -webkit-touch-callout: none; touch-action: manipulation; }
+.dh .allday.own.draggable { cursor: grab; }
+.dh .allday.own.cont-before { border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -4px; width: calc(100% + 4px); }
+.dh .allday.own.cont-after { border-top-right-radius: 0; border-bottom-right-radius: 0; margin-right: -4px; width: calc(100% + 4px); }
+.dh .allday.own.cont-before.cont-after { width: calc(100% + 8px); }
+.dh .allday.own.dragging { opacity: .35; }
+.dh .allday.own.ghost { pointer-events: none; outline: 2px solid var(--c); outline-offset: -2px; font-weight: 600; }
+/* Ende ziehen: Griff am rechten Rand des letzten Tages */
+.dh .allday .rs-x { position: absolute; top: 0; bottom: 0; right: 0; width: 8px; cursor: ew-resize; }
+.dh .allday .rs-x::after { content: ''; position: absolute; top: 25%; bottom: 25%; right: 2px; width: 2px; border-radius: 1px; background: currentColor; opacity: .3; }
+@media (pointer: coarse) { .dh .allday .rs-x { width: 14px; } }
+/* Zeitfenster an Orten: Name = Griff zum Verschieben, unterer Rand = Länge ändern; die Fläche bleibt durchlässig */
+.place-window-label { cursor: grab; -webkit-touch-callout: none; touch-action: manipulation; }
+.place-window .place-window-rs { pointer-events: auto; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; }
+.place-window .place-window-rs::after { content: ''; position: absolute; left: 50%; bottom: 1px; width: 18px; height: 3px; margin-left: -9px; border-radius: 2px;
+  background: var(--c); opacity: .35; }
+.place-window:hover .place-window-rs::after { opacity: .7; }
+@media (pointer: coarse) { .place-window .place-window-rs { height: 12px; } }
+.place-window.dragging { opacity: .35; }
+.place-window.cont-before { border-top-left-radius: 0; }
+.item.ghost.window { background: color-mix(in srgb, var(--c) 18%, transparent); border-style: dashed; }
+/* „Ganztägig“ (Anlegen, Popup, Termin-Formular) */
+.allday-toggle { display: flex; align-items: center; gap: 8px; margin: 6px 0; cursor: pointer; }
+.allday-toggle input { width: 18px; height: 18px; margin: 0; padding: 0; }
+/* Apple-Termin: Link in die Kalender-App bzw. zu iCloud */
+.pop-actions > a.apple-open { flex: 1 1 auto; min-height: 40px; padding: 8px 14px; border-radius: 10px; font-weight: 500; text-align: center;
+  text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+@media (pointer: coarse) { .pop-actions > a.apple-open { min-height: 44px; } }
+/* ==== Ganztägige Termine … – Ende ==== */

@@ -4,8 +4,8 @@
  * in Blöcke übernehmen; feste Termine nur in Richtung AllPlan → Apple).
  */
 import type { Block, CalendarExtras, Data, Source } from '../types';
-import { addDays, dayNumber, parseIso, toDateMin, wallToUtc, weekdayOf, weekStartOf } from '../time';
-import { blockTitle, blockToIcs, blockUid, effectiveExtras, eventExtras, eventTitle, eventToIcs, eventUid, isWindowEvent, placeOf, sourceOf } from '../ics/generate';
+import { addDays, dayNumber, fromDayNumber, isoDate, parseIso, toDateMin, wallToUtc, weekdayOf, weekStartOf } from '../time';
+import { blockTitle, blockToIcs, blockUid, effectiveExtras, eventExtras, eventTitle, eventToIcs, eventUid, isAllDayEvent, isWindowEvent, placeOf, sourceOf } from '../ics/generate';
 import { alarmMinutesOf, eventInfo, eventTimes } from '../ics/events';
 import { findComponents, parseIcs } from '../ics/parse';
 import { foreignLines } from '../ics/generate';
@@ -38,6 +38,8 @@ export interface EventOccurrence {
   end: number;
   /** Mehrtägiger einmaliger Termin: letzter Tag (end gilt dort). Fehlt = endet am Tag date. */
   endDate?: string;
+  /** Ganztägig (start 0, end 1440): als VALUE=DATE geschrieben. */
+  allDay?: boolean;
 }
 
 export interface Desired {
@@ -209,11 +211,14 @@ export function eventOccurrences(data: Data, today: string): EventOccurrence[] {
   for (const e of Array.isArray(data.events) ? data.events : []) {
     if (!isWritableEvent(e)) continue;
     if (isWindowEvent(e) && !windowToApple(data, e)) continue;
+    // Ganztägig: Uhrzeiten (und Uhrzeit-Ausnahmen) zählen nicht
+    const allDay = isAllDayEvent(e);
+    const ad = allDay ? { allDay: true, start: 0, end: 1440 } : {};
     if (typeof e.date === 'string') {
       // Mehrtägig: ein einziges Kalenderobjekt (Schlüssel = Beginntag), sobald der Termin das Fenster berührt
       const last = multiDayEnd(e);
       if (e.date <= w.to && (last ?? e.date) >= w.from)
-        out.push({ event: e, date: e.date, start: e.start as number, end: e.end as number, ...(last ? { endDate: last } : {}) });
+        out.push({ event: e, date: e.date, start: e.start as number, end: e.end as number, ...(last ? { endDate: last } : {}), ...ad });
       continue;
     }
     const wd = new Set((e.weekdays as unknown[]).filter((x): x is number => Number.isInteger(x)));
@@ -224,7 +229,7 @@ export function eventOccurrences(data: Data, today: string): EventOccurrence[] {
       if (!wd.has(weekdayOf(d)) || skip.has(d)) continue;
       const o = Object.prototype.hasOwnProperty.call(ov, d) ? ov[d] : undefined;
       const t = validTimes(o) ? o : { start: e.start as number, end: e.end as number };
-      out.push({ event: e, date: d, start: t.start, end: t.end });
+      out.push({ event: e, date: d, start: t.start, end: t.end, ...ad });
       n++;
     }
   }
@@ -235,7 +240,7 @@ export function eventOccurrences(data: Data, today: string): EventOccurrence[] {
 export function eventInput(data: Data, o: EventOccurrence, tz: string, extras: string[] | undefined): string {
   // endDate nur bei mehrtägigen Terminen: Fingerabdrücke eintägiger Termine bleiben gleich (kein Neuschreiben)
   return quickHash(JSON.stringify([GENERATOR_VERSION, 'ev', tz, o.event.id, eventTitle(data, o.event), o.date, o.start, o.end, eventExtras(data, o.event), extras ?? [],
-    ...(o.endDate ? [o.endDate] : []), ...(isWindowEvent(o.event) ? ['window'] : [])]));
+    ...(o.endDate ? [o.endDate] : []), ...(isWindowEvent(o.event) ? ['window'] : []), ...(o.allDay ? ['allday'] : [])]));
 }
 
 /**
@@ -326,9 +331,14 @@ export interface RemoteObject {
   data?: string;
 }
 
+/** Neue Tage eines ganztägigen einmaligen Termins (in Apple verschoben/verlängert); endDate undefined = eintägig. */
+export interface EventDays { date: string; endDate?: string }
+
 export interface ReverseResult {
   /** Änderungen je Block-ID (werden auf das Datendokument angewendet). */
   patches: Map<string, Partial<Block>>;
+  /** Neue Tage je Termin-ID (nur ganztägige einmalige Termine, siehe allDayFromApple). Fehlt = keine. */
+  eventPatches?: Map<string, EventDays>;
   /** Zuordnungen mit neuem ETag / neuen fremden Zeilen. */
   updated: Mapping[];
   /** Zuordnungen, deren Ereignis in Apple Kalender gelöscht wurde. */
@@ -339,6 +349,31 @@ export interface ReverseResult {
 }
 
 const sameAlarms = (a?: number[], b?: number[]) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
+
+/** Einmaliger ganztägiger Termin zum Schlüssel einer Zuordnung (nur dessen Tage werden aus Apple übernommen). */
+export function allDayEventOf(data: Data, key: string): Source | undefined {
+  const k = parseEventKey(key);
+  if (!k || !Array.isArray(data.events)) return undefined;
+  const e = data.events.find(x => !!x && x.id === k.id);
+  return e && isAllDayEvent(e) && typeof e.date === 'string' && e.date === k.date ? e : undefined;
+}
+
+/**
+ * Rückrichtung für ganztägige einmalige Termine: Wurde das Objekt in Apple Kalender auf andere Tage gelegt bzw.
+ * verlängert (weiterhin ganztägig, DATE-Werte), liefert das die neuen Tage – sonst null (dann gilt wie bei allen
+ * festen Terminen: die AllPlan-Fassung wird wiederhergestellt). Termine mit Uhrzeit bleiben „nur AllPlan → Apple“.
+ */
+export function allDayFromApple(e: Source, ics: string, tz: string): EventDays | null {
+  const ev = findComponents(parseIcs(ics), 'VEVENT').find(c => !c.props.some(p => p.name === 'RECURRENCE-ID'));
+  const t = ev && eventTimes(ev, tz);
+  if (!t || !t.start.allDay || t.start.keyTz) return null;
+  const s = fromDayNumber(t.start.day), l = fromDayNumber(t.start.day + Math.max(1, t.durationDays) - 1);
+  const date = isoDate(s.y, s.m, s.d), last = isoDate(l.y, l.m, l.d);
+  const cur = typeof e.endDate === 'string' && e.endDate > (e.date as string) ? e.endDate : e.date;
+  if (date === e.date && last === cur) return null;
+  if (dayNumber(l.y, l.m, l.d) - t.start.day > MAX_EVENT_DAYS) return null;
+  return last > date ? { date, endDate: last } : { date };
+}
 
 /**
  * Rückrichtung. `remote` ist das Ergebnis eines calendar-multiget über alle Zuordnungen; ein fehlender Eintrag
@@ -357,8 +392,18 @@ export function reverse(
     if (isEventKey(m.blockId)) {
       // Feste Termine: nur AllPlan → Apple. Gelöscht → Zuordnung weg (wird neu angelegt); geändert → neuen ETag
       // merken und den Hash verwerfen, damit der nächste Schreibschritt die AllPlan-Fassung wiederherstellt.
+      // Ausnahme: ganztägige einmalige Termine übernehmen neue Tage aus Apple (wie Blöcke ihre Zeit). Ändert sich
+      // dadurch der Beginntag, ist der Schlüssel neu: das alte Objekt wird gelöscht, ein neues angelegt.
       if (!r || r.status === 404 || r.status === 410) res.removed.push(m);
-      else if (r.status >= 200 && r.status < 300 && r.etag && r.etag !== m.etag) res.updated.push({ ...m, etag: r.etag, hash: '', input: null });
+      else if (r.status >= 200 && r.status < 300 && r.etag && r.etag !== m.etag) {
+        const e = r.data ? allDayEventOf(data, m.blockId) : undefined;
+        const days = e && allDayFromApple(e, r.data!, tz);
+        if (e && days) {
+          (res.eventPatches ??= new Map()).set(e.id, days);
+          res.moved++;
+        }
+        res.updated.push({ ...m, etag: r.etag, hash: '', input: null });
+      }
       continue;
     }
     const block = data.blocks.find(b => b.id === m.blockId);
@@ -413,6 +458,23 @@ export function reverse(
     if (Object.keys(patch).length) res.patches.set(block.id, patch);
   }
   return res;
+}
+
+/** Übernimmt neue Tage ganztägiger Termine (allDayFromApple); true, wenn sich etwas geändert hat. */
+export function applyEventPatches(data: Data, patches: Map<string, EventDays> | undefined): boolean {
+  let changed = false;
+  if (!patches?.size || !Array.isArray(data.events)) return false;
+  for (const e of data.events) {
+    const p = e && patches.get(e.id);
+    if (!p || !isAllDayEvent(e) || typeof e.date !== 'string') continue;
+    const curEnd = typeof e.endDate === 'string' && e.endDate > e.date ? e.endDate : undefined;
+    if (e.date === p.date && curEnd === p.endDate) continue;
+    e.date = p.date;
+    if (p.endDate) e.endDate = p.endDate;
+    else delete e.endDate;
+    changed = true;
+  }
+  return changed;
 }
 
 /** Wendet Block-Patches auf ein Dokument an; true, wenn sich etwas geändert hat. */
