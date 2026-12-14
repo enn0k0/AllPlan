@@ -1,5 +1,5 @@
 import { useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
-import { absenceOn, activeEvents, externalOn, titleOf, windowsOn } from './scheduler';
+import { absenceOn, activeEvents, blockTask, externalOn, titleOf, windowsOn } from './scheduler';
 import { blockLocation } from './extras';
 import { eventTitle, itemPlace, placeById } from './places';
 import { reschedulable } from './blockMove';
@@ -224,12 +224,14 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         }
         const b = it.b;
         const movable = reschedulable(b);
+        // Zielblock, der an einer Projektaufgabe arbeitet: Titel der Aufgabe, Farbe des Ziels, kleines Ziel-Label
+        const goalOf = blockTask(data, b) ? data.goals.find(g => g.id === b.source.id) : undefined;
         return (
-          <button key={it.key} className={`item block ${b.status}` + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)} ${time}`}
+          <button key={it.key} className={`item block ${b.status}` + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)}${goalOf ? ` · 🎯 ${goalOf.title}` : ''} ${time}`}
             style={{ ...style, ['--c' as string]: itemColor(data, it) }}
             onPointerDown={movable ? e => onItemDown(e, it, d, 'move') : undefined}
             {...tap(it.key, a => onItemClick({ kind: 'block', id: b.id }, a))}>
-            <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc((x => x.place?.name ?? x.location)(blockLocation(data, b)))}
+            <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{goalOf && !short && <span className="goal-tag">🎯 {goalOf.title}</span>}{!short && <span>{time}</span>}{loc((x => x.place?.name ?? x.location)(blockLocation(data, b)))}
             {movable && handle}
           </button>
         );

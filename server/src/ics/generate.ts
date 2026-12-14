@@ -83,10 +83,17 @@ export function sourceOf(data: Data, b: Block): Source | undefined {
   return Array.isArray(list) ? list.find(s => !!s && typeof s === 'object' && s.id === b.source.id) : undefined;
 }
 
-/** Titel eines Blocks; Projektaufgaben als „Projekt: Aufgabe“. */
+/**
+ * Titel eines Blocks; Projektaufgaben als „Projekt: Aufgabe“. Zielblöcke, die an einer Projektaufgabe arbeiten
+ * (`projectTask`), tragen den Titel der Aufgabe (der Block zählt weiter für das Ziel).
+ */
 export function sourceTitle(data: Data, b: Block): string {
   const src = sourceOf(data, b);
   if (!src || typeof src.title !== 'string') return '(gelöscht)';
+  if (b.source.type === 'goal' && typeof b.projectTask === 'string' && Array.isArray(data.projectTasks)) {
+    const t = data.projectTasks.find(x => !!x && typeof x === 'object' && x.id === b.projectTask);
+    if (t && typeof t.title === 'string' && t.title.trim()) return t.title;
+  }
   const project = b.source.type === 'project' ? (src as { project?: unknown }).project : undefined;
   return typeof project === 'string' && project.trim() ? `${project.trim()}: ${src.title}` : src.title;
 }

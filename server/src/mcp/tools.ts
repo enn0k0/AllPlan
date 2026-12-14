@@ -148,6 +148,8 @@ function taskSummary(it: Rec, p: Rec | undefined, items: Rec[]) {
     ...(subs.length ? { subtasks: subs.length, subtasksDone: subs.filter(s => isDone(s, p)).length } : {}),
     ...(cl.length ? { checklist: `${cl.filter(x => x.done).length}/${cl.length}` } : {}),
     ...(it.noSchedule ? { noSchedule: true } : {}),
+    // eigenes Ziel der Aufgabe: null = wie Hauptaufgabe/Projekt, '' = ausdrücklich keins
+    goalId: it.goalId ?? null,
   };
 }
 
@@ -216,6 +218,10 @@ function fieldArgs(a: Args, prev?: Rec): Record<string, unknown> {
     if (typeof a.noSchedule !== 'boolean') fail('noSchedule must be boolean.');
     set.noSchedule = a.noSchedule;
   }
+  if (a.goalId !== undefined) {
+    if (a.goalId !== null && typeof a.goalId !== 'string') fail('goalId must be a string or null.');
+    set.goalId = modelCheck('goalId', a.goalId);
+  }
   if (set.dueTime != null && set.due === undefined && !prev?.due) fail('dueTime needs a due date.');
   return set;
 }
@@ -240,6 +246,10 @@ const TASK_FIELDS_SCHEMA = {
     items: { anyOf: [{ type: 'string' }, { type: 'object', properties: { text: { type: 'string' }, done: { type: 'boolean' } }, required: ['text'], additionalProperties: false }] },
   },
   noSchedule: { type: 'boolean', description: 'true = the planner should not schedule this task automatically' },
+  goalId: {
+    type: ['string', 'null'], maxLength: 64,
+    description: 'Weekly goal of the AllPlan planner whose time this task uses (goal id from the app; not validated by the server, unknown ids are ignored by the app). null = inherit from the parent task or the project\'s default goal, "" = explicitly no goal. Tasks with a goal are worked on inside the goal\'s time blocks (earliest due first) instead of getting own blocks.',
+  },
 };
 
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -250,7 +260,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'list_projects',
     title: 'List projects',
-    description: 'Lists all AllPlan projects with their status columns (one column is the "done" column), task counts and weekly time target.',
+    description: 'Lists all AllPlan projects with their status columns (one column is the "done" column), task counts, weekly time target and default goal (goalId: weekly goal of the planner inherited by tasks without own goalId).',
     inputSchema: obj({ includeArchived: { type: 'boolean', description: 'Include archived projects (default false)' } }),
     write: false,
     run: async (a, c) => {
@@ -265,6 +275,7 @@ export const TOOLS: Tool[] = [
             columns: cols.map(col => ({ id: col.id, name: col.name, done: col.done, tasks: its.filter(i => i.status === col.id && !i.parentId).length })),
             openTasks: its.filter(i => !i.parentId && !isDone(i, p)).length,
             weeklyTargetMinutes: p.weeklyMinutes ?? null,
+            goalId: p.goalId ?? null,
             remindersList: p.remindersList ?? null,
           };
         }),
@@ -342,7 +353,7 @@ export const TOOLS: Tool[] = [
     }, ['project', 'title']),
     write: true,
     run: async (a, c) => {
-      only(a, ['project', 'title', 'status', 'position', 'priority', 'due', 'dueTime', 'estimateMinutes', 'tags', 'notes', 'checklist', 'noSchedule']);
+      only(a, ['project', 'title', 'status', 'position', 'priority', 'due', 'dueTime', 'estimateMinutes', 'tags', 'notes', 'checklist', 'noSchedule', 'goalId']);
       const projects = await listProjects(c.db);
       const p = findProject(projects, str(a, 'project', { required: true, max: 200 })!);
       if (a.title === undefined) fail('title is required.');
@@ -365,7 +376,7 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({ parentId: S.str('Id of the parent task'), ...TASK_FIELDS_SCHEMA }, ['parentId', 'title']),
     write: true,
     run: async (a, c) => {
-      only(a, ['parentId', 'title', 'priority', 'due', 'dueTime', 'estimateMinutes', 'tags', 'notes', 'checklist', 'noSchedule']);
+      only(a, ['parentId', 'title', 'priority', 'due', 'dueTime', 'estimateMinutes', 'tags', 'notes', 'checklist', 'noSchedule', 'goalId']);
       const parentId = str(a, 'parentId', { required: true, max: 64 })!;
       const parent = await getItem(c.db, parentId);
       if (!parent || parent.deleted) fail(`Task ${parentId} not found.`);
@@ -395,7 +406,7 @@ export const TOOLS: Tool[] = [
     }, ['id']),
     write: true,
     run: async (a, c) => {
-      only(a, ['id', 'title', 'priority', 'due', 'dueTime', 'estimateMinutes', 'tags', 'notes', 'appendNotes', 'checklist', 'noSchedule']);
+      only(a, ['id', 'title', 'priority', 'due', 'dueTime', 'estimateMinutes', 'tags', 'notes', 'appendNotes', 'checklist', 'noSchedule', 'goalId']);
       const id = str(a, 'id', { required: true, max: 64 })!;
       const it = await getItem(c.db, id);
       if (!it || it.deleted) fail(`Task ${id} not found.`);

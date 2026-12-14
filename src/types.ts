@@ -155,6 +155,15 @@ export interface ProjectTask extends Task {
   project: string;
   /** Farbe des Projekts „#RRGGBB“ (fehlt = Aufgabenfarbe). */
   color?: string;
+  /**
+   * Wochenziel, dem die Aufgabe zugeordnet ist (bereits aufgelöst: Aufgabe → Hauptaufgabe → Standard-Ziel des
+   * Projekts). Verknüpfte Aufgaben verbrauchen die Zeit des Ziels (siehe fillGoalBlocks in scheduler.ts) statt
+   * eigene Blöcke zu bekommen. Unbekannte Ziel-IDs werden ignoriert (Aufgabe wird wie bisher eingeplant).
+   * `minutes: 0` heißt bei verknüpften Aufgaben „ohne Schätzung“: sie nehmen Zielzeit, bis sie erledigt sind.
+   */
+  goalId?: ID;
+  /** Reihenfolge im Projekt (`sort` der Aufgabe), letzter Vergleich bei der Reihenfolge im Ziel. */
+  order?: number;
 }
 
 export type BlockStatus = 'planned' | 'done' | 'skipped' | 'missed';
@@ -168,6 +177,11 @@ export interface Block extends CalendarExtras {
   end: number;
   /** 'project' = Projektaufgabe aus `data.projectTasks`. */
   source: { type: 'goal' | 'task' | 'project'; id: ID };
+  /**
+   * Nur Zielblöcke: Projektaufgabe (`data.projectTasks[].id`), an der in diesem Block gearbeitet wird. Der Block
+   * zählt weiter für das Ziel (source) und zusätzlich für die Aufgabe; Titel im Kalender und in Apple = Aufgabe.
+   */
+  projectTask?: ID;
   status: BlockStatus;
   locked?: boolean;
 }

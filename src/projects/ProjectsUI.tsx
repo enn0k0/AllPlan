@@ -6,9 +6,9 @@
 import { PointerEvent as RPointerEvent, RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Data } from '../types';
 import { addDays, fmtDay, fmtDuration, minToHm, nowInfo, weekStartOf } from '../time';
-import { paletteOf } from '../theme';
+import { displayColor, paletteOf } from '../theme';
 import { Sheet } from '../Sheet';
-import { itemProgress, projectWeekMinutes, subtaskEstimate } from './adapter';
+import { effectiveGoal, goalSchedulable, itemProgress, projectWeekMinutes, subtaskEstimate } from './adapter';
 import { CommitInput, Field, ItemDetail, ProgressLine } from './ItemDetail';
 import {
   allTags, bySort, Column, defaultColumn, doneColumn, filterItems, GroupKey, groupItems, isDone, Item, ItemFilter, moveColumn, moveTo,
@@ -175,6 +175,15 @@ function ProjectSettings({ store, project, items, data, onDeleted }: { store: Pr
             onCommit={v => set({ remindersList: v.trim() || null })} />
         </Field>
       </div>
+      <Field label="Standard-Ziel">
+        <select value={project.goalId ?? ''} onChange={e => set({ goalId: e.target.value || null })} aria-label="Standard-Ziel">
+          <option value="">kein Ziel</option>
+          {data.goals.map(g => <option key={g.id} value={g.id}>🎯 {g.title}</option>)}
+          {project.goalId && !data.goals.some(g => g.id === project.goalId) && <option value={project.goalId}>(unbekanntes Ziel)</option>}
+        </select>
+      </Field>
+      <p className="muted small">Standard-Ziel: Aufgaben ohne eigenes Ziel nutzen die Zeit dieses Wochenziels – der Planer füllt dessen Blöcke
+        mit den offenen Aufgaben (früheste Fälligkeit zuerst) statt sie extra einzuplanen.</p>
       <p className="muted small">Wochenziel: zeigt, wie viel Zeit diese Woche in Blöcken dieses Projekts erledigt bzw. geplant ist.
         Erinnerungsliste: Name der Liste in Apple Erinnerungen, die der Kurzbefehl mit diesem Projekt abgleicht
         (Anleitung: <code>docs/shortcuts.md</code>, Token unter Einstellungen → Zugriffs-Tokens).</p>
@@ -233,17 +242,32 @@ function ProjectView({ store, project, items, data, today, view, onOpenItem }: {
   );
 }
 
-/** Kurzinfo einer Karte: Fälligkeit, Dauer/Fortschritt, Unteraufgaben, Checkliste, Tags. */
+/** Ziel der Aufgabe (eigenes, von der Hauptaufgabe oder Standard-Ziel des Projekts) als kleiner Chip in Zielfarbe. */
+export function GoalChip({ it, all, data, project }: { it: Item; all: Item[]; data: Data; project: Project | undefined }) {
+  const id = effectiveGoal(it, all, project);
+  const g = id ? data.goals.find(x => x.id === id) : undefined;
+  if (!g) return null;
+  return (
+    <span className="pj-goal" style={{ ['--gc' as string]: displayColor(data.settings, g.color) }}
+      title={`Nutzt die Zeit des Ziels „${g.title}“${it.goalId == null ? ' (geerbt)' : ''}`}>🎯 {g.title}</span>
+  );
+}
+
+/** Kurzinfo einer Karte: Fälligkeit, Dauer/Fortschritt, Ziel, Unteraufgaben, Checkliste, Tags. */
 function CardMeta({ it, all, data, project }: { it: Item; all: Item[]; data: Data; project: Project }) {
   const subs = all.filter(s => s.parentId === it.id);
   const pr = itemProgress(it, all, data);
   const done = isDone(project, it);
   const overdue = !done && it.due && it.due < nowInfo().date;
+  // ohne Schätzung, aber mit Ziel: nimmt Zielzeit, bis sie erledigt ist (kein „Dauer schätzen“ nötig)
+  const viaGoal = !pr.estimate && goalSchedulable(it, project, all, new Set(data.goals.map(g => g.id)));
   return (
     <span className="pj-meta">
       {it.due && <span className={overdue ? 'pj-overdue' : ''}>📅 {fmtDay(it.due)}{it.dueTime !== null ? ` ${minToHm(it.dueTime)}` : ''}</span>}
       {pr.estimate > 0 ? <span title="erledigt / geschätzt">⏱ {fmtDuration(pr.done)}/{fmtDuration(pr.estimate)}</span>
+        : viaGoal ? (pr.done > 0 ? <span title="erledigt (ohne Schätzung)">⏱ {fmtDuration(pr.done)}</span> : null)
         : !done && !it.noSchedule ? <span className="pj-noest" title="Dauer schätzen, um einzuplanen">⏱ ?</span> : null}
+      <GoalChip it={it} all={all} data={data} project={project} />
       {it.noSchedule && <span title="nicht einplanen">⊘</span>}
       {subs.length > 0 && <span>↳ {subs.filter(s => isDone(project, s)).length}/{subs.length}{subtaskEstimate(it, all) ? ` · ${fmtDuration(subtaskEstimate(it, all))}` : ''}</span>}
       {it.checklist.length > 0 && <span>☑ {it.checklist.filter(c => c.done).length}/{it.checklist.length}</span>}
@@ -455,7 +479,8 @@ function Table({ store, project, items, all, data, today, onOpenItem }: {
                   <span className="pj-row-title">{it.parentId ? '↳ ' : ''}{PRIO_ICON[it.priority] ? `${PRIO_ICON[it.priority]} ` : ''}{it.title}</span>
                   <span className="pj-row-status muted">{colName(it.status)}</span>
                   <span className={'pj-row-due' + (!done && it.due && it.due < today ? ' pj-overdue' : '')}>{it.due ? fmtDay(it.due) : ''}</span>
-                  <span className="pj-row-est muted">{pr.estimate ? `${fmtDuration(pr.done)}/${fmtDuration(pr.estimate)}` : done || it.noSchedule ? '' : '⏱ ?'}</span>
+                  <span className="pj-row-est muted">{pr.estimate ? `${fmtDuration(pr.done)}/${fmtDuration(pr.estimate)}` : done || it.noSchedule ? '' : effectiveGoal(it, all, project) ? (pr.done ? fmtDuration(pr.done) : '') : '⏱ ?'}</span>
+                  <span className="pj-row-goal"><GoalChip it={it} all={all} data={data} project={project} /></span>
                   <span className="pj-row-tags">{it.tags.map(t => <span key={t} className="pj-tag">{t}</span>)}</span>
                 </li>
               );

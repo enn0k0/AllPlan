@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import { titleOf } from './scheduler';
+import { blockTask, titleOf } from './scheduler';
 import { blockLocation, resolveExtras, sourceOf } from './extras';
 import { BlockExtrasForm } from './Details';
 import { addDays, nowInfo } from './time';
 import { reschedulable, rescheduleBlock } from './blockMove';
-import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent } from './types';
+import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent, Goal } from './types';
 import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons, ENTRY_ICONS, recurringExternal } from './entryIcon';
 import { appleCalendarLink, currentNav } from './appleLink';
@@ -60,7 +60,11 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem }: {
   if (at.place) eff.location = at.place.address?.trim() ? `${at.place.name} · ${at.place.address.trim()}` : at.place.name;
   const cal = assignedCalendar(data, src?.appleCalendar);
   const color = itemColor(data, { kind: 'block', b: block });
-  const proj = block.source.type === 'project' ? data.projectTasks?.find(t => t.id === block.source.id) : undefined;
+  // Projektaufgabe: eigener Block oder Zielblock, der an ihr arbeitet (dann Aufgabe · Ziel · Projekt)
+  const inGoal = blockTask(data, block);
+  const proj = block.source.type === 'project' ? data.projectTasks?.find(t => t.id === block.source.id) : inGoal;
+  const kind = inGoal ? `Ziel „${(src as Goal | undefined)?.title ?? '?'}“ · Projekt ${inGoal.project}`
+    : block.source.type === 'goal' ? 'Einheit eines Ziels' : block.source.type === 'project' ? `Projektaufgabe${proj ? ` · ${proj.project}` : ''}` : 'Aufgabe';
 
   return (
     <div className="pop-body">
@@ -70,7 +74,7 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem }: {
         <TimeRow span={{ start: block.start, end: block.end }} editable={movable} open={editing} onToggle={() => setEditing(v => !v)} />
         <MetaRow icon={MetaIcons.status} label="Status">
           <span className={'pm-status s-' + block.status}>{STATUS[block.status]}</span>
-          <span className="pm-sub">{block.source.type === 'goal' ? 'Einheit eines Ziels' : block.source.type === 'project' ? `Projektaufgabe${proj ? ` · ${proj.project}` : ''}` : 'Aufgabe'}{block.locked ? ' · 📌 fixiert' : ''}</span>
+          <span className="pm-sub">{kind}{block.locked ? ' · 📌 fixiert' : ''}</span>
         </MetaRow>
         {cal && <CalendarRow name={cal.name} color={safeHex(cal.color)} />}
         <ExtrasRows x={eff} />

@@ -21,6 +21,7 @@ export interface Project extends RowMeta {
   name: string;
   color: string | null;
   columns: Column[];
+  /** Standard-Ziel (ID eines Wochenziels im Planer) für Aufgaben ohne eigenes Ziel; null = keins. */
   goalId: string | null;
   weeklyMinutes: number | null;
   remindersList: string | null;
@@ -44,6 +45,11 @@ export interface Item extends RowMeta {
   notes: string;
   checklist: ChecklistEntry[];
   places: ItemPlaces;
+  /**
+   * Wochenziel (ID aus `planner.goals`), dessen Zeit die Aufgabe verbraucht. null/fehlt = wie Hauptaufgabe bzw.
+   * Projekt (`Project.goalId`), '' = ausdrücklich kein Ziel. Siehe effectiveGoal() in adapter.ts.
+   */
+  goalId?: string | null;
   sort: number;
   /** nur lesen: verknüpfte Apple-Erinnerung */
   reminder?: { id: string; list: string | null } | null;
@@ -54,7 +60,7 @@ export type Row = Project | Item;
 
 /** Beschreibbare Felder (alles andere setzt nur der Server). */
 export const PROJECT_KEYS = ['name', 'color', 'columns', 'goalId', 'weeklyMinutes', 'remindersList', 'archived', 'sort'] as const;
-export const ITEM_KEYS = ['projectId', 'parentId', 'title', 'status', 'priority', 'due', 'dueTime', 'estimate', 'noSchedule', 'tags', 'notes', 'checklist', 'places', 'sort'] as const;
+export const ITEM_KEYS = ['projectId', 'parentId', 'title', 'status', 'priority', 'due', 'dueTime', 'estimate', 'noSchedule', 'tags', 'notes', 'checklist', 'places', 'goalId', 'sort'] as const;
 export const WRITABLE: Record<Entity, readonly string[]> = { project: PROJECT_KEYS, item: ITEM_KEYS };
 
 export const DEFAULT_COLUMNS: Column[] = [
@@ -73,6 +79,7 @@ export const newProject = (id: string, p: Partial<Project> = {}): Project => ({
 
 export const newItem = (id: string, p: Partial<Item> & { projectId: string; title: string }): Item => ({
   id, version: 0, parentId: null, status: 'todo', priority: 0, due: null, dueTime: null, estimate: null, noSchedule: false,
+  // goalId bleibt ungesetzt (= null, wie Projekt): so schicken neue Aufgaben das Feld nicht an ältere Server
   tags: [], notes: '', checklist: [], places: { preferred: [], excluded: [] }, sort: 0, ...p,
 });
 

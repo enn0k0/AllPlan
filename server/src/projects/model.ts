@@ -81,6 +81,12 @@ export function isValidDate(s: string): boolean {
 const date = (v: unknown, key: string): string =>
   typeof v === 'string' && isValidDate(v) ? v : err(`${key} muss ein Datum im Format JJJJ-MM-TT sein.`);
 
+/**
+ * Verweis auf ein Ziel im Planer-Dokument (`planner.goals[].id`): Text bis 64 Zeichen ohne Steuerzeichen; '' = „kein
+ * Ziel“. Existenz wird nicht geprüft (die Ziele liegen im Planer-Dokument; die App ignoriert unbekannte IDs).
+ */
+const goalRef = text(64);
+
 const color = (v: unknown, key: string): string =>
   typeof v === 'string' && COLOR_RE.test(v) ? v.toLowerCase() : err(`${key} muss eine Farbe wie #3366ff sein.`);
 
@@ -160,7 +166,8 @@ export const PROJECT_FIELDS: Field[] = [
   f('name', 'name', 'text', text(LIMITS.name, { min: 1 }), ''),
   f('color', 'color', 'text', nullable(color), null),
   f('columns', 'columns', 'json', columns, DEFAULT_COLUMNS),
-  f('goalId', 'goal_id', 'text', nullable(id), null),
+  // Standard-Ziel für die Aufgaben des Projekts (Aufgaben ohne eigenes goalId erben es)
+  f('goalId', 'goal_id', 'text', nullable(goalRef), null),
   f('weeklyMinutes', 'weekly_minutes', 'int', nullable(int(0, 10_080)), null),
   f('remindersList', 'reminders_list', 'text', nullable(text(LIMITS.listName, { min: 1 })), null),
   f('archived', 'archived', 'bool', bool, false),
@@ -181,6 +188,8 @@ export const ITEM_FIELDS: Field[] = [
   f('notes', 'notes', 'text', notes, ''),
   f('checklist', 'checklist', 'json', checklist, []),
   f('places', 'places', 'json', places, { preferred: [], excluded: [] }),
+  // Wochenziel, dessen Zeit die Aufgabe verbraucht: null = wie Hauptaufgabe/Projekt, '' = ausdrücklich keins
+  f('goalId', 'goal_id', 'text', nullable(goalRef), null),
   f('sort', 'sort', 'real', finite, 0),
 ];
 

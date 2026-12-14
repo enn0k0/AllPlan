@@ -14,6 +14,7 @@ import { cleanPrefs, eventTitle, isWindow, placeById, windowColor } from './plac
 import { PlacePrefsField, PlaceSelect } from './PlacesUI';
 import { isAllDay, setAllDay } from './allday';
 import { AllDayToggle } from './PopupParts';
+import { goalTasks } from './scheduler';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -78,7 +79,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
           <li key={x.id} onClick={() => setG(x)} className={x.id === g.id ? 'sel' : ''}>
             <i style={{ background: displayColor(data.settings, x.color) }} />
             <span>{x.title}</span>
-            <span className="muted">{x.kind === 'daily' ? `täglich ${x.sessionMinutes} min` : x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {WINDOW_LABEL[x.window]}</span>
+            <span className="muted">{x.kind === 'daily' ? `täglich ${x.sessionMinutes} min` : x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {WINDOW_LABEL[x.window]}{(n => (n ? ` · ${n} ${n === 1 ? 'Aufgabe' : 'Aufgaben'}` : ''))(goalTasks(data, x.id).length)}</span>
           </li>
         ))}
       </ul>

@@ -206,6 +206,8 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
   border-left: 3px solid var(--c); cursor: pointer; padding-right: 14px; }
 .item .apple { position: absolute; top: 1px; right: 2px; font-style: normal; font-size: 9px; line-height: 1; opacity: .75; }
 .item .loc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Zielblock mit Projektaufgabe: kleines Label des Ziels unter dem Aufgabentitel */
+.item .goal-tag { font-size: .85em; opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dh .allday { display: block; width: 100%; margin-top: 2px; padding: 0 4px; font-size: 10.5px; line-height: 1.5; border-radius: 4px; text-align: left;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text);
   background: color-mix(in srgb, var(--c) 18%, var(--surface)); border: none; border-left: 3px solid var(--c); }
@@ -819,6 +821,10 @@ h3 button.linkish { text-transform: none; letter-spacing: 0; font-size: 12px; ma
 .pj-tag button { border: none; background: none; padding: 0 0 0 2px; line-height: 1; color: var(--muted); }
 .pj-overdue { color: var(--danger); font-weight: 600; }
 .pj-noest { color: var(--warn); }
+/* Ziel einer Projektaufgabe (Karte, Tabelle) */
+.pj-goal { display: inline-flex; align-items: center; max-width: 100%; padding: 0 7px; border-radius: 999px; font-size: 11.5px; line-height: 18px;
+  background: color-mix(in srgb, var(--gc, var(--accent)) 18%, var(--surface)); border-left: 3px solid var(--gc, var(--accent));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pj-ready { color: var(--ok, #2a9d6f); font-weight: 600; }
 
 /* Liste / Tabelle */
@@ -826,7 +832,7 @@ h3 button.linkish { text-transform: none; letter-spacing: 0; font-size: 12px; ma
 .pj-filters input, .pj-filters select { width: auto; flex: 1 1 130px; min-width: 0; }
 .pj-filters button { flex: none; }
 .pj-rows { list-style: none; margin: 0; padding: 0; }
-.pj-row { display: grid; grid-template-columns: auto minmax(0, 3fr) minmax(0, 1fr) 80px 110px minmax(0, 1.4fr); gap: 8px; align-items: center;
+.pj-row { display: grid; grid-template-columns: auto minmax(0, 3fr) minmax(0, 1fr) 80px 110px minmax(0, 1.1fr) minmax(0, 1.4fr); gap: 8px; align-items: center;
   padding: 7px 6px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .pj-row:hover { background: var(--bg); }
 .pj-row.sub .pj-row-title { padding-left: 10px; }
@@ -835,7 +841,9 @@ h3 button.linkish { text-transform: none; letter-spacing: 0; font-size: 12px; ma
 .pj-row-tags { display: flex; flex-wrap: wrap; gap: 3px; }
 .pj-row-est, .pj-row-due { font-size: 12px; }
 @media (max-width: 700px) {
-  .pj-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'c t d' 'c s e' 'c g g'; row-gap: 2px; }
+  .pj-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'c t d' 'c s e' 'c o o' 'c g g'; row-gap: 2px; }
+  .pj-row-goal { grid-area: o; }
+  .pj-row-goal:empty { display: none; }
   .pj-row > input { grid-area: c; }
   .pj-row-title { grid-area: t; }
   .pj-row-due { grid-area: d; text-align: right; }

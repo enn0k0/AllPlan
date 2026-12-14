@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockToIcs, effectiveExtras, escapeText, eventExtras, foldLine, foreignLines } from '../src/ics/generate';
+import { blockToIcs, effectiveExtras, escapeText, eventExtras, foldLine, foreignLines, sourceTitle } from '../src/ics/generate';
 import { findComponents, parseIcs, textOf, unfold } from '../src/ics/parse';
 import { alarmMinutesOf, eventsFromIcs } from '../src/ics/events';
 import type { Block } from '../src/types';
@@ -122,5 +122,15 @@ describe('Projektaufgaben (source.type "project")', () => {
     expect(blockToIcs(data, b, 'Europe/Berlin').ics).toContain('SUMMARY:Umzug: Kartons packen');
     expect(blockToIcs({ ...data, projectTasks: undefined }, b, 'Europe/Berlin').ics).toContain('SUMMARY:(gelöscht)');
     expect(blockToIcs(data, { ...b, status: 'done' }, 'Europe/Berlin').ics).toContain('SUMMARY:✓ Umzug: Kartons packen');
+  });
+
+  it('Zielblock mit projectTask: Titel der Aufgabe; unbekannte Aufgabe → Titel des Ziels', () => {
+    const data = sampleData();
+    data.projectTasks = [{ id: 'it2', title: 'Kapitel 2 schreiben', project: 'Thesis', projectId: 'p1', goalId: 'g1' }];
+    const b: Block = { id: 'gb1', weekStart: '2026-11-30', date: '2026-12-01', start: 600, end: 660, source: { type: 'goal', id: 'g1' }, projectTask: 'it2', status: 'planned' };
+    expect(sourceTitle(data, b)).toBe('Kapitel 2 schreiben');
+    expect(blockToIcs(data, b, 'Europe/Berlin').ics).toContain('SUMMARY:Kapitel 2 schreiben');
+    expect(sourceTitle(data, { ...b, projectTask: 'weg' })).toBe('Sport, Laufen; draußen');
+    expect(sourceTitle({ ...data, projectTasks: undefined }, b)).toBe('Sport, Laufen; draußen');
   });
 });

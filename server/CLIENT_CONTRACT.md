@@ -499,7 +499,7 @@ gleicht sie per **Delta** ab und schreibt per **Batch** mit **feldweisem Zusamme
 | `name` | Text | 1–200 Zeichen, Pflicht beim Anlegen |
 | `color` | Text \| null | `#rrggbb` |
 | `columns` | Liste | 1–20 × `{ id, name, done }`; `id` `^[A-Za-z0-9_-]{1,32}$`, `name` 1–60; **genau eine** Spalte `done: true`. Standard: `ideas` „Ideen“, `todo` „To do“, `doing` „In Arbeit“, `done` „Erledigt“ (done) |
-| `goalId` | Text \| null | optionale Verknüpfung mit einem Ziel (`planner.goals[].id`); der Server prüft sie nicht |
+| `goalId` | Text \| null | **Standard-Ziel** der Aufgaben dieses Projekts (`planner.goals[].id`, ≤ 64 Zeichen); Aufgaben ohne eigenes `goalId` erben es. Der Server prüft die Existenz nicht |
 | `weeklyMinutes` | Zahl \| null | Wochenziel in Minuten (0–10080) |
 | `remindersList` | Text \| null | verknüpfte Liste in Apple Erinnerungen (Name, 1–200); eindeutig (ohne Groß/klein) unter nicht gelöschten Projekten |
 | `archived` | bool | |
@@ -523,6 +523,7 @@ gleicht sie per **Delta** ab und schreibt per **Batch** mit **feldweisem Zusamme
 | `notes` | Text | Markdown, ≤ 20 000 Bytes (UTF-8), wird nicht getrimmt |
 | `checklist` | Liste | ≤ 100 × `{ id, text (1–300), done }`, IDs eindeutig |
 | `places` | Objekt | `{ preferred: Ort-ID[], excluded: Ort-ID[] }` je ≤ 20; Orte gehören dem Client (Server prüft nur das Format) |
+| `goalId` | Text \| null | Wochenziel (`planner.goals[].id`, ≤ 64 Zeichen, ab Migration 0008), dessen Zeit die Aufgabe verbraucht. `null` (Standard, auch bei älteren Zeilen) = wie Hauptaufgabe bzw. `project.goalId`; `""` = ausdrücklich kein Ziel. Existenz wird nicht geprüft (die App ignoriert unbekannte IDs) |
 | `sort` | Zahl | Reihenfolge innerhalb von Projekt/Spalte bzw. unter Geschwistern |
 | `reminder` | `{ id, list }` \| null | **nur lesen**: verknüpfte Apple-Erinnerung (setzt nur der Erinnerungen-Abgleich) |
 
@@ -622,7 +623,7 @@ Titel haben, pflegt die App einen **Spiegel** der einplanbaren Projektaufgaben i
 ```json
 "projectTasks": [ { "id": "<Aufgaben-ID>", "projectId": "p1", "project": "Umzug", "title": "Kartons packen",
                     "minutes": 90, "priority": 2, "done": false, "deadline": "2026-12-20", "color": "#3366ff",
-                    "preferredPlaces": ["…"], "excludedPlaces": ["…"] } ]
+                    "preferredPlaces": ["…"], "excludedPlaces": ["…"], "goalId": "<Ziel-ID>", "order": 3 } ]
 ```
 
 Blöcke verweisen mit `source: { "type": "project", "id": "<Aufgaben-ID>" }` darauf. Titel in Apple Kalender und
@@ -631,6 +632,14 @@ Der Spiegel wird nur von der App geschrieben (abgeleitet aus Projekten/Aufgaben,
 einplanbar = Schätzung > 0, nicht in der Erledigt-Spalte, nicht `noSchedule`, Projekt nicht archiviert; nicht mehr
 einplanbare Aufgaben bleiben mit `done: true` drin, solange Blöcke auf sie verweisen. Er wird wie alle id-Listen
 je id zusammengeführt.
+
+**Aufgaben mit Ziel:** `goalId` im Spiegel ist das aufgelöste Ziel (Aufgabe → Hauptaufgabe → Projekt), nur wenn es
+das Ziel gibt; solche Aufgaben sind auch ohne Schätzung im Spiegel (`minutes: 0`). Sie bekommen keine eigenen
+Blöcke, sondern arbeiten in den Blöcken des Ziels: Zielblöcke tragen dann `"projectTask": "<Aufgaben-ID>"`
+(`source` bleibt `{ "type": "goal", "id": … }`, der Block zählt weiter für das Ziel). Titel in Apple Kalender und
+Push: der **Titel der Aufgabe** (ohne Projektnamen); fehlt die Aufgabe im Spiegel → Titel des Ziels. Reicht die
+Zielzeit bis zur Fälligkeit nicht, plant die App den Rest zusätzlich als normale Blöcke mit `source.type: "project"`.
+`order` = `sort` der Aufgabe (Reihenfolge im Ziel).
 
 ## API-Tokens (Claude, Kurzbefehle)
 
@@ -660,8 +669,9 @@ Scope `projects:read`; Schreib-Werkzeuge brauchen zusätzlich `projects:write`. 
 `403 insufficient_scope`. Rate-Limit je Token: 60 Anfragen/Minute, 2000/Tag → `429` mit `Retry-After`.
 Browser-Ursprünge: nur `ALLOWED_ORIGINS`, `https://claude.ai`, `https://claude.com` (sonst `403`).
 
-Werkzeuge: `list_projects`, `list_tasks` (Filter `project`, `status`, `dueBefore`, `text`, `includeDone`,
-`includeSubtasks`, `limit`), `get_task`, `create_task`, `add_subtask`, `update_task` (inkl. `appendNotes`),
+Werkzeuge: `list_projects` (inkl. Standard-Ziel `goalId`), `list_tasks` (Filter `project`, `status`, `dueBefore`, `text`, `includeDone`,
+`includeSubtasks`, `limit`), `get_task`, `create_task`, `add_subtask`, `update_task` (inkl. `appendNotes`; alle drei
+mit `goalId`: Text ≤ 64 Zeichen, `null` = erben, `""` = kein Ziel; Aufgaben liefern ihr eigenes `goalId` mit),
 `move_task` (`status` | `done`, `project`, `parentId`, `position`), `search`, `get_schedule_info`
 (Wochenziel, offene Aufgaben, Summe der Schätzungen, Aufgaben ohne Schätzung, überfällig, fällig in 7 Tagen –
 Zeitblöcke kennt der Server nicht). Projekte/Spalten dürfen per ID oder Name angegeben werden. Änderungen

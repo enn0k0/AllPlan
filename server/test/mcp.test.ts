@@ -220,6 +220,32 @@ describe('MCP: Werkzeuge', () => {
     expect(info.data.projects[0]).toMatchObject({ weeklyTargetMinutes: 120, openTasks: 2, estimatedOpenMinutes: 60, overdue: [{ id: 'a' }] });
   });
 
+  it('goalId: anlegen, ändern, erben (null), „kein Ziel“ (""), prüfen; list/get liefern es; Schema beschreibt es', async () => {
+    const { t, session, mcp } = await withProject();
+    const c = await mcp.tool<{ created: Json }>('create_task', { project: 'Haushalt', title: 'Kapitel 2 schreiben', goalId: 'goal-thesis' });
+    expect(c.isError).toBe(false);
+    const id = c.data.created.id as string;
+    expect(c.data.created).toMatchObject({ goalId: 'goal-thesis' });
+    expect((await mcp.tool<{ tasks: Json[] }>('list_tasks', { text: 'kapitel' })).data.tasks[0]).toMatchObject({ id, goalId: 'goal-thesis' });
+    expect((await mcp.tool<{ goalId: unknown }>('get_task', { id })).data.goalId).toBe('goal-thesis');
+    expect((await mcp.tool<{ updated: Json }>('update_task', { id, goalId: '' })).data.updated.goalId).toBe('');
+    expect((await mcp.tool<{ updated: Json }>('update_task', { id, goalId: null })).data.updated.goalId).toBeNull();
+    for (const goalId of ['x'.repeat(65), 42, ['a'], 'a\u0007b']) expect((await mcp.tool('update_task', { id, goalId })).isError, String(goalId).slice(0, 20)).toBe(true);
+    expect((await mcp.tool<{ created: Json }>('add_subtask', { parentId: id, title: 'Gliederung', goalId: 'g2' })).data.created.goalId).toBe('g2');
+    // ohne goalId: null (erbt)
+    expect((await mcp.tool<{ goalId: unknown }>('get_task', { id: 'a' })).data.goalId).toBeNull();
+    // Standard-Ziel des Projekts (App setzt es) erscheint in list_projects
+    const ch = await t.j<{ projects: { id: string; version: number }[] }>('GET', '/api/projects/changes?since=0', { token: session, origin: ORIGIN });
+    const pv = ch.body.projects.find(p => p.id === 'p1')!.version;
+    await t.j('POST', '/api/projects/batch', { token: session, origin: ORIGIN, body: { ops: [{ type: 'project', id: 'p1', base: pv, set: { goalId: 'goal-thesis' } }] } });
+    const lp = await mcp.tool<{ projects: Json[] }>('list_projects');
+    expect(lp.data.projects.find(p => p.id === 'p1')).toMatchObject({ goalId: 'goal-thesis' });
+    // im Werkzeug-Schema beschrieben
+    const list = await mcp.rpc('tools/list');
+    const tools = (list.body as { result: { tools: { name: string; inputSchema: { properties: Record<string, { description?: string }> } }[] } }).result.tools;
+    for (const n of ['create_task', 'update_task']) expect(tools.find(x => x.name === n)!.inputSchema.properties.goalId.description).toContain('goal');
+  });
+
   it('create_task, add_subtask, update_task, move_task, get_task; Protokoll mit source=claude', async () => {
     const { t, session, tokenId, mcp } = await withProject();
     const c = await mcp.tool<{ created: Json }>('create_task', {

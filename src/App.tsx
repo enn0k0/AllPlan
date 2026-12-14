@@ -90,7 +90,7 @@ export default function App() {
   useEffect(() => {
     if (!psnap.ready) return;
     setData(d => { const m = syncMirror(d, psnap.projects, psnap.items); return m === d ? d : plan(m); });
-  }, [psnap, data.blocks, plan]);
+  }, [psnap, data.blocks, data.goals, plan]);
   const [pTarget, setPTarget] = useState<ProjectsTarget | null>(null);
   const pSeq = useRef(0);
   const openProjects = useCallback((t: { projectId?: string; itemId?: string } = {}) => {

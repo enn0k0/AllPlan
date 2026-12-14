@@ -149,6 +149,19 @@ als Blöcke im Kalender.
   geschätzte Zeit erledigt, schlägt der Assistent **„Erledigt“** vor. Ohne Dauer: Hinweis „Dauer schätzen, um
   einzuplanen“. Hat eine Aufgabe Unteraufgaben mit Dauer, werden diese eingeplant und oben die Summe gezeigt.
   Das **Wochenziel** eines Projekts zeigt, wie viel Zeit diese Woche in seinen Blöcken erledigt/geplant ist.
+- **Aufgaben einem Ziel zuordnen:** In den Details einer Aufgabe wählt **„Ziel“** eines deiner Wochenziele
+  („wie Projekt“ = das **Standard-Ziel** aus den Projekt-Einstellungen ⚙︎ bzw. das der Hauptaufgabe, „kein Ziel“ =
+  ausdrücklich keins). Solche Aufgaben bekommen **keine eigenen Blöcke**, sondern **verbrauchen die Zeit des Ziels**:
+  Der Planer plant das Ziel wie gewohnt und füllt seine Blöcke mit den offenen Aufgaben – früheste Fälligkeit zuerst
+  (dann Priorität, dann Reihenfolge), danach Aufgaben ohne Fälligkeit, zuletzt Aufgaben **ohne Dauer** (sie nehmen
+  Zielzeit, bis sie erledigt sind). Braucht eine Aufgabe weniger als einen Block, wird er geteilt (z. B. 30 min
+  „Kapitel 1“, direkt danach 30 min „Kapitel 2“, Rest unter dem Zielnamen; keine Reste unter 15 min). Der Kalender
+  (und Apple Kalender) zeigt den **Aufgabentitel** in der Farbe des Ziels mit kleinem Ziel-Label; das Popup nennt
+  Aufgabe, Ziel und Projekt und öffnet die Aufgabe. Erledigte Blöcke zählen **für das Ziel und für die Aufgabe**.
+  Reicht die Zielzeit bis zur Fälligkeit nicht, wird der fehlende Teil **zusätzlich** wie eine normale Projektaufgabe
+  eingeplant, und der Assistent sagt es („… braucht mehr Zeit als das Ziel … hergibt – zusätzlich eingeplant“).
+  Karten und Liste zeigen das Ziel als Chip, die Ziel-Liste die Zahl der zugeordneten offenen Aufgaben.
+  Zielblöcke an Ziele mit Einheiten („3× …“, täglich) werden nicht geteilt: ein Block gehört ganz einer Aufgabe.
 - **Offline & Sync:** Projekte liegen auf dem Gerät (IndexedDB) und gehen auch ohne Anmeldung. Angemeldet werden
   Änderungen einzeln abgeglichen (gleichzeitige Änderungen auf mehreren Geräten oder durch Claude werden je Feld
   zusammengeführt); beim ersten Anmelden wird alles Lokale hochgeladen. Das Backup (Einstellungen → „Backup
@@ -520,7 +533,7 @@ Zwei Wege, je nachdem, welches Claude du benutzt:
 | Werkzeug | Zweck |
 | --- | --- |
 | `list_projects`, `list_tasks`, `get_task`, `search` | Projekte, Spalten und Aufgaben lesen und durchsuchen |
-| `create_task`, `update_task`, `move_task`, `add_subtask` | Aufgaben anlegen, ändern, verschieben/abhaken, Unteraufgaben (nur mit „Projekte bearbeiten“) |
+| `create_task`, `update_task`, `move_task`, `add_subtask` | Aufgaben anlegen, ändern (auch `goalId`: Wochenziel zuordnen), verschieben/abhaken, Unteraufgaben (nur mit „Projekte bearbeiten“) |
 | `get_schedule_info` | Planungsüberblick je Projekt: Wochen-Zeitbudget, offene Aufgaben, geschätzter Restaufwand, überfällig/bald fällig |
 
 Claude **löscht nichts** (es gibt kein Lösch-Werkzeug). Alle Änderungen sind in AllPlan sofort sichtbar und im
@@ -733,6 +746,18 @@ as blocks in the calendar.
   „Dauer schätzen, um einzuplanen“ (estimate a duration to schedule). If a task has subtasks with durations, those
   are scheduled and the parent shows the sum. A project's **weekly goal** shows the time done/planned in its blocks
   this week.
+- **Assigning tasks to a goal:** in a task's details, **„Ziel“** picks one of your weekly goals („wie Projekt“ =
+  the project's **„Standard-Ziel“** (default goal, project settings ⚙︎) or the parent task's goal, „kein Ziel“ =
+  explicitly none). Such tasks get **no blocks of their own** but **use the goal's time**: the planner schedules the
+  goal as usual and fills its blocks with the open tasks – earliest due date first (then priority, then order), then
+  tasks without due date, last tasks **without duration** (they take goal time until they are done). If a task needs
+  less than a block, the block is split (e.g. 30 min “Chapter 1”, right after it 30 min “Chapter 2”, the rest under
+  the goal's name; no remnants below 15 min). The calendar (and Apple Calendar) shows the **task title** in the
+  goal's colour with a small goal label; the popup names task, goal and project and opens the task. Done blocks count
+  **for the goal and for the task**. If the goal's time before the due date is not enough, the missing part is
+  scheduled **additionally** like a normal project task and the assistant says so. Cards and the list show the goal as
+  a chip, the goal list shows the number of assigned open tasks. Blocks of goals counted in sessions (“3× …”, daily)
+  are not split: a block belongs to one task.
 - **Offline & sync:** projects are stored on the device (IndexedDB) and work without signing in. When signed in,
   changes are synced one by one (simultaneous edits on several devices or by Claude are merged per field); on the
   first sign-in everything local is uploaded. The backup (settings → „Backup exportieren“) includes the projects.
@@ -1105,7 +1130,7 @@ Two ways, depending on which Claude you use:
 | Tool | Purpose |
 | --- | --- |
 | `list_projects`, `list_tasks`, `get_task`, `search` | Read and search projects, columns and tasks |
-| `create_task`, `update_task`, `move_task`, `add_subtask` | Create, change, move/complete tasks, subtasks (only with “edit projects”) |
+| `create_task`, `update_task`, `move_task`, `add_subtask` | Create, change (also `goalId`: assign a weekly goal), move/complete tasks, subtasks (only with “edit projects”) |
 | `get_schedule_info` | Planning overview per project: weekly time budget, open tasks, estimated remaining effort, overdue/due soon |
 
 Claude **deletes nothing** (there is no delete tool). All changes appear in AllPlan immediately and are marked

@@ -26,8 +26,12 @@ export function summarizeWeek(data: Data, ws: string): WeekSummary {
     goals[g.id] = { done: round(goalProgress(g, mine, target).done), target, minutes };
   }
   const tasks: WeekSummary['tasks'] = {};
-  for (const b of wb)
-    if ((b.source.type === 'task' || b.source.type === 'project') && b.status === 'done') tasks[b.source.id] = (tasks[b.source.id] ?? 0) + b.end - b.start;
+  for (const b of wb) {
+    if (b.status !== 'done') continue;
+    if (b.source.type === 'task' || b.source.type === 'project') tasks[b.source.id] = (tasks[b.source.id] ?? 0) + b.end - b.start;
+    // Zielblock, der an einer Projektaufgabe gearbeitet hat: zählt für das Ziel (oben) und für die Aufgabe
+    else if (b.projectTask) tasks[b.projectTask] = (tasks[b.projectTask] ?? 0) + b.end - b.start;
+  }
   const counted = wb.filter(b => b.status === 'done').map(b => b.id).sort();
   return { weekStart: ws, goals, tasks, ...(counted.length ? { counted } : {}) };
 }

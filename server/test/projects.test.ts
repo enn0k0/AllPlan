@@ -171,6 +171,32 @@ describe('Projekte: anlegen, ändern, prüfen', () => {
 });
 
 describe('Feldweises Zusammenführen', () => {
+  it('goalId (Aufgabe) und Standard-Ziel (Projekt): feldweise wie alle Felder, prüfen, im Delta', async () => {
+    const t = await setup();
+    const p = await t.project('p1', { goalId: 'ziel-1' });
+    expect(p.row).toMatchObject({ goalId: 'ziel-1' });
+    const base = (await t.item('a')).row!.version;
+    expect((await t.item('x')).row).toMatchObject({ goalId: null });
+    // Gerät A ordnet ein Ziel zu, Gerät B ändert gleichzeitig den Titel: beides bleibt
+    await t.batch([{ type: 'item', id: 'a', base, set: { goalId: 'ziel-2' } }]);
+    const r = await t.batch([{ type: 'item', id: 'a', base, set: { title: 'Kapitel 2' } }]);
+    expect(r.body.results[0].row).toMatchObject({ title: 'Kapitel 2', goalId: 'ziel-2' });
+    // gleiches Feld: die jüngere Änderung gewinnt; '' = ausdrücklich kein Ziel
+    const now = t.now();
+    await t.batch([{ type: 'item', id: 'a', base, at: now - 60_000, set: { goalId: 'alt' } }]);
+    const v = (await t.changes()).body.items.find(i => i.id === 'a')!;
+    expect(v.goalId).toBe('ziel-2');
+    expect((await t.batch([{ type: 'item', id: 'a', base: v.version, set: { goalId: '' } }])).body.results[0].row).toMatchObject({ goalId: '' });
+    // Prüfung: Text bis 64 Zeichen, keine Steuerzeichen
+    const bad = await t.batch([
+      { type: 'item', id: 'a', base: v.version, set: { goalId: 'x'.repeat(65) } },
+      { type: 'item', id: 'a', base: v.version, set: { goalId: 5 } },
+      { type: 'project', id: 'p1', base: 0, set: { goalId: 'a\u0000' } },
+    ]);
+    expect(bad.status === 400 || bad.body.results.every(x => !x.ok)).toBe(true);
+    expect((t.db.raw.prepare("SELECT goal_id FROM items WHERE id = 'a'").get() as { goal_id: string }).goal_id).toBe('');
+  });
+
   it('verschiedene Felder gleichzeitig: beide Änderungen bleiben', async () => {
     const t = await setup();
     await t.project();

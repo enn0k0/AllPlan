@@ -86,3 +86,8 @@ Aufgaben (App-API und per MCP `create_task`), ein Apple-Termin aus „Privat“,
 - Überfällige Aufgaben werden ab sofort eingeplant, auch in die Folgewoche; der Assistent meldet sie zusätzlich als
   Fehler. Eine Rückfrage „Deadline verschieben?“ gibt es nicht.
 - Push und Erinnerungen-Kurzbefehl sind nur als Schnittstelle geprüft (ohne echtes Gerät).
+- **Aufgaben im Ziel** (Projektaufgabe → Wochenziel) sind noch nicht Teil des Probelaufs, nur der Unit-Tests
+  (`src/projects/goaltasks.test.ts`). Bewusst so: Ob eine Aufgabe bis zur Fälligkeit in spätere Wochen passt, schätzt
+  der Planer aus dem Wochenziel (gleichmäßig auf die erlaubten Tage verteilt), nicht aus einem echten Plan; Ziele mit
+  Einheiten („3×“, täglich) werden nicht geteilt (ein Block = eine Aufgabe, damit die Einheiten stimmen); mehrere
+  Aufgaben ohne Schätzung bekommen die übrige Zielzeit nacheinander (die erste nimmt alles, bis sie erledigt ist).
