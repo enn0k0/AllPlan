@@ -5,6 +5,7 @@ import { BlockExtrasForm } from './Details';
 import { addDays, minToHm, nowInfo } from './time';
 import { reschedulable, rescheduleBlock } from './blockMove';
 import { mergeWithNeighbour, neighbourUnit } from './goalmerge';
+import { EstimateChange, planExtend, planSplit, PlanResult, splitDefault, splitRange } from './extend';
 import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent } from './types';
 import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons, ENTRY_ICONS, recurringExternal } from './entryIcon';
@@ -29,8 +30,12 @@ export function CalendarRow({ name, color, suffix }: { name: string; color?: str
 }
 
 /** Inhalt des Popups beim Antippen eines geplanten Blocks: Status, Zeit (Drehräder), fixieren, Block-Felder („nur dieser Termin“). */
-export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDone }: {
+export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDone, onMessage, onEstimate }: {
   data: Data; block: Block; update: Update; onClose: () => void;
+  /** Kurze Rückmeldung nach Verlängern/Teilen (z. B. „+30 Min. – geht nach „Lunch“ um 13:30 weiter“) */
+  onMessage?: (text: string) => void;
+  /** Schätzung einer Aufgabe ist gewachsen (Projektaufgaben: im Projektmanager übernehmen) */
+  onEstimate?: (e: EstimateChange) => void;
   /** Projektaufgabe im Bereich „Projekte“ öffnen (nur bei Blöcken von Projektaufgaben) */
   onOpenItem?: (projectId: string, itemId: string) => void;
   /** Projektaufgabe als erledigt markieren (Spalte „Erledigt“ im Projektmanager) – innere Blöcke eines Zielblocks */
@@ -57,6 +62,23 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDo
     update(d => { const x = mergeWithNeighbour(d, block.id, dir, nowInfo()); return 'data' in x ? x.data : d; });
     onClose();
   };
+  // Verlängern („+15“ …) und Teilen (siehe extend.ts)
+  const [extMsg, setExtMsg] = useState<string | null>(null);
+  const run = (fn: (d: Data) => PlanResult) => {
+    const r = fn(data);
+    if ('error' in r) { setExtMsg(r.error); return; }
+    if (r.estimate) onEstimate?.(r.estimate);
+    update(d => { const x = fn(d); return 'error' in x ? d : x.data; });
+    onMessage?.(r.message);
+    onClose();
+  };
+  const extend = (m: number) => run(d => planExtend(d, block.id, m, nowInfo()));
+  const range = splitRange(data, block.id) ?? { start: block.start, end: block.end };
+  const splitTimes: number[] = [];
+  for (let m = Math.ceil((range.start + 15) / 15) * 15; m <= range.end - 15; m += 15) splitTimes.push(m);
+  const [splitting, setSplitting] = useState(false);
+  const [splitAt, setSplitAt] = useState(() => splitDefault(range));
+  const [pause, setPause] = useState(0);
   const when = (u: Block[]) => `${u[0].date === block.date ? '' : `${fmtLongDay(u[0].date)} `}${minToHm(u[0].start)}–${minToHm(u[u.length - 1].end)}`;
 
   /** at: neue Zeit (fixiert; ein verpasster Block wird in der Zukunft wieder „geplant“, siehe rescheduleBlock). */
@@ -128,6 +150,36 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDo
           {prev && <button onClick={() => merge(-1)} title={`Die Zeit des vorherigen Blocks (${when(prev)}) kommt vorn an diesen Block`}>Mit vorherigem Block zusammenlegen</button>}
         </div>
       )}
+      {planned && !editing && !splitting && (
+        <div className="pop-extend" role="group" aria-label="Block verlängern">
+          <span className="pop-extend-label">Länger</span>
+          <button type="button" onClick={() => extend(15)} aria-label="Um 15 Minuten verlängern">+15</button>
+          <button type="button" onClick={() => extend(30)} aria-label="Um 30 Minuten verlängern">+30</button>
+          <button type="button" onClick={() => extend(60)} aria-label="Um 60 Minuten verlängern">+60 Min.</button>
+          <select aria-label="Um weitere Minuten verlängern" value="" onChange={e => { if (e.target.value) extend(Number(e.target.value)); }}>
+            <option value="">Weitere …</option>
+            {[45, 90, 120, 180].map(m => <option key={m} value={m}>+{m} Min.</option>)}
+          </select>
+          {splitTimes.length > 0 && <button type="button" className="split-btn" onClick={() => { setSplitting(true); setExtMsg(null); }}
+            title="Block in zwei Teile teilen (optional mit Pause dazwischen)">✂︎ Teilen</button>}
+        </div>
+      )}
+      {planned && splitting && (
+        <div className="pop-split">
+          <label>Teilen um <select value={splitAt} onChange={e => setSplitAt(Number(e.target.value))}>
+            {splitTimes.map(m => <option key={m} value={m}>{minToHm(m)}</option>)}
+          </select></label>
+          <label>Pause dazwischen <select value={pause} onChange={e => setPause(Number(e.target.value))}>
+            {[0, 15, 30, 45, 60, 90, 120].map(m => <option key={m} value={m}>{m ? `${m} Min.` : 'keine'}</option>)}
+          </select></label>
+          <div className="pop-actions">
+            <button className="primary" onClick={() => run(d => planSplit(d, block.id, splitAt, pause, nowInfo()))}>{pause ? 'Pause einfügen' : 'Teilen'}</button>
+            <button onClick={() => { setSplitting(false); setExtMsg(null); }}>Abbrechen</button>
+          </div>
+          <p className="pop-hint">Beide Teile werden fixiert und lassen sich einzeln verschieben. Mit Pause rückt der zweite Teil nach hinten; Termine werden übersprungen.</p>
+        </div>
+      )}
+      {extMsg && !editing && <p className="pop-hint merge-msg" role="status">{extMsg}</p>}
       {mergeMsg && !editing && <p className="pop-hint merge-msg" role="status">{mergeMsg}</p>}
       <BlockExtrasForm value={draft} inherited={inherited} onChange={p => setDraft(x => ({ ...x, ...p }))} />
       {dirty && <div className="pop-actions"><button className="primary" onClick={() => set({})}>Details speichern</button><button onClick={onClose}>Verwerfen</button></div>}

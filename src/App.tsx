@@ -32,6 +32,7 @@ import { ProjectsSheet, ProjectSuggestions, ProjectsTarget } from './projects/Pr
 import { TokensPanel } from './projects/TokensPanel';
 import { syncMirror } from './projects/adapter';
 import { doneColumn } from './projects/model';
+import type { EstimateChange } from './extend';
 import { isAtToday, nextFullHour, todayTarget } from './today';
 import { H } from './DayColumn';
 import { Popup } from './Popup';
@@ -100,6 +101,15 @@ export default function App() {
       return n;
     });
   }, [psnap, data.blocks, data.goals, plan]);
+  // Block verlängert (extend.ts): gewachsene Schätzung einer Projektaufgabe im Projektmanager übernehmen (Aufgaben
+  // des Planers ändert extend.ts direkt in den Daten)
+  // (stabil über eine Ref, damit das memoisierte Kalenderraster nicht bei jedem Projektstand neu rendert)
+  const pRef = useRef({ projects, psnap });
+  pRef.current = { projects, psnap };
+  const bumpEstimate = useCallback((e: EstimateChange) => {
+    const { projects: ps, psnap: snap } = pRef.current;
+    if (e.type === 'project' && snap.items.some(x => x.id === e.id)) ps.updateItem(e.id, { estimate: e.to });
+  }, []);
   const [pTarget, setPTarget] = useState<ProjectsTarget | null>(null);
   const pSeq = useRef(0);
   const openProjects = useCallback((t: { projectId?: string; itemId?: string } = {}) => {
@@ -269,8 +279,8 @@ export default function App() {
             <WeekStrip day={day} today={now.date} summarize={summarize} onPick={goDay} onWeek={dir => goDay(addDays(day, 7 * dir))} />
           )}
           <div ref={calRef} className={'cal-scroll' + (swipeOn ? ' swipeable' : '')} {...swipe}>
-            {shown === 'week' && <WeekView data={data} ws={ws} focusDay={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
-            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
+            {shown === 'week' && <WeekView data={data} ws={ws} focusDay={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} onEstimate={bumpEstimate} />}
+            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} onEstimate={bumpEstimate} />}
             {shown === 'month' && (
               <CarouselPages fill cur={monthStartOf(day)} prev={monthStartOf(addMonths(day, -1))} next={monthStartOf(addMonths(day, 1))}
                 render={m => <MonthView month={m} today={now.date} summarize={summarize} onPickDay={openDay} />} />
@@ -320,6 +330,7 @@ export default function App() {
       {(block || ev || ext) && (
         <Popup onClose={() => setSel(null)} anchor={anchor} label={block ? 'Block' : ext ? 'Apple-Termin' : 'Termin'}>
             {block && <BlockDialog key={block.id} data={data} block={block} update={update} onClose={() => setSel(null)}
+              onMessage={setToast} onEstimate={bumpEstimate}
               onOpenItem={(projectId, itemId) => openProjects({ projectId, itemId })}
               onTaskDone={itemId => {
                 const it = psnap.items.find(x => x.id === itemId);

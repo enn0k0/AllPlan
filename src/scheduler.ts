@@ -10,6 +10,11 @@ export const ceil15 = (m: number) => Math.ceil(m / 15) * 15;
 export const PREFERRED_MIN = 60;
 export const weekDays = (ws: string) => Array.from({ length: 7 }, (_, i) => addDays(ws, i));
 const minutes = (b: Block) => b.end - b.start;
+/**
+ * Minuten, die für das Wochenziel zählen: ohne `extra` (Verlängerung per „+30“ usw. bei Zielen mit Aufgaben, siehe
+ * extend.ts) – die kommt zum Wochenziel hinzu, statt andere Blöcke des Ziels zu kürzen.
+ */
+const goalMinutes = (b: Block) => minutes(b) - Math.min(Math.max(0, b.extra ?? 0), minutes(b));
 const counts = (b: Block) => b.status === 'done' || b.status === 'planned';
 type SrcType = Block['source']['type'];
 const isOf = (b: Block, type: SrcType, id: string) => b.source.type === type && b.source.id === id;
@@ -293,6 +298,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
       const cut = now.min;
       const rest: Block = { ...b, id: cut > b.start ? `${b.id}-n` : b.id, start: cut };
       delete rest.projectTask;
+      if (cut > b.start) delete rest.extra; // bleibt am erledigten Teil
       if (cut > b.start) kept.push({ ...b, end: cut, status: 'done' });
       kept.push(rest);
       freed.add(rest);
@@ -521,7 +527,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
         && !(g.kind === 'hours' && g.maxPerDay == null && !cont(b) && [...have, ...taken].some(x => x.date === b.date))
         && !missesPreferred(b, g, R.allowed, R.minB, d => [...have, ...taken, ...cs].some(x => x.date === d));
       if (g.kind === 'hours') {
-        need = Math.round(target * 60) - sum(have);
+        need = Math.round(target * 60) - have.reduce((s, b) => s + goalMinutes(b), 0);
         const n0 = need;
         totalsOk = taken => { const tot = sum(taken); return tot === n0 || (n0 > 0 && n0 < R.minB && taken.length === 1 && tot === R.minB); };
         take = b => {
@@ -761,7 +767,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
       // 15-min-Block, wenn 3 h 45 von 4 h erledigt sind und der Mindestblock 30 min ist).
       const lo = minB;
       const prefLen = Math.min(maxB, Math.max(minB, PREFERRED_MIN));
-      let rest = Math.round(target * 60) - have.reduce((s, b) => s + minutes(b), 0);
+      let rest = Math.round(target * 60) - have.reduce((s, b) => s + goalMinutes(b), 0);
       // In den Zeitfenstern bevorzugter Orte (1. Durchgang) nur Tage ohne Block dieses Ziels: Wurde ein Block dort
       // gekürzt, kommt der Rest nicht direkt dahinter, sondern verteilt sich im 2. Durchgang auf andere Tage.
       const freshOnly = !!zone.only && g.maxPerDay == null;
@@ -906,6 +912,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
       parts.forEach((p, j) => {
         const nb: Block = { ...b, id: j === 0 ? b.id : '', start: s0, end: s0 + p.len };
         if (p.task) nb.projectTask = p.task; else delete nb.projectTask;
+        if (j > 0) delete nb.extra;
         s0 += p.len;
         if (j === 0) out[i] = nb; else out.push(nb);
       });
@@ -925,7 +932,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   let short = 0;
   for (const g of goals) {
     const have = goalHave(g);
-    if (g.kind === 'hours') short += Math.max(0, Math.round(effectiveTarget(data, g, ws) * 60) - sum(have));
+    if (g.kind === 'hours') short += Math.max(0, Math.round(effectiveTarget(data, g, ws) * 60) - have.reduce((s, b) => s + goalMinutes(b), 0));
     else if (g.kind === 'sessions') short += Math.max(0, effectiveTarget(data, g, ws) - have.length) * g.sessionMinutes;
     else short += dailyOpen(g, goalRules(g).allowed) * g.sessionMinutes;
   }

@@ -45,6 +45,10 @@ export interface Drag {
    * Ziel-Blocks; ok = möglich (Vorschau zeigt den neuen Block), sonst text = Grund.
    */
   merge?: { into: string[]; where: MergeWhere; ok: boolean; text: string };
+  /** Geplanten Block länger gezogen: verlängern wie „+30“ (extend.ts) statt einfach die Zeit zu setzen */
+  extend?: boolean;
+  /** Vorschau in Teilen (Verlängern über einen Termin hinweg: Teil davor, Fortsetzung danach, nachrückende Teile) */
+  pieces?: { date: string; start: number; end: number }[];
 }
 
 export const H = 44; // Pixel pro Stunde
@@ -290,7 +294,12 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           </button>
         );
       })}
-      {dragSeg && drag && (
+      {drag?.pieces && drag.pieces.filter(p => p.date === d).map((p, i) => (
+        <div key={`piece${i}`} className="item ghost piece" data-ghost-piece="" style={{ top: y(p.start), height: Math.max(16, y(p.end) - y(p.start) - 2), ['--c' as string]: drag.color }}>
+          <b>{i === 0 ? drag.title : `… ${drag.title}`}</b><span className="ghost-time">{minToHm(p.start)}–{minToHm(p.end)}</span>
+        </div>
+      ))}
+      {dragSeg && drag && !drag.pieces && (
         <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '') + (drag.merge ? ' merge' + (drag.merge.ok ? '' : ' merge-bad') : '') + (drag.key.startsWith('win:') ? ' window' : '') + (dragSeg.first ? '' : ' cont-before') + (dragSeg.last ? '' : ' cont-after')}
           style={{ top: y(dragSeg.start), height: Math.max(16, y(dragSeg.end) - y(dragSeg.start) - 2), ['--c' as string]: drag.color }}>
           {drag.merge

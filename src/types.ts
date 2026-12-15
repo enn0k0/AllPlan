@@ -184,6 +184,12 @@ export interface Block extends CalendarExtras {
   projectTask?: ID;
   status: BlockStatus;
   locked?: boolean;
+  /**
+   * Nur Zielblöcke (Stunden-Ziele mit Aufgaben): so viele Minuten dieses Blocks kamen per Verlängern („+30“, Ende
+   * ziehen, siehe extend.ts) hinzu und zählen zusätzlich zum Wochenziel – der Planer kürzt dafür keine anderen
+   * Blöcke des Ziels; die Aufgaben dahinter rutschen nach hinten.
+   */
+  extra?: number;
 }
 
 export interface Settings {

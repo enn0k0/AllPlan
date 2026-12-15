@@ -8,6 +8,7 @@ import { moveOccurrence, resetOccurrence } from './exceptions';
 import { rescheduleBlock } from './blockMove';
 import { groupOf, moveGroup } from './goalgroup';
 import { mergeGoalBlocks, mergeTargetAt, planMerge } from './goalmerge';
+import { EstimateChange, planExtendTo } from './extend';
 import { dragRange, tapRange } from './gridCreate';
 import { absMin, DayRange, dragRangeDays, fromAbs, isMultiDay, moveRange, resizeRangeEnd, withRange } from './multiday';
 import { paneProps, reducedMotion } from './swipe';
@@ -47,6 +48,8 @@ interface Props {
   scrollTo?: GridScroll | null;
   /** gewählter Tag: ist er heute, wird die Heute-Markierung im Tageskopf hervorgehoben */
   focusDay?: string;
+  /** Block per Ende-Ziehen verlängert: Schätzung einer Projektaufgabe ist gewachsen (siehe extend.ts) */
+  onEstimate?: (e: EstimateChange) => void;
 }
 
 /** Rückmeldungen der Tagesspalten – über eine stabile Hülle, damit memoisierte Spalten nicht neu rendern */
@@ -103,7 +106,7 @@ export function scrollGridTo(el: Element | null, min: number, pad = 8, extend = 
 /** Kalenderraster mit beliebig vielen Tagesspalten (Woche = 7, Tag = 1). */
 export const WeekView = memo(WeekViewImpl);
 
-function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysProp, scrollTo, focusDay }: Props) {
+function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysProp, scrollTo, focusDay, onEstimate }: Props) {
   const days = daysProp ?? weekDays(ws);
   const st = data.settings;
   // Das Raster zeigt immer den ganzen Tag (0–24 Uhr); beim Öffnen steht der Tagesbeginn oben.
@@ -173,6 +176,15 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
       return;
     }
     if (unchanged(dr)) return;
+    if (dr.kind === 'block' && dr.extend) {
+      // Länger gezogen: wie „+30“ – Hindernisse (Termine, fixierte Blöcke) werden ausgespart, Rest danach (extend.ts)
+      const r = planExtendTo(data, dr.id, end, nowInfo());
+      if (r && 'error' in r) { setHint(r.error); return; }
+      if (r?.estimate) onEstimate?.(r.estimate);
+      update(d => { const x = planExtendTo(d, dr.id, end, nowInfo()); return x && 'data' in x ? x.data : d; });
+      if (r && (r.crossed || r.estimate || /rutsch|kürzer/.test(r.message))) setHint(r.message);
+      return;
+    }
     if (dr.kind === 'block' && dr.group) {
       update(d => moveGroup(d, dr.group!, { date, start }));
     } else if (dr.kind === 'block') {
@@ -231,6 +243,12 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
         }
         if (mode === 'resize') {
           const end = clamp(snap15(minuteAt(date, yy)), it.start + 15, hi);
+          // Geplanten Block länger ziehen: über Termine hinweg in Teilen (Vorschau zeigt sie), siehe extend.ts
+          if (it.kind === 'block' && !it.group && it.b.status === 'planned' && end > it.end) {
+            const p = planExtendTo(data, it.b.id, end, nowInfo());
+            setDrag({ ...base, end, extend: true, pieces: p && !('error' in p) && p.crossed ? p.pieces : undefined });
+            return;
+          }
           setDrag({ ...base, end });
           return;
         }

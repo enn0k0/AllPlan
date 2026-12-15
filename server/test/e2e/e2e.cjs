@@ -1305,6 +1305,81 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     } catch (e) { await shot(B, 'm-fail-mac'); throw e; }
   });
 
+  await step('Verlängern und Teilen (Mac): Block vor festem Termin, „+30“ → Fortsetzung nach dem Termin; „Teilen“ → zwei Blöcke', async () => {
+    try {
+    await closeSheet(B);
+    const r = await api(WORKER, 'POST', '/api/projects/batch', { ops: [
+      { type: 'project', id: 'e2e-x', base: 0, set: { name: 'E2E-Länger' } },
+      { type: 'item', id: 'e2e-x1', base: 0, set: { projectId: 'e2e-x', title: 'Bericht', estimate: 60, sort: 1 } },
+    ] }, TOKEN);
+    assert(r.status === 200 && r.json.results.every(x => x.ok), `Batch: ${JSON.stringify(r.json)}`);
+    await syncNow(B);
+    await closeSheet(B);
+    const nowMin = () => { const p = new Date().toLocaleTimeString('sv-SE', { timeZone: 'Europe/Berlin' }).split(':'); return +p[0] * 60 + +p[1]; };
+    const mine = d => d.blocks.filter(b => b.source.type === 'project' && b.source.id === 'e2e-x1' && b.status === 'planned')
+      .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+    const b0 = await waitFor(async () => mine(await localData(B)).find(b => (b.date > today0() || b.start > nowMin() + 30) && b.end <= 20 * 60 + 30), 'Block „Bericht“ (B)', 15000);
+    const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    const wsOf = x => { const t = new Date(`${x}T12:00:00Z`); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
+    const showWeek = async () => {
+      await B.getByRole('button', { name: 'Woche', exact: true }).click();
+      await B.getByRole('button', { name: 'Heute', exact: true }).click();
+      if (b0.weekStart !== wsOf(today0())) await B.getByRole('button', { name: 'Nächste Woche' }).click();
+    };
+    const blockEl = id => B.locator(`.week-body .car-pane[data-off="0"] .item.block[data-block="${id}"]`);
+    const openBlock = async id => { await blockEl(id).scrollIntoViewIfNeeded(); await blockEl(id).click(); await B.locator('.pop-extend').waitFor({ timeout: 5000 }); };
+    // 1. Block fixieren, direkt danach einen festen Termin „E2E-Lunch“ (1 h) anlegen
+    await showWeek();
+    await openBlock(b0.id);
+    await B.getByRole('button', { name: '📌 Fixieren' }).click();
+    await waitFor(async () => (await localData(B)).blocks.find(b => b.id === b0.id)?.locked, 'Block fixiert', 5000);
+    await tab(B, 'Termine');
+    const f = B.locator('.msheet form.form').first();
+    const field = (form, text) => form.locator('label.field', { has: B.locator(':scope > span', { hasText: new RegExp(`^${text}$`) }) }).locator('input, select').first();
+    await f.getByLabel('Titel').fill('E2E-Lunch');
+    await field(f, 'Datum').fill(b0.date);
+    await field(f, 'Von').fill(hm(b0.end));
+    await field(f, 'Bis').fill(hm(b0.end + 60));
+    await f.getByRole('button', { name: 'Hinzufügen' }).click();
+    await waitFor(async () => (await localData(B)).events.some(e => e.title === 'E2E-Lunch'), 'Termin angelegt', 5000);
+    await closeSheet(B);
+    await showWeek();
+    // 2. Popup → „+30“: Block bleibt vor dem Termin, Fortsetzung direkt danach (fixiert), Meldung
+    await openBlock(b0.id);
+    await shot(B, 'x-mac-popup-verlaengern');
+    await B.getByRole('button', { name: 'Um 30 Minuten verlängern' }).click();
+    const cont = await waitFor(async () => {
+      const d = await localData(B);
+      const a = d.blocks.find(b => b.id === b0.id);
+      // direkt nach „E2E-Lunch“ – bzw. (liegt dort schon etwas Festes aus den Beispieldaten) nach dem nächsten Hindernis
+      const cs = mine(d).filter(b => b.id !== b0.id && b.date === b0.date && b.start >= b0.end + 60);
+      return a && a.end === b0.end && cs.length && cs.reduce((n, b) => n + b.end - b.start, 0) === 30 && cs.every(b => b.locked) && cs[0];
+    }, 'Fortsetzung nach „E2E-Lunch“', 10000).catch(async e => {
+      const d = await localData(B);
+      const toast = await B.locator('.toast').allInnerTexts();
+      throw new Error(`${e.message}: b0 ${b0.date} ${b0.start}-${b0.end}; Blöcke ${mine(d).map(b => `${b.date} ${b.start}-${b.end}${b.locked ? ' L' : ''}`).join('; ')}; Termin ${JSON.stringify(d.events.find(x => x.title === 'E2E-Lunch'))}; Meldung ${toast.join(' | ')}; Popup ${await B.locator('.pop-body .merge-msg').allInnerTexts()}`);
+    });
+    const toast = await B.locator('.toast', { hasText: '+30 Min.' }).innerText({ timeout: 5000 });
+    assert(toast.includes(`um ${hm(cont.start)} weiter`) && (cont.start !== b0.end + 60 || toast.includes('geht nach „E2E-Lunch“')), `Meldung: ${toast}`);
+    await blockEl(cont.id).waitFor({ timeout: 5000 });
+    // Schätzung der Projektaufgabe wächst (1 h → 1 h 30)
+    await waitFor(async () => (await localData(B)).projectTasks?.find(t => t.id === 'e2e-x1')?.minutes === 90, 'Schätzung 90 min', 10000);
+    await shot(B, 'x-mac-fortsetzung');
+    // 3. „Teilen“ (Mitte): zwei fixierte Blöcke derselben Aufgabe
+    await openBlock(b0.id);
+    await B.getByRole('button', { name: '✂︎ Teilen' }).click();
+    await B.locator('.pop-split').getByRole('button', { name: 'Teilen', exact: true }).click();
+    const mid = Math.min(b0.end - 15, Math.max(b0.start + 15, Math.round((b0.start + b0.end) / 2 / 15) * 15));
+    await waitFor(async () => {
+      const d = await localData(B);
+      const a = d.blocks.find(b => b.id === b0.id);
+      return a && a.end === mid && mine(d).some(b => b.id !== b0.id && b.date === b0.date && b.start === mid && b.end === b0.end && b.locked);
+    }, 'Block geteilt', 10000);
+    await settled(B, 'Planer nach Verlängern/Teilen hochgeladen');
+    return `${b0.date} ${hm(b0.start)}–${hm(b0.end)} +30 → ${hm(cont.start)}–${hm(cont.end)}, geteilt um ${hm(mid)}`;
+    } catch (e) { await shot(B, 'x-fail-mac'); throw e; }
+  });
+
   await step('CSP: Content-Security-Policy aktiv, keine Verstöße', async () => {
     const meta = await A.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
     assert(meta && meta.includes("script-src 'self'"), 'CSP-meta-Tag fehlt');

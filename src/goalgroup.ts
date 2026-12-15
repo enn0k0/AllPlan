@@ -68,7 +68,11 @@ export function reflowGroup(blocks: Block[], id: string, at: At): Block[] | null
   const moved: Block = { ...p, ...at, locked: true };
   const inside = at.date === p.date && at.start <= E && at.end >= S && at.start >= (head.length ? head[head.length - 1].end : -1);
   const out: Block[] = [...head];
-  const piece = (b: Block, start: number, len: number, first: boolean): Block => ({ ...b, id: first ? b.id : uid(), start, end: start + len, locked: true });
+  const piece = (b: Block, start: number, len: number, first: boolean): Block => {
+    const n: Block = { ...b, id: first ? b.id : uid(), start, end: start + len, locked: true };
+    if (!first) delete n.extra; // Verlängerung (extra) zählt nur einmal
+    return n;
+  };
 
   if (!inside) {
     // Aus dem Block heraus: eigener Block; die übrigen Teile rücken ab S zusammen
@@ -89,6 +93,7 @@ export function reflowGroup(blocks: Block[], id: string, at: At): Block[] | null
   const filler = (start: number, end: number): Block => {
     const f: Block = { ...p, id: uid(), start, end, status: 'planned', locked: true };
     delete f.projectTask;
+    delete f.extra;
     return f;
   };
   for (const b of before) {
@@ -117,7 +122,13 @@ export function mergeSame(bs: Block[]): Block[] {
   for (const b of [...bs].sort(byTime)) {
     const l = out[out.length - 1];
     if (l && l.date === b.date && l.end === b.start && sameGoal(l, b) && l.projectTask === b.projectTask && l.status === b.status
-      && !!l.locked === !!b.locked && l.status === 'planned') { out[out.length - 1] = { ...l, end: b.end }; continue; }
+      && !!l.locked === !!b.locked && l.status === 'planned') {
+      const m: Block = { ...l, end: b.end };
+      const extra = (l.extra ?? 0) + (b.extra ?? 0);
+      if (extra) m.extra = extra; else delete m.extra;
+      out[out.length - 1] = m;
+      continue;
+    }
     out.push(b);
   }
   return out;

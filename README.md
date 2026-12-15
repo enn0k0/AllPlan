@@ -186,6 +186,22 @@ als Blöcke im Kalender.
   Termin, ein Apple-Termin, ein fixierter/erledigter Block, das Tagesende oder die Vergangenheit, wird die andere
   Seite genommen, sonst abgelehnt (kurze Meldung). Über dem Block eines **anderen** Ziels bleibt Ziehen ein normales
   Verschieben. Ziele mit Einheiten („3× …“, täglich) werden nicht zusammengelegt, weil dort jeder Block zählt.
+- **Verlängern und Teilen** (Popup eines geplanten Blocks – Ziel, Aufgabe, Projektaufgabe, innerer Aufgaben-Teil):
+  **„+15“, „+30“, „+60 Min.“** bzw. „Weitere …“ verlängern das Ende. Liegt ein fester Termin, Apple-Termin oder ein
+  fixierter/erledigter Block im Weg, wird er nicht überdeckt: Der Block wächst bis zu dessen Beginn, der Rest geht
+  als fixierte **Fortsetzung direkt danach** weiter (weitere Hindernisse und Lücken unter 15 min werden
+  übersprungen; am Ende des Planungsfensters am nächsten freien Platz der folgenden Tage, bei Zielen nur in
+  derselben Woche). Meldung z. B. „+30 Min. – geht nach „Lunch“ um 13:30 weiter“. Nicht fixierte Blöcke dort weichen
+  wie gewohnt. Dasselbe beim **Ende ziehen** über einen Termin: Die Vorschau zeigt die Teile davor und danach.
+  Innere Aufgaben-Teile: folgende Teile rücken hinter die Fortsetzung (was am Tag nicht mehr passt, plant der
+  Assistent neu). **„✂︎ Teilen“**: Block (bzw. ganzer Zielblock, Aufgaben-Teile werden geschnitten) um eine Uhrzeit
+  (Standard: Mitte) in zwei fixierte Blöcke teilen, wahlweise mit **Pause** dazwischen („Pause einfügen“: der zweite
+  Teil rückt um die Pause nach hinten). Abrechnung: Aufgaben/Projektaufgaben – würde die Schätzung überschritten,
+  wächst sie um den Überhang (Projektaufgaben im Projektmanager, Meldung). Stunden-Ziele mit Aufgaben – die
+  Verlängerung kommt zur Wochenzeit hinzu, spätere Zielblöcke bleiben, die folgenden Aufgaben rutschen der Reihe
+  nach nach hinten („„B“ und „C“ rutschen nach hinten“; was nicht mehr in die Woche passt, wie bisher). Stunden-Ziele
+  ohne Aufgaben – Wochenziel bleibt, spätere nicht fixierte Blöcke werden kürzer. Einheiten-Ziele: keine
+  Fortsetzung als zweiter Block und kein Teilen (jeder Block zählt als Einheit).
 - **Früher fertig:** Wird eine Aufgabe (oder Unteraufgabe) des Ziels erledigt, bevor ihre Zielzeit verbraucht ist –
   im Projektmanager, per „Aufgabe erledigt“ im Popup oder „Als Erledigt markieren“ –, bekommen die **nächsten
   Aufgaben** die Zeit sofort (gleiche Reihenfolge-Regeln): Läuft ihr Block gerade, wird bei „jetzt“ geteilt – die
@@ -805,6 +821,20 @@ as blocks in the calendar.
   goals are not redistributed, unpinned blocks in the way are relocated. If a fixed/Apple event, a pinned/done block,
   the end of the day or the past is in the way, the other side is used, otherwise it is rejected with a short
   message. Dropping onto a **different** goal's block is a normal move. Session/daily goals are not merged.
+- **Extend and split** (popup of a planned block – goal, task, project task, inner task part): **„+15“, „+30“,
+  „+60 Min.“** or „Weitere …“ extend the end. A fixed/Apple event or a pinned/done block in the way is never
+  overlapped: the block grows up to its start and the rest continues as a pinned **continuation right after it**
+  (further obstacles and gaps under 15 min are skipped; at the end of the planning window at the next free slot on
+  the following days, for goals within the same week). Message e.g. “+30 Min. – geht nach „Lunch“ um 13:30 weiter”.
+  Unpinned blocks there are relocated as usual. **Dragging the end** across an event does the same (the preview shows
+  the parts before and after). Inner task parts: following parts move behind the continuation (whatever no longer
+  fits that day is re-planned). **„✂︎ Teilen“** splits a block (or a whole goal block, cutting task parts) at a time
+  (default: middle) into two pinned blocks, optionally with a **break** in between (the second part moves later by
+  the break). Accounting: tasks/project tasks – if the estimate would be exceeded it grows by the overflow (project
+  tasks via the project manager, with a message). Hour goals with tasks – the extension is added to the week's goal
+  time, later goal blocks keep their times and the following tasks shift back in order; hour goals without tasks –
+  the weekly target stays, later unpinned blocks get shorter. Session/daily goals: no second block as continuation
+  and no split (every block counts as a session).
 - **Finished early:** when a goal-linked task is marked done before its goal time is used up, the next tasks get the
   time immediately; a running block is split at “now” (elapsed time counts as done for the finished task), later
   parts are relabelled, no block times move. Hint: “„X“ früher erledigt – „Y“ rückt nach (heute 14:30)”.
