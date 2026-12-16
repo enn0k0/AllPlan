@@ -66,14 +66,53 @@ Aufgaben (App-API und per MCP `create_task`), ein Apple-Termin aus „Privat“,
 - **iPhone:** Der Griff zum Ändern der Länge nahm bei 30-min-Blöcken ~60 % der Höhe ein – Ziehen änderte meist die
   Länge statt den Block zu verschieben. Er ist jetzt höchstens 35 % der Eintragshöhe.
 
+- **Ziel-Einstellungen sofort neu verteilen:** Ändern sich Einstellungen eines Ziels, die die Verteilung bestimmen
+  (bevorzugte Wochentage, Tage, Tageszeit, früheste/späteste Uhrzeit, Orte, Mindest-/Höchstblock, Blöcke pro Tag,
+  Abstand, Umfang), verteilt der Planer genau dieses Ziel sofort neu – auch wenn die bisherigen Blöcke noch alle Regeln
+  erfüllen (vorher blieb z. B. eine geänderte Vorliebe für Wochentage ohne Wirkung). Andere Ziele bleiben liegen,
+  „heute bleibt“ gilt weiter. Umsetzung: Fingerabdruck der Einstellungen (`goalSig` in `src/scheduler.ts`) an jedem
+  geplanten Zielblock; Titel, Farbe, Notizen zählen nicht (`src/goalsig.test.ts`).
+- **Rückgängig auch für Projekte:** Strg/Cmd+Z bzw. der Rückgängig-Knopf machen auch Änderungen an Projekten und
+  Aufgaben rückgängig (anlegen, ändern, verschieben, löschen – auch ganze Projekte samt Aufgaben –, Erledigt, die beim
+  Verlängern eines Blocks erhöhte Schätzung zusammen mit dem Verlängern). Planer und Projekte teilen einen Verlauf
+  (`src/undo.ts`); Projekte werden über inverse Änderungen zurückgesetzt, die wie normale Änderungen zum Server gehen.
+  Gelöschtes kommt mit derselben ID zurück (`restore` im Batch, siehe server/CLIENT_CONTRACT.md), damit Blöcke und
+  Zuordnungen erhalten bleiben (`src/undo.test.ts`, `src/projects/store.test.ts`, `server/test/projects.test.ts`).
+- **Anzeige aller Eintragsarten** (Testmatrix `src/display.test.tsx`, Woche der Zeitumstellung 23.–29.3.2026 in
+  Europe/Berlin; Server `server/test/ics.test.ts`, `generate.test.ts`):
+  - Monatsansicht wie Apple: mehrtägige Einträge (eigene mit Uhrzeit oder ganztägig, Apple-Termine) als ein
+    durchgehender Balken je Wochenzeile, über Wochen- und Monatsgrenzen fortgesetzt; eintägige füllen die übrigen
+    Zeilen, der Rest als „+n“ (zählt auch nicht gezeigte Balken). Vorher stand ein mehrtägiger Termin an jedem Tag als
+    eigener Eintrag (bei vier Tagen viermal).
+  - Mehrtägige Apple-Termine (vom Server je Tag zerlegt) werden wieder zusammengesetzt: verbundene Abschnitte in der
+    Ganztagszeile und im Raster (mit „…“ an Folgetagen und dem ganzen Zeitraum im Tooltip); das Popup zeigt den ganzen
+    Zeitraum statt „00:00–24:00“ des angetippten Tags, „In Apple Kalender öffnen“ springt zum Beginn.
+  - Briefing im Assistenten: ganztägige Termine (eigene und Apple) stehen oben mit „ganztägig“; Apple-Termine fehlen
+    an Urlaubstagen nicht mehr; Fortsetzungen mehrtägiger Termine zeigen „bis 10:00“ statt „00:00“. „Termine“ zählt
+    alle Termine des Tages.
+  - Assistent: Überschneidungen mit mehrtägigen Terminen (eigene oder Apple) und „Termin liegt im Urlaub“ werden
+    einmal gemeldet statt an jedem gemeinsamen Tag.
+  - Geprüft ohne Befund: Serien (auch ganztägig) inkl. Urlaub, Zeitfenster (auch mehrtägig über Mitternacht),
+    Tagesränder (0:00, 24:00, Länge 0), Tag/Woche/Handy quer, Jahr und Wochenleiste, Datumsrechnung und
+    calshow-Link über die Zeitumstellung; Server: Zerlegen über die Umstellung nach Wanduhr, Schreiben nach Apple
+    (TZID bzw. UTC) am Umstellungstag.
+
 ## Offen / bewusst so belassen
 
 - Bevorzugter Ort: Die Grenze, bis zu der übrige Fenster einen Ausfall auffangen (2 h je Fenster bzw. der
   Wochenanteil, wenn er größer ist), ist eine feste Annahme; wer längere Blöcke an der Uni will, setzt keinen
   „längsten Block“ und hat bei großen Zielen ohnehin den größeren Wochenanteil. Nicht einstellbar.
-- Stabile Planung prüft Änderungen am Ziel nur über die Blöcke: Tage, Uhrzeitgrenzen, Blocklänge, Orte und Tageszeit
-  lösen ein Neuverteilen aus, eine geänderte Vorliebe für Wochentage (`preferredDays`) allein nicht. Ein verpasster
-  Block verteilt das ganze Ziel neu (außer heute), nicht nur den verpassten Teil.
+- Ein verpasster Block verteilt das ganze Ziel neu (außer heute), nicht nur den verpassten Teil.
+- Ziel-Einstellungen werden über einen Fingerabdruck an den Blöcken erkannt (`Block.sig`). Blöcke, die vor dieser
+  Änderung geplant wurden, haben keinen: Die erste Einstellungsänderung nach dem Update wirkt deshalb wie früher (nur
+  über Regelverstöße der Blöcke); danach sofort. Globale Einstellungen (freie Tage, Tagesbeginn/-ende, Puffer) zählen
+  nicht zum Fingerabdruck – sie wirken wie bisher über die Regeln der Blöcke.
+- Rückgängig gibt es nur rückwärts (kein Wiederholen/Redo, wie bisher im Planer). Ein Rückgängig bei Projekten ist
+  eine normale Änderung „jetzt“: Hat ein anderes Gerät bzw. Claude dasselbe Feld inzwischen geändert, gewinnt das
+  Rückgängig (jüngerer Zeitpunkt). Schnelle Folgeänderungen desselben Felds (Tippen in der Schätzung) sind ein Schritt.
+- Monatsansicht: Einträge im Monat lassen Klicks durch (Tippen öffnet den Tag, auch auf einem Balken); einzelne
+  Einträge öffnen dort nicht direkt ihr Popup (wie bisher). Mehrtägige Termine mit Uhrzeit stehen in Woche/Tag weiter
+  als verbundene Abschnitte im Raster (nicht als Banner in der Ganztagszeile).
 - Weil der Plan jetzt vom bisherigen Plan abhängt, können zwei Geräte bis zum nächsten Abgleich kurz verschiedene
   Pläne zeigen (z. B. Mac plant eine neue Projektaufgabe, bevor der Stand vom iPhone da ist); nach dem Abgleich
   kommen beide zum selben Plan (Probelauf „iPhone und Mac planen identisch“).
