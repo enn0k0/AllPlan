@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Data, NotifySettings } from './types';
 import { errorText, SyncClient } from './sync';
 import { useAppleActive, useSyncState } from './Account';
+import { Advanced } from './Advanced';
 import { hmToMin, minToHm } from './time';
 import { alarmsText } from './extras';
 import { DEFAULT_BRIEFING_AT, DEFAULT_QUIET, reminderChannel } from './notify';
@@ -124,33 +125,35 @@ export function NotificationsPanel({ data, update, client }: { data: Data; updat
       </div>
       <label className="acc-check"><input type="checkbox" checked={!!n.weekly} onChange={e => set({ weekly: e.target.checked })} />
         Wochenbilanz der Ziele (sonntags 18:00)</label>
-      <div className="notify-line">
-        <label className="acc-check"><input type="checkbox" checked={quiet}
-          onChange={e => set(e.target.checked ? { quietFrom: DEFAULT_QUIET.from, quietTo: DEFAULT_QUIET.to } : { quietFrom: undefined, quietTo: undefined })} />Ruhezeit</label>
-        <input type="time" aria-label="Ruhezeit von" value={minToHm(n.quietFrom ?? DEFAULT_QUIET.from)} disabled={!quiet}
-          onChange={e => e.target.value && set({ quietFrom: hmToMin(e.target.value) })} />
-        <span>bis</span>
-        <input type="time" aria-label="Ruhezeit bis" value={minToHm(n.quietTo ?? DEFAULT_QUIET.to)} disabled={!quiet}
-          onChange={e => e.target.value && set({ quietTo: hmToMin(e.target.value) })} />
-      </div>
-      <p className="muted small">In der Ruhezeit kommen keine Erinnerungen und keine Meldungen zu verpassten Blöcken; Briefing und Wochenbilanz kommen zur gewählten Zeit.
-        Zeiten gelten in der Zeitzone des Servers (Standard Europe/Berlin).</p>
+      <Advanced form="settings-notify" summary={[quiet && `Ruhezeit ${minToHm(n.quietFrom!)}–${minToHm(n.quietTo!)}`, !!devices?.length && `${devices.length} ${devices.length === 1 ? 'Gerät' : 'Geräte'}`]}>
+        <div className="notify-line">
+          <label className="acc-check"><input type="checkbox" checked={quiet}
+            onChange={e => set(e.target.checked ? { quietFrom: DEFAULT_QUIET.from, quietTo: DEFAULT_QUIET.to } : { quietFrom: undefined, quietTo: undefined })} />Ruhezeit</label>
+          <input type="time" aria-label="Ruhezeit von" value={minToHm(n.quietFrom ?? DEFAULT_QUIET.from)} disabled={!quiet}
+            onChange={e => e.target.value && set({ quietFrom: hmToMin(e.target.value) })} />
+          <span>bis</span>
+          <input type="time" aria-label="Ruhezeit bis" value={minToHm(n.quietTo ?? DEFAULT_QUIET.to)} disabled={!quiet}
+            onChange={e => e.target.value && set({ quietTo: hmToMin(e.target.value) })} />
+        </div>
+        <p className="muted small">In der Ruhezeit kommen keine Erinnerungen und keine Meldungen zu verpassten Blöcken; Briefing und Wochenbilanz kommen zur gewählten Zeit.
+          Zeiten gelten in der Zeitzone des Servers (Standard Europe/Berlin).</p>
 
-      {devices && devices.length > 0 && <>
-        <p className="field-label muted small">Angemeldete Geräte:</p>
-        <ul className="notify-devices">
-          {devices.map(d => (
-            <li key={d.id}>
-              <span>
-                <b>{d.label ?? d.host}</b>{d.id === localId && ' (dieses Gerät)'}
-                <span className="muted small"> · seit {fmtDate(d.createdAt)}{d.lastSuccess ? ` · zuletzt ${fmtDate(d.lastSuccess)}` : ''}</span>
-                {d.lastError && <span className="acc-msg err small"> · {d.lastError}</span>}
-              </span>
-              <button disabled={busy} onClick={() => void revoke(d)}>Entfernen</button>
-            </li>
-          ))}
-        </ul>
-      </>}
+        {devices && devices.length > 0 && <>
+          <p className="field-label muted small">Angemeldete Geräte:</p>
+          <ul className="notify-devices">
+            {devices.map(d => (
+              <li key={d.id}>
+                <span>
+                  <b>{d.label ?? d.host}</b>{d.id === localId && ' (dieses Gerät)'}
+                  <span className="muted small"> · seit {fmtDate(d.createdAt)}{d.lastSuccess ? ` · zuletzt ${fmtDate(d.lastSuccess)}` : ''}</span>
+                  {d.lastError && <span className="acc-msg err small"> · {d.lastError}</span>}
+                </span>
+                <button disabled={busy} onClick={() => void revoke(d)}>Entfernen</button>
+              </li>
+            ))}
+          </ul>
+        </>}
+      </Advanced>
     </div>
   );
 }

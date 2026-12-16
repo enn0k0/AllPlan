@@ -3,6 +3,7 @@ import { migrate } from './store';
 import { AppleMode, AppleStatus, appleProgressText as progressText, appleSummaryText as summaryText, errorText, FirstChoice, SyncClient, SyncState } from './sync';
 import type { Data } from './types';
 import { safeHex } from './appleCalendars';
+import { Advanced } from './Advanced';
 import './account.css';
 
 export const PLANNER = 'planner';
@@ -223,10 +224,6 @@ function AppleSection({ client, data, update }: { client: SyncClient; data?: Dat
           Mit Apple Kalender abgleichen
         </label>
         {st.enabled && <>
-          <div className="acc-mode" role="radiogroup" aria-label="Abgleich">
-            <label className="acc-check"><input type="radio" name="apple-mode" checked={st.mode !== 'manual'} onChange={() => void save({ mode: 'auto' })} />Automatisch (alle 15 min)</label>
-            <label className="acc-check"><input type="radio" name="apple-mode" checked={st.mode === 'manual'} onChange={() => void save({ mode: 'manual' })} />Nur auf Knopfdruck</label>
-          </div>
           <p className="field-label muted small">Diese Kalender als feste Termine lesen:</p>
           {cals.length ? (
             <ul className="acc-cals">
@@ -242,15 +239,21 @@ function AppleSection({ client, data, update }: { client: SyncClient; data?: Dat
               ))}
             </ul>
           ) : <p className="muted small">Die Kalenderliste erscheint nach dem ersten Abgleich.</p>}
-          {data && update && <>
-            <label className="acc-check">
-              <input type="checkbox" checked={!!data.settings.appleWindows}
-                onChange={e => { const on = e.target.checked; update(d => ({ ...d, settings: { ...d.settings, appleWindows: on } })); }} />
-              Zeitfenster an Orten auch nach Apple übertragen
-            </label>
-            <p className="muted small">Gilt für alle Orte. Als „frei“ (blockiert in Apple nichts). Blöcke in einem Zeitfenster bekommen immer
-              die Adresse des Orts.</p>
-          </>}
+          <Advanced form="settings-apple" summary={[st.mode === 'manual' && 'nur auf Knopfdruck', !!data?.settings.appleWindows && 'Zeitfenster nach Apple']}>
+            <div className="acc-mode" role="radiogroup" aria-label="Abgleich">
+              <label className="acc-check"><input type="radio" name="apple-mode" checked={st.mode !== 'manual'} onChange={() => void save({ mode: 'auto' })} />Automatisch (alle 15 min)</label>
+              <label className="acc-check"><input type="radio" name="apple-mode" checked={st.mode === 'manual'} onChange={() => void save({ mode: 'manual' })} />Nur auf Knopfdruck</label>
+            </div>
+            {data && update && <>
+              <label className="acc-check">
+                <input type="checkbox" checked={!!data.settings.appleWindows}
+                  onChange={e => { const on = e.target.checked; update(d => ({ ...d, settings: { ...d.settings, appleWindows: on } })); }} />
+                Zeitfenster an Orten auch nach Apple übertragen
+              </label>
+              <p className="muted small">Gilt für alle Orte. Als „frei“ (blockiert in Apple nichts). Blöcke in einem Zeitfenster bekommen immer
+                die Adresse des Orts.</p>
+            </>}
+          </Advanced>
           <div className="row">
             <button className="primary" disabled={busy || !st.configured} onClick={() => void syncApple()}>{busy ? 'Gleiche ab …' : 'Jetzt mit Apple abgleichen'}</button>
           </div>
@@ -263,7 +266,7 @@ function AppleSection({ client, data, update }: { client: SyncClient; data?: Dat
         {result && <p className={`acc-msg ${result.err ? 'err' : 'muted'}`}>{result.text}</p>}
       </>}
       <p className="muted small">
-        Deine geplanten Blöcke landen im Kalender „AllPlan“. Orte, Notizen und Erinnerungen werden mit übertragen –
+        Deine geplanten Blöcke landen im Kalender „AllPlan“. Orte, Notizen und Erinnerungen werden mit übertragen.
         Solange der Abgleich eingeschaltet ist, kommen Erinnerungen automatisch über Apple Kalender (als Mitteilung auf dem iPhone, auch wenn
         AllPlan geschlossen ist) und nicht zusätzlich per Push.
       </p>

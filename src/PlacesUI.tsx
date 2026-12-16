@@ -10,6 +10,7 @@ import { PALETTE } from './theme';
 import { safeHex } from './appleCalendars';
 import { suggestLocations, SuggestIndex } from './suggest';
 import { SuggestField } from './Suggest';
+import { Advanced } from './Advanced';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -141,14 +142,17 @@ export function PlacesPanel({ data, update }: { data: Data; update: Update }) {
         <h3>{editing ? 'Ort bearbeiten' : 'Neuer Ort'}</h3>
         <Field label="Name"><input value={p.name} onChange={e => set({ name: e.target.value })} placeholder="z. B. Coworking" /></Field>
         {dup && <p className="err">Diesen Ort gibt es schon.</p>}
-        <Field label="Adresse (optional)"><input value={p.address ?? ''} onChange={e => set({ address: e.target.value })} placeholder="z. B. Hauptstr. 1, Berlin" /></Field>
-        <p className="muted small">Die Adresse (sonst der Name) landet als Ort in Apple Kalender.</p>
         <Group label="Farbe">
           <div className="colors">{(c => [...(palette.includes(c) ? [] : [c]), ...palette])(p.color).map(c => (
             <button type="button" key={c} style={{ background: c }} className={c === p.color ? 'on' : ''}
               aria-label={`Farbe ${c}`} aria-pressed={c === p.color} onClick={() => set({ color: c })} />
           ))}</div>
         </Group>
+        <Advanced form="place" summary={[p.address?.trim()]}>
+          <Field label="Adresse (optional)"><input value={p.address ?? ''} onChange={e => set({ address: e.target.value })} placeholder="z. B. Hauptstr. 1, Berlin" /></Field>
+          <p className="muted small">Die Adresse (sonst der Name) landet als Ort in Apple Kalender. Ob Zeitfenster nach Apple übertragen werden,
+            stellst du für alle Orte in den Einstellungen unter „Apple Kalender“ → „Erweitert“ ein.</p>
+        </Advanced>
         {editing && (
           <>
             <h3>Zeitfenster ({windows.length})</h3>
