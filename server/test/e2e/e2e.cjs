@@ -454,9 +454,12 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await B.locator('.week-head .dh.today .allday', { hasText: 'Messe' }).waitFor({ timeout: 10000 });
     assert(!(await B.locator('.item.ext', { hasText: 'Messe' }).count()), 'ganztägiger Termin im Zeitraster statt in der Kopfzeile');
     await shot(B, 'apple2b-mac-woche-ganztaegig');
-    // Monat: als ganztägiger Eintrag
+    // Monat: mehrtägiger ganztägiger Apple-Termin als ein durchgehender Balken ab heute (wie in Apple Kalender)
     await B.getByRole('button', { name: 'Monat', exact: true }).click();
-    await B.locator('.mday.today .mev.allday', { hasText: 'Messe' }).waitFor({ timeout: 10000 });
+    const bar = B.locator(`.car-pane[data-off="0"] .month-row .mev.mbar.allday[data-from="${todayStr}"]`, { hasText: 'Messe' });
+    await bar.first().waitFor({ timeout: 10000 });
+    assert((await bar.count()) === 1, 'Messe nicht genau einmal als Balken');
+    assert(!(await B.locator('.car-pane[data-off="0"] .month-row .mev:not(.mbar)', { hasText: 'Messe' }).count()), 'Messe zusätzlich als Tageseintrag');
     await shot(B, 'apple2b-mac-monat');
     await B.getByRole('button', { name: 'Woche', exact: true }).click();
     // iPhone: „Heute“ → Tagesansicht mit Ganztagszeile

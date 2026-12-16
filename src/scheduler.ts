@@ -2,6 +2,7 @@ import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, ID, PlacePrefs, 
 import { isWindow, placeById, prefsOf } from './places';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
 import { segmentOn } from './multiday';
+import { occurrenceKey } from './spans';
 
 type Iv = [number, number];
 
@@ -1177,12 +1178,17 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
   const wb = data.blocks.filter(b => b.weekStart === ws);
   const overlap = (a: { start: number; end: number }, b: { start: number; end: number }) => a.start < b.end && b.start < a.end;
 
+  // Mehrtägige Termine (eigene mit endDate, je Tag zerlegte Apple-Termine) stehen an jedem ihrer Tage in
+  // activeEvents: dieselbe Überschneidung bzw. derselbe Termin im Urlaub wird nur einmal gemeldet (am ersten Tag).
+  const occ = (e: CalEvent, d: string) => (e.ext ? `x:${occurrenceKey(e.ext)}` : e.date ? e.id : `${e.id}@${d}`);
+  const seen = new Set<string>();
+  const once = (k: string) => (seen.has(k) ? false : (seen.add(k), true));
   for (const d of weekDays(ws)) {
     const evs = activeEvents(data, d);
     const away = absenceOn(data, d);
     if (away)
       for (const e of evs)
-        if (e.date && !e.ext)
+        if (e.date && !e.ext && once(`away|${e.id}`))
           issues.push({
             level: 'info',
             text: `Termin „${e.title}“ (${fmtDay(d)}) liegt in deinem ${urlaubLabel(away).replace(/^Urlaub: (.*)$/, 'Urlaub „$1“')}.`,
@@ -1193,6 +1199,7 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
         const [a, b] = [evs[i], evs[j]];
         if (a.ext && b.ext) continue; // beide aus Apple Kalender: dort zu klären
         if (!overlap(spans[i], spans[j])) continue;
+        if (!once([occ(a, d), occ(b, d)].sort().join('|'))) continue;
         const extra = overlap(a, b) ? '' : ' (inkl. Fahrtzeit)';
         if (a.ext || b.ext) {
           const [own, x] = a.ext ? [b, a] : [a, b];

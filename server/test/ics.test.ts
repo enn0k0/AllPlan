@@ -115,6 +115,32 @@ describe('Zeiten und Zeitzonen', () => {
     expect(brief(eventsFromIcs([ics], opts('2026-12-11', '2026-12-31')))).toEqual(['2026-12-11 0-360 Nachtschicht']);
   });
 
+  it('Zeitumstellung (Europe/Berlin): Nacht über die Umstellung wird nach Wanduhr je Tag geteilt', () => {
+    // 29.3.2026: 02:00 → 03:00 (Sommerzeit), 25.10.2026: 03:00 → 02:00 (Winterzeit)
+    const spring = cal(ev('UID:s', 'SUMMARY:Nacht', 'DTSTART;TZID=Europe/Berlin:20260328T220000', 'DTEND;TZID=Europe/Berlin:20260329T040000'));
+    expect(brief(eventsFromIcs([spring], opts('2026-03-23', '2026-04-05')))).toEqual(['2026-03-28 1320-1440 Nacht', '2026-03-29 0-240 Nacht']);
+    const autumn = cal(ev('UID:a', 'SUMMARY:Nacht', 'DTSTART;TZID=Europe/Berlin:20261024T220000', 'DTEND;TZID=Europe/Berlin:20261025T040000'));
+    expect(brief(eventsFromIcs([autumn], opts('2026-10-19', '2026-11-01')))).toEqual(['2026-10-24 1320-1440 Nacht', '2026-10-25 0-240 Nacht']);
+    // Termin am Umstellungstag selbst (nach der Umstellung) und als UTC-Zeit geschrieben
+    const day = cal(ev('UID:d', 'SUMMARY:Brunch', 'DTSTART:20260329T090000Z', 'DTEND:20260329T110000Z'));
+    expect(brief(eventsFromIcs([day], opts('2026-03-23', '2026-04-05')))).toEqual(['2026-03-29 660-780 Brunch']);
+    // ganztägig am Umstellungstag: genau ein Tag, Wochenserie über die Umstellung bleibt auf derselben Wanduhrzeit
+    const allday = cal(ev('UID:g', 'SUMMARY:Frei', 'DTSTART;VALUE=DATE:20261025', 'DTEND;VALUE=DATE:20261026'));
+    expect(brief(eventsFromIcs([allday], opts('2026-10-19', '2026-11-01')))).toEqual(['2026-10-25 0-1440 G Frei']);
+    const weekly = cal(ev('UID:w', 'SUMMARY:Chor', 'DTSTART;TZID=Europe/Berlin:20261019T190000', 'DTEND;TZID=Europe/Berlin:20261019T210000', 'RRULE:FREQ=WEEKLY;COUNT=2'));
+    expect(brief(eventsFromIcs([weekly], opts('2026-10-19', '2026-11-01')))).toEqual(['2026-10-19 1140-1260 Chor', '2026-10-26 1140-1260 Chor']);
+  });
+
+  it('Tagesränder: Beginn 0:00, Ende genau Mitternacht (kein leerer Folgetag), mehrtägig mit Mitteltag', () => {
+    const a = cal(ev('UID:m', 'SUMMARY:Tag', 'DTSTART;TZID=Europe/Berlin:20261210T000000', 'DTEND;TZID=Europe/Berlin:20261211T000000'));
+    expect(brief(eventsFromIcs([a], opts('2026-12-01', '2026-12-31')))).toEqual(['2026-12-10 0-1440 Tag']);
+    const b = cal(ev('UID:x', 'SUMMARY:Messe', 'DTSTART;TZID=Europe/Berlin:20261210T140000', 'DTEND;TZID=Europe/Berlin:20261212T100000'));
+    const list = eventsFromIcs([b], opts('2026-12-01', '2026-12-31'));
+    expect(brief(list)).toEqual(['2026-12-10 840-1440 Messe', '2026-12-11 0-1440 Messe', '2026-12-12 0-600 Messe']);
+    // gleicher Vorkommen-Schlüssel an allen Teilen (die App fügt sie zu einem Balken zusammen)
+    expect(new Set(list.map(e => e.id.split('|').slice(0, -1).join('|'))).size).toBe(1);
+  });
+
   it('übernimmt Ort, Notizen, URL und relative Erinnerungen', () => {
     const ics = cal(ev(
       'UID:x', 'SUMMARY:Zahnarzt', 'DTSTART;TZID=Europe/Berlin:20261210T090000', 'DTEND;TZID=Europe/Berlin:20261210T100000',

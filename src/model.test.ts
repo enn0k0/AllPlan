@@ -267,11 +267,12 @@ describe('externe Termine', () => {
     expect(texts.some(t => t.includes('„Sport“ (fixiert) kollidiert mit Apple-Termin'))).toBe(true);
   });
 
-  it('Briefing zählt zeitgebundene Apple-Termine mit Kalenderfarbe', () => {
-    const d = data({ external: [ext({ start: 700, end: 760 }), ext({ id: 'ganz', allDay: true, start: 0, end: 1440 })] });
+  it('Briefing zählt Apple-Termine mit Kalenderfarbe (ganztägige oben, ohne Uhrzeit)', () => {
+    const d = data({ external: [ext({ start: 700, end: 760 }), ext({ id: 'ganz', title: 'Feiertag', allDay: true, start: 0, end: 1440 })] });
     const b = buildBriefing(d, { date: WS, min: 600 }, []);
-    expect(b.eventCount).toBe(1);
-    expect(b.agenda[0]).toMatchObject({ title: 'Friseur', color: '#1BADF8' });
+    expect(b.eventCount).toBe(2);
+    expect(b.agenda[0]).toMatchObject({ title: 'Feiertag', allDay: true });
+    expect(b.agenda[1]).toMatchObject({ title: 'Friseur', color: '#1BADF8', start: 700 });
   });
 });
 

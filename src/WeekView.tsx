@@ -17,6 +17,7 @@ import { EntryIcon, entryIcons } from './entryIcon';
 import { TODAY_PAD } from './today';
 import { allDayOn, allDayText, daySegment, DaySpan, moveDays, resizeDays, withDays } from './allday';
 import { eventTitle, isWindow, windowColor } from './places';
+import { externalRanges, occurrenceKey } from './spans';
 
 export type { Selection } from './DayColumn';
 
@@ -366,6 +367,8 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
     onEmptyClick: (...a) => latest.current.onEmptyClick(...a),
   }), []);
 
+  // Mehrtägige ganztägige Apple-Termine (je Tag zerlegt): als verbundene Abschnitte wie eigene mehrtägige
+  const xr = useMemo(() => externalRanges(data.external), [data.external]);
   const headCell = (d: string) => {
     const away = absenceOn(data, d);
     const ghost = adrag && daySegment(adrag, d);
@@ -398,13 +401,17 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
           <div className={'allday own ghost' + (ghost.first ? '' : ' cont-before') + (ghost.last ? '' : ' cont-after')} aria-hidden
             style={{ ['--c' as string]: adrag.color }}>{ghost.first ? adrag.title : '…'}</div>
         )}
-        {externalOn(data, d, true).map(x => (
-          <button key={x.id} type="button" className="allday" style={{ ['--c' as string]: externalColor(data, x) }}
-            title={`${x.title} · ganztägig · aus Apple Kalender: ${x.calendar}`} onClick={e => onSelect({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>
-            {/* wie bei Einträgen mit Uhrzeit: „Apple-Termine hervorheben“ zeigt das 🍎 */}
-            <EntryIcon icons={entryIcons({ kind: 'external', x }, { highlightApple: !!st.highlightApple })} />{x.title}
-          </button>
-        ))}
+        {externalOn(data, d, true).map(x => {
+          const r = xr.get(occurrenceKey(x));
+          const first = !r?.multi || r.date === d, last = !r?.multi || r.endDate === d;
+          return (
+            <button key={x.id} type="button" className={'allday' + (first ? '' : ' cont-before') + (last ? '' : ' cont-after')} style={{ ['--c' as string]: externalColor(data, x) }}
+              title={`${x.title} · ${r?.multi ? allDayText({ date: r.date, endDate: r.endDate }) : 'ganztägig'} · aus Apple Kalender: ${x.calendar}`} onClick={e => onSelect({ kind: 'external', id: x.id }, e.currentTarget.getBoundingClientRect())}>
+              {/* wie bei Einträgen mit Uhrzeit: „Apple-Termine hervorheben“ zeigt das 🍎 */}
+              <EntryIcon icons={entryIcons({ kind: 'external', x }, { highlightApple: !!st.highlightApple })} />{first ? '' : '… '}{x.title}
+            </button>
+          );
+        })}
       </div>
     );
   };

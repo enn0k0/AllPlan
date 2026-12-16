@@ -11,7 +11,8 @@ import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons, ENTRY_ICONS, recurringExternal } from './entryIcon';
 import { appleCalendarLink, currentNav } from './appleLink';
 import { itemColor } from './DayColumn';
-import { ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, TimeEditor, TimeRow, TimeText } from './PopupParts';
+import { AllDayRangeText, ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, RangeText, TimeEditor, TimeRow } from './PopupParts';
+import { externalRange } from './spans';
 import { Span } from './wheel';
 
 type Update = (fn: (d: Data) => Data) => void;
@@ -193,13 +194,16 @@ export function ExternalDialog({ ev, data, onClose }: { ev: ExternalEvent; data?
   const recurring = useMemo(() => recurringExternal(data?.external), [data?.external]);
   const icons = [...entryIcons({ kind: 'external', x: ev }, { recurringExternal: recurring }), ENTRY_ICONS.apple];
   const color = safeHex(ev.color) ?? 'var(--event)';
-  const link = appleCalendarLink(ev, currentNav());
+  // Mehrtägig (vom Server je Tag zerlegt): ganzer Zeitraum statt nur des angetippten Tagesteils
+  const r = externalRange(data?.external, ev);
+  const range = { date: r.date, start: r.start, end: r.end, endDate: r.multi ? r.endDate : undefined };
+  const link = appleCalendarLink({ date: r.date, start: r.start, allDay: r.allDay }, currentNav());
   return (
     <div className="pop-body ext-dialog">
       <PopupHead color={color} icons={icons} title={ev.title} />
       <Meta>
-        <MetaRow icon={MetaIcons.date} label="Datum">{fmtLongDay(ev.date)}</MetaRow>
-        <MetaRow icon={MetaIcons.time} label="Zeit">{ev.allDay ? <span className="pm-time">ganztägig</span> : <TimeText start={ev.start} end={ev.end} />}</MetaRow>
+        <MetaRow icon={MetaIcons.date} label="Datum">{fmtLongDay(r.date)}</MetaRow>
+        <MetaRow icon={MetaIcons.time} label="Zeit">{r.allDay ? <AllDayRangeText r={range} /> : <RangeText r={range} />}</MetaRow>
         {recurring.has(ev.uid) && <MetaRow icon={MetaIcons.repeat} label="Wiederholung">Wiederkehrend</MetaRow>}
         <CalendarRow name={ev.calendar} color={color} suffix="nur lesbar" />
         <ExtrasRows x={ev} />

@@ -9,6 +9,8 @@ import { safeHex } from './appleCalendars';
 import { itemColor } from './DayColumn';
 import { EntryIconInfo, entryIcons, recurringExternal } from './entryIcon';
 import { addDays, pad, parseISODate, weekStartOf } from './time';
+import { externalRanges, occurrenceKey } from './spans';
+import { isMultiDay } from './multiday';
 import { Absence, Block, Data, ExternalEvent } from './types';
 
 export const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -64,6 +66,11 @@ export interface DayEntry {
   status?: Block['status'];
   /** Typ-Symbole wie in Woche/Tag (siehe entryIcon.tsx) */
   icons: EntryIconInfo[];
+  /**
+   * Teil eines mehrtägigen Eintrags (eigener Termin mit endDate, ganztägig oder mit Uhrzeit, bzw. zerlegter
+   * Apple-Termin): id des ganzen Eintrags, erster und letzter Tag. Die Monatsansicht zeigt ihn als Balken.
+   */
+  span?: { id: string; first: string; last: string };
 }
 
 export interface DaySummary {
@@ -95,6 +102,7 @@ export function makeSummarizer(data: Data): (date: string) => DaySummary {
   }
   const noExt = { ...data, external: undefined };
   const iconOpts = { highlightApple: !!data.settings.highlightApple, recurringExternal: recurringExternal(data.external) };
+  const xr = externalRanges(data.external);
   const cache = new Map<string, DaySummary>();
 
   return (date: string) => {
@@ -104,19 +112,20 @@ export function makeSummarizer(data: Data): (date: string) => DaySummary {
     const xs = ext.get(date);
     if (xs) for (const x of externalOn({ external: xs }, date)) {
       const it = { kind: 'external' as const, x };
+      const r = xr.get(occurrenceKey(x));
       entries.push({ key: `ext:${x.id}`, kind: 'external', title: x.title, color: itemColor(data, it), start: x.start, end: x.end,
-        allDay: !!x.allDay, icons: entryIcons(it, iconOpts) });
+        allDay: !!x.allDay, icons: entryIcons(it, iconOpts), ...(r?.multi ? { span: { id: `ext:${r.key}`, first: r.date, last: r.endDate } } : {}) });
     }
     // eigene ganztägige Termine (stehen wie Apple-Ganztägige oben)
     for (const ev of allDayOn(data, date)) {
       const it = { kind: 'event' as const, ev };
       entries.push({ key: `ad:${ev.id}`, kind: 'event', title: ev.title, color: itemColor(data, it), start: 0, end: 1440,
-        allDay: true, series: !ev.date, icons: entryIcons(it, iconOpts) });
+        allDay: true, series: !ev.date, icons: entryIcons(it, iconOpts), ...(isMultiDay(ev) ? { span: { id: `ad:${ev.id}`, first: ev.date!, last: ev.endDate! } } : {}) });
     }
     for (const ev of activeEvents(noExt, date, { external: false })) {
       const it = { kind: 'event' as const, ev };
       entries.push({ key: ev.id, kind: 'event', title: ev.title, color: itemColor(data, it), start: ev.start, end: ev.end,
-        series: !ev.date, icons: entryIcons(it, iconOpts) });
+        series: !ev.date, icons: entryIcons(it, iconOpts), ...(isMultiDay(ev) ? { span: { id: ev.id, first: ev.date!, last: ev.endDate! } } : {}) });
     }
     // Zielblock mit Aufgaben („Block im Block“): kompakt als ein Eintrag „Ziel: Aufgabe A, Aufgabe B“
     const dayBlocks = blocks.get(date) ?? [];
@@ -148,4 +157,92 @@ export function makeSummarizer(data: Data): (date: string) => DaySummary {
     cache.set(date, s);
     return s;
   };
+}
+
+/** Zeilen je Tag in der Monatsansicht (Balken und Einträge; die letzte freie Zeile kann „+n“ sein). */
+export const MONTH_SLOTS = 5;
+
+/** Mehrtägiger Eintrag als Balken in einer Wochenzeile der Monatsansicht. */
+export interface MonthBar {
+  key: string;
+  entry: DayEntry;
+  /** Spalte (0 = Montag) und Zahl der Tage in dieser Woche */
+  col: number;
+  span: number;
+  lane: number;
+  from: string;
+  to: string;
+  /** beginnt vor bzw. endet nach dieser Woche */
+  contBefore: boolean;
+  contAfter: boolean;
+}
+
+export interface MonthCell {
+  date: string;
+  col: number;
+  /** eintägige Einträge in ihrer Zeile */
+  items: { entry: DayEntry; lane: number }[];
+  /** nicht gezeigte Einträge des Tages (Balken und eintägige); Zeile von „+n“ */
+  more: number;
+  moreLane: number;
+  /** alle Einträge des Tages (Balken mitgezählt) */
+  total: number;
+}
+
+/**
+ * Wochenzeile der Monatsansicht wie in Apple Kalender: Mehrtägige Einträge werden zu durchgehenden Balken über
+ * ihre Tage (an den Wochenrändern abgeschnitten), in Zeilen gestapelt (früher Beginn, dann längere zuerst).
+ * Eintägige Einträge füllen je Tag die übrigen Zeilen. Balken nutzen höchstens die ersten slots − 1 Zeilen, damit
+ * jeder Tag Platz für „+n“ behält; was nicht passt, zählt in „+n“ des jeweiligen Tags. Nichts geht verloren und
+ * nichts erscheint doppelt: jeder Eintrag steht genau einmal sichtbar oder in „+n“.
+ */
+export function monthWeekLayout(week: string[], summarize: (date: string) => DaySummary, slots = MONTH_SLOTS): { bars: MonthBar[]; cells: MonthCell[] } {
+  const sums = week.map(d => summarize(d));
+  const spans = new Map<string, { entry: DayEntry; cols: number[] }>();
+  sums.forEach((s, i) => {
+    for (const e of s.entries) {
+      if (!e.span) continue;
+      const cur = spans.get(e.span.id);
+      if (cur) cur.cols.push(i); else spans.set(e.span.id, { entry: e, cols: [i] });
+    }
+  });
+  const bars: MonthBar[] = [];
+  const asBar = new Set<string>();
+  for (const [id, { entry, cols }] of spans) {
+    const a = Math.min(...cols), b = Math.max(...cols);
+    // nur lückenlose Folgen als Balken (sonst bleiben es eintägige Einträge)
+    if (cols.length !== b - a + 1) continue;
+    asBar.add(id);
+    const sp = entry.span!;
+    bars.push({ key: `bar:${id}:${week[a]}`, entry, col: a, span: b - a + 1, lane: 0, from: week[a], to: week[b],
+      contBefore: sp.first < week[a], contAfter: sp.last > week[b] });
+  }
+  // Zeilen vergeben: früherer Beginn, längere, ganztägige, dann nach Titel
+  bars.sort((x, y) => x.col - y.col || y.span - x.span || Number(!!y.entry.allDay) - Number(!!x.entry.allDay)
+    || x.entry.start - y.entry.start || x.entry.title.localeCompare(y.entry.title) || x.key.localeCompare(y.key));
+  const laneEnd: number[] = [];
+  for (const bar of bars) {
+    let lane = laneEnd.findIndex(e => e < bar.col);
+    if (lane < 0) lane = laneEnd.length;
+    laneEnd[lane] = bar.col + bar.span - 1;
+    bar.lane = lane;
+  }
+  const shownBars = bars.filter(b => b.lane < slots - 1);
+  const cells: MonthCell[] = sums.map((s, i) => {
+    const covering = bars.filter(b => b.col <= i && i < b.col + b.span);
+    const used = new Set(covering.filter(b => b.lane < slots - 1).map(b => b.lane));
+    const hidden = covering.length - used.size;
+    const free = Array.from({ length: slots }, (_, k) => k).filter(k => !used.has(k));
+    const singles = s.entries.filter(e => !(e.span && asBar.has(e.span.id)));
+    const fits = hidden === 0 && singles.length <= free.length;
+    const n = fits ? singles.length : free.length - 1;
+    return {
+      date: week[i], col: i,
+      items: singles.slice(0, n).map((entry, k) => ({ entry, lane: free[k] })),
+      more: fits ? 0 : singles.length - n + hidden,
+      moreLane: free[free.length - 1],
+      total: s.entries.length,
+    };
+  });
+  return { bars: shownBars, cells };
 }

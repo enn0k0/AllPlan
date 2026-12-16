@@ -87,6 +87,19 @@ describe('ICS-Erzeugung', () => {
     expect(blockToIcs(d, b, 'Europe/Berlin').ics).toContain('DTEND;TZID=Europe/Berlin:20261211T000000');
   });
 
+  it('Zeitumstellung: Wanduhrzeit mit TZID bleibt; als UTC (andere Zone) richtig umgerechnet', () => {
+    const d = sampleData();
+    const spring: Block = { ...d.blocks[0], date: '2026-03-29', weekStart: '2026-03-23', start: 9 * 60, end: 10 * 60 };
+    expect(blockToIcs(d, spring, 'Europe/Berlin').ics).toContain('DTSTART;TZID=Europe/Berlin:20260329T090000');
+    // New York stellt am 8.3.2026 um: 9:00 EDT = 13:00 UTC; am 7.3. noch EST = 14:00 UTC
+    expect(blockToIcs(d, { ...spring, date: '2026-03-08' }, 'America/New_York').ics).toContain('DTSTART:20260308T130000Z');
+    expect(blockToIcs(d, { ...spring, date: '2026-03-07' }, 'America/New_York').ics).toContain('DTSTART:20260307T140000Z');
+    // Rundreise über den Parser am Umstellungstag
+    const [e] = eventsFromIcs([blockToIcs(d, { ...d.blocks[0], date: '2026-10-25', weekStart: '2026-10-19', start: 600, end: 690 }, 'Europe/Berlin').ics],
+      { tz: 'Europe/Berlin', from: '2026-10-19', to: '2026-11-01', calendar: 'AllPlan', calendarId: 'x' });
+    expect(e).toMatchObject({ date: '2026-10-25', start: 600, end: 690 });
+  });
+
   it('übernimmt fremde Zeilen unverändert und ordnet sie in das VEVENT ein', () => {
     const d = sampleData();
     const { ics } = blockToIcs(d, d.blocks[0], 'Europe/Berlin', { extras: ['X-APPLE-TRAVEL-ADVISORY-BEHAVIOR:AUTOMATIC', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;VALUE=DATE-TIME:20261210T070000Z', 'END:VALARM'] });

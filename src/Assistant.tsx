@@ -1,10 +1,10 @@
 import { ReactNode, useEffect, useMemo, useState } from 'react';
-import { absenceLine, briefingText, buildBriefing, deadlineLabel, notifyBriefingOnce } from './briefing';
+import { absenceLine, agendaTime, briefingText, buildBriefing, deadlineLabel, notifyBriefingOnce } from './briefing';
 import { applyQuick, describeQuick, parseQuick } from './quickadd';
 import { formatAmount, reviewGoals, suggestions } from './review';
 import { effectiveTarget, goalProgress, Issue } from './scheduler';
 import { sampleData } from './store';
-import { fmtDuration, minToHm, Now, weekStartOf } from './time';
+import { fmtDuration, Now, weekStartOf } from './time';
 import { Data, Place } from './types';
 import { enrichQuick, suggestIndex, suggestTitles } from './suggest';
 import { SuggestField } from './Suggest';
@@ -69,7 +69,7 @@ function Briefing({ data, now, issues, notify }: { data: Data; now: Now; issues:
   }, [now.date, notify, empty, b.greeting, text]);
 
   const summary = [
-    b.eventCount === 1 ? '1 fester Termin' : b.eventCount ? `${b.eventCount} feste Termine` : 'Keine festen Termine',
+    b.eventCount === 1 ? '1 Termin' : b.eventCount ? `${b.eventCount} Termine` : 'Keine Termine',
     b.blockCount === 1 ? '1 geplanter Block' : b.blockCount ? `${b.blockCount} geplante Blöcke` : 'keine geplanten Blöcke',
   ].join(', ');
 
@@ -82,8 +82,8 @@ function Briefing({ data, now, issues, notify }: { data: Data; now: Now; issues:
           {b.agenda.slice(0, 8).map((x, i) => (
             <li key={x.key} className={i === 0 ? 'next' : ''}>
               <i style={{ background: x.color }} />
-              <span className="t">{minToHm(x.start)}</span>
-              <span>{x.title}{i === 0 && x.start <= now.min ? ' · läuft' : ''}</span>
+              <span className="t">{agendaTime(x)}</span>
+              <span>{x.title}{i === 0 && !x.allDay && x.start <= now.min ? ' · läuft' : ''}</span>
             </li>
           ))}
         </ul>

@@ -11,6 +11,7 @@ import { displayColor } from './theme';
 import { Block, Data, ExternalEvent, FixedEvent, TASK_COLOR } from './types';
 import { EntryIcon, entryIcons, recurringExternal } from './entryIcon';
 import { blockCalendarColor, eventCalendarColor, safeHex } from './appleCalendars';
+import { externalRanges, occurrenceKey } from './spans';
 
 export type Selection = { kind: 'block'; id: string } | { kind: 'event'; id: string; date: string } | { kind: 'external'; id: string };
 
@@ -152,6 +153,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
   const y = (m: number) => ((m - lo) / 60) * H;
   const highlightApple = !!data.settings.highlightApple;
   const recurring = useMemo(() => recurringExternal(data.external), [data.external]);
+  const xr = useMemo(() => externalRanges(data.external), [data.external]);
   const tap = useTap();
   const iconsOf = (it: Item) => <EntryIcon icons={entryIcons(it, { highlightApple, recurringExternal: recurring })} />;
   const dayBlocks = data.blocks.filter(b => b.date === d && b.weekStart === ws);
@@ -216,11 +218,16 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         );
         if (it.kind === 'external') {
           const x = it.x;
+          // Mehrtägiger Apple-Termin (je Tag zerlegt): verbundene Abschnitte, Zeitraum des ganzen Termins
+          const r = xr.get(occurrenceKey(x));
+          const first = !r?.multi || r.date === d, last = !r?.multi || r.endDate === d;
+          const span = r?.multi ? rangeText({ date: r.date, start: r.start, endDate: r.endDate, end: r.end }) : `${minToHm(x.start)}–${minToHm(x.end)}`;
           return (
-            <button key={it.key} className={'item ext' + (highlightApple ? ' apple-hl' : '')} style={{ ...style, ['--c' as string]: itemColor(data, it) }}
-              title={`${x.title} ${minToHm(x.start)}–${minToHm(x.end)} · aus Apple Kalender: ${x.calendar}${x.location ? ` · ${x.location}` : ''}`}
+            <button key={it.key} className={'item ext' + (highlightApple ? ' apple-hl' : '') + (first ? '' : ' cont-before') + (last ? '' : ' cont-after')}
+              style={{ ...style, ['--c' as string]: itemColor(data, it) }}
+              title={`${x.title} ${span} · aus Apple Kalender: ${x.calendar}${x.location ? ` · ${x.location}` : ''}`}
               {...tap(it.key, a => onItemClick({ kind: 'external', id: x.id }, a))}>
-              <b>{iconsOf(it)}{x.title}</b>{!short && <span>{minToHm(x.start)}–{minToHm(x.end)}</span>}{loc(x.location)}
+              <b>{iconsOf(it)}{first ? '' : '… '}{x.title}</b>{!short && <span>{span}</span>}{loc(x.location)}
             </button>
           );
         }

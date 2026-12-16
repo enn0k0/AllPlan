@@ -285,33 +285,43 @@ textarea { font: inherit; color: inherit; background: var(--surface); border: 1p
 .month-head { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); position: sticky; top: 0; z-index: 2; background: var(--surface);
   border-bottom: 1px solid var(--line); }
 .month-head div { padding: 6px 4px; text-align: center; font-size: 12px; color: var(--muted); }
-.month-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); flex: 1 0 auto; border-bottom: 1px solid var(--line); }
+/* Wochenzeile: Zeile 1 = Datum, darunter --slots Zeilen für Balken und Einträge (siehe MonthView/monthWeekLayout) */
+.month-row { --slot: 18px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto repeat(var(--slots, 5), var(--slot)) minmax(4px, 1fr); row-gap: 2px; flex: 1 0 auto; min-height: 120px;
+  border-bottom: 1px solid var(--line); position: relative; }
 .month-row:last-child { border-bottom: none; }
-.mday { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 2px; min-width: 0; min-height: 96px;
-  padding: 4px 4px 5px; border: none; border-radius: 0; border-left: 1px solid var(--line); background: none; text-align: left; overflow: hidden; }
+.mday { grid-row: 1 / -1; min-width: 0; padding: 0; border: none; border-radius: 0; border-left: 1px solid var(--line); background: none; }
 .mday:first-child { border-left: none; }
 .mday:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 .mday.out { background: color-mix(in srgb, var(--bg) 70%, transparent); }
-.mday.out .mnum, .mday.out .mlist { opacity: .5; }
-.mday.past:not(.out) .mlist { opacity: .75; }
 .mday.absent { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--warn) 10%, transparent) 0 6px, transparent 6px 14px); }
+/* Inhalte liegen über dem Tag und lassen Klicks durch (Tippen öffnet den Tag darunter) */
+.mhead, .month-row .mev, .mmore { pointer-events: none; z-index: 1; min-width: 0; }
+.mhead { display: flex; flex-direction: column; gap: 2px; padding: 4px 4px 0; overflow: hidden; }
+.mhead.out .mnum, .month-row .mev.out, .mmore.out { opacity: .5; }
+.month-row .mev.past:not(.out) { opacity: .75; }
 .mnum { align-self: flex-start; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 4px; border-radius: 999px;
   font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.mday.today .mnum { background: var(--accent); color: #fff; }
+.mhead.today .mnum { background: var(--accent); color: #fff; }
 .mabs { font-size: 10.5px; color: var(--warn); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mlist { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.mev { display: block; padding: 0 4px; border-radius: 4px; font-size: 11px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.mev { display: block; margin: 0 4px; padding: 0 4px; border-radius: 4px; font-size: 11px; line-height: var(--slot, 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   background: color-mix(in srgb, var(--c) 20%, var(--surface)); border-left: 3px solid var(--c); }
 .mev.allday { background: color-mix(in srgb, var(--c) 35%, var(--surface)); }
 .mev.done { opacity: .65; }
 .mev.missed { border-left-color: var(--danger); }
 .mev .ei { font-style: normal; margin-right: 2px; opacity: .75; }
 .mev .ei-apple { font-size: 8px; vertical-align: 1px; }
-.mmore { font-size: 10.5px; color: var(--muted); padding-left: 4px; }
+/* Mehrtägig: durchgehender Balken; an Wochenrändern ohne Rundung/Rand auf der fortgesetzten Seite */
+.mev.mbar { margin: 0 3px; }
+.mev.mbar.cont-before { margin-left: 0; border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.mev.mbar.cont-after { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.mmore { font-size: 10.5px; color: var(--muted); padding-left: 8px; line-height: var(--slot); }
 @media (max-width: 600px) {
-  .mday { min-height: 64px; padding: 3px 2px; gap: 1px; }
+  .month-row { --slot: 13px; row-gap: 1px; min-height: 84px; }
+  .mhead { padding: 3px 2px 0; }
   .mnum { min-width: 20px; height: 20px; font-size: 12px; }
-  .mev { font-size: 9.5px; line-height: 13px; padding: 0 2px; border-left-width: 2px; }
+  .mev { font-size: 9.5px; margin: 0 2px; padding: 0 2px; border-left-width: 2px; }
+  .mev.mbar { margin: 0 1px; }
   .mev .ei { display: none; }
   .mabs { display: none; }
 }
@@ -648,7 +658,7 @@ input, select, textarea { max-width: 100%; min-width: 0; }
   }
 }
 /* Text auf Akzentflächen */
-button.primary, .days button.on, .seg button.on, .dh.today b, .wstrip-day.sel.today b, .mday.today .mnum, .yday.today .yn,
+button.primary, .days button.on, .seg button.on, .dh.today b, .wstrip-day.sel.today b, .mhead.today .mnum, .yday.today .yn,
 .pwa-update button:not(.ghost) { color: var(--on-accent); }
 /* Akzent als Schrift */
 a, .wstrip-day.today b, .ymonth.current .ytitle, .pop-meta a, .pm-timebtn .pm-ic, .sync-badge.busy { color: var(--accent-text); }
@@ -932,9 +942,9 @@ button.icon-x { border: none; background: none; color: var(--muted); padding: 2p
 /* Eigene ganztägige Termine in der Ganztagszeile: wie Apple-Ganztägige, aber kräftiger und ziehbar */
 .dh .allday.own { position: relative; background: color-mix(in srgb, var(--c) 30%, var(--surface)); padding-right: 8px; -webkit-touch-callout: none; touch-action: manipulation; }
 .dh .allday.own.draggable { cursor: grab; }
-.dh .allday.own.cont-before { border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -4px; width: calc(100% + 4px); }
-.dh .allday.own.cont-after { border-top-right-radius: 0; border-bottom-right-radius: 0; margin-right: -4px; width: calc(100% + 4px); }
-.dh .allday.own.cont-before.cont-after { width: calc(100% + 8px); }
+.dh .allday.cont-before { border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -4px; width: calc(100% + 4px); }
+.dh .allday.cont-after { border-top-right-radius: 0; border-bottom-right-radius: 0; margin-right: -4px; width: calc(100% + 4px); }
+.dh .allday.cont-before.cont-after { width: calc(100% + 8px); }
 .dh .allday.own.dragging { opacity: .35; }
 .dh .allday.own.ghost { pointer-events: none; outline: 2px solid var(--c); outline-offset: -2px; font-weight: 600; }
 /* Ende ziehen: Griff am rechten Rand des letzten Tages */

@@ -46,7 +46,7 @@ describe('Tagesbriefing', () => {
   });
   it('Text für die Benachrichtigung', () => {
     const b = buildBriefing(data(), NOW, []);
-    expect(briefingText(b, NOW.date)).toBe('2 feste Termine heute.\nGeplant: 18:00 Sport\nDeadlines: Alt (überfällig), Bericht (Fr 11.12.)');
+    expect(briefingText(b, NOW.date)).toBe('2 Termine heute.\nGeplant: 18:00 Sport\nDeadlines: Alt (überfällig), Bericht (Fr 11.12.)');
     expect(deadlineLabel({ id: '', title: '', minutes: 1, priority: 2, done: false, deadline: '2026-12-09' }, NOW.date)).toBe('morgen');
   });
 });
