@@ -1,7 +1,10 @@
 import { MutableRefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { Data } from './types';
+import type { ProjectUndo } from './projects/store';
 
 export const MAX_UNDO = 50;
+/** Schnelle Folgeänderungen desselben Felds (z. B. Tippen in einem Zahlenfeld) bilden einen Schritt. */
+export const COALESCE_MS = 1500;
 
 /** Hängt einen Stand an den Verlauf an und behält höchstens `max` Einträge. */
 export function pushHistory<T>(h: T[], item: T, max = MAX_UNDO): T[] {
@@ -16,12 +19,71 @@ export function isTypingTarget(t: EventTarget | null) {
 }
 
 /**
- * Rückgängig-Verlauf: `update` merkt sich den vorherigen Stand (nur Nutzeränderungen,
- * nicht das automatische Neuplanen), `undo` stellt ihn wieder her und plant neu.
+ * Ein Schritt im gemeinsamen Rückgängig-Verlauf: der Planer-Stand vorher (`data`) und/oder Änderungen an Projekten
+ * (`projects`, siehe ProjectStore.onUndoable). Was in derselben Nutzeraktion passiert (z. B. Block verlängern und
+ * dadurch die Schätzung der Projektaufgabe erhöhen), ist ein Schritt.
+ */
+export interface UndoEntry {
+  data?: Data;
+  projects: ProjectUndo[];
+}
+
+/**
+ * Verlauf ohne React (testbar). Änderungen, die im selben Durchlauf (vor dem nächsten Microtask) gemeldet werden,
+ * landen im selben Schritt.
+ */
+export class UndoHistory {
+  entries: UndoEntry[] = [];
+  private open = false;
+
+  constructor(private defer: (fn: () => void) => void = queueMicrotask, private max = MAX_UNDO) {}
+
+  private push(e: UndoEntry) {
+    this.entries = pushHistory(this.entries, e, this.max);
+    this.open = true;
+    this.defer(() => { this.open = false; });
+  }
+
+  /** Nutzeränderung am Planer: prev = Stand vorher. */
+  addData(prev: Data) {
+    const top = this.entries[this.entries.length - 1];
+    if (this.open && top) { if (!top.data) top.data = prev; return; }
+    this.push({ data: prev, projects: [] });
+  }
+
+  /** Nutzeränderung an Projekten. */
+  addProjects(u: ProjectUndo) {
+    const top = this.entries[this.entries.length - 1];
+    if (this.open && top) { top.projects.push(u); return; }
+    const last = top && !top.data && top.projects.length === 1 ? top.projects[0] : null;
+    if (last && last.key === u.key && u.at - last.at < COALESCE_MS && !/create|delete|:status|,status/.test(u.key)) {
+      top!.projects[0] = { ...last, at: u.at }; // älteren Stand behalten
+      return;
+    }
+    this.push({ data: undefined, projects: [u] });
+  }
+
+  pop(): UndoEntry | undefined {
+    const e = this.entries[this.entries.length - 1];
+    if (!e) return undefined;
+    this.entries = this.entries.slice(0, -1);
+    this.open = false;
+    return e;
+  }
+
+  get size() { return this.entries.length; }
+}
+
+/**
+ * Rückgängig-Verlauf: `update` merkt sich den vorherigen Stand (nur Nutzeränderungen, nicht das automatische
+ * Neuplanen), `recordProjects` Änderungen an Projekten. `undo` stellt den letzten Schritt wieder her (Planer-Stand
+ * zurück und neu planen; Projekte über inverse Änderungen, die wie normale Änderungen zum Server gehen).
  * Strg/Cmd+Z löst `undo` aus, außer in Eingabefeldern.
  */
-export function useUndo(dataRef: MutableRefObject<Data>, setData: (d: Data) => void, plan: (d: Data) => Data) {
-  const hist = useRef<Data[]>([]);
+export function useUndo(dataRef: MutableRefObject<Data>, setData: (d: Data) => void, plan: (d: Data) => Data,
+  projectsRef?: MutableRefObject<{ undo(u: ProjectUndo): void } | null>) {
+  const hist = useRef<UndoHistory | null>(null);
+  hist.current ??= new UndoHistory();
   const [size, setSize] = useState(0);
 
   const update = useCallback((fn: (d: Data) => Data) => {
@@ -29,21 +91,28 @@ export function useUndo(dataRef: MutableRefObject<Data>, setData: (d: Data) => v
     const changed = fn(prev);
     if (changed === prev) return;
     const next = plan(changed);
-    hist.current = pushHistory(hist.current, prev);
-    setSize(hist.current.length);
+    hist.current!.addData(prev);
+    setSize(hist.current!.size);
     dataRef.current = next;
     setData(next);
   }, [dataRef, setData, plan]);
 
+  const recordProjects = useCallback((u: ProjectUndo) => {
+    hist.current!.addProjects(u);
+    setSize(hist.current!.size);
+  }, []);
+
   const undo = useCallback(() => {
-    const h = hist.current;
-    if (!h.length) return;
-    const next = plan(h[h.length - 1]);
-    hist.current = h.slice(0, -1);
-    setSize(hist.current.length);
-    dataRef.current = next;
-    setData(next);
-  }, [dataRef, setData, plan]);
+    const e = hist.current!.pop();
+    setSize(hist.current!.size);
+    if (!e) return;
+    for (const u of [...e.projects].reverse()) projectsRef?.current?.undo(u);
+    if (e.data) {
+      const next = plan(e.data);
+      dataRef.current = next;
+      setData(next);
+    }
+  }, [dataRef, setData, plan, projectsRef]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -56,5 +125,5 @@ export function useUndo(dataRef: MutableRefObject<Data>, setData: (d: Data) => v
     return () => window.removeEventListener('keydown', onKey);
   }, [undo]);
 
-  return { update, undo, canUndo: size > 0 };
+  return { update, undo, recordProjects, canUndo: size > 0 };
 }

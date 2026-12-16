@@ -31,6 +31,7 @@ import { useProjects } from './projects/useProjects';
 import { ProjectsSheet, ProjectSuggestions, ProjectsTarget } from './projects/ProjectsUI';
 import { TokensPanel } from './projects/TokensPanel';
 import { syncMirror } from './projects/adapter';
+import type { ProjectStore } from './projects/store';
 import { doneColumn } from './projects/model';
 import type { EstimateChange } from './extend';
 import { isAtToday, nextFullHour, todayTarget } from './today';
@@ -82,13 +83,20 @@ export default function App() {
 
   const plan = useCallback((d: Data) => { const n = nowInfo(); return replan(archiveOld(d, n.date), planWeeks(n, ws), n); }, [ws]);
   // Nutzeränderungen laufen über `update` und landen im Rückgängig-Verlauf (der Timer unten nicht)
-  const { update, undo, canUndo } = useUndo(dataRef, setData, plan);
+  // Projekte sind Teil desselben Verlaufs (Rückgängig = inverse Änderungen an den Server, siehe ProjectStore.undo)
+  const projectsRef = useRef<ProjectStore | null>(null);
+  const { update, undo, recordProjects, canUndo } = useUndo(dataRef, setData, plan, projectsRef);
   // Server-Sync: Serverstände werden ohne Rückgängig-Eintrag übernommen; ein Rückgängig ist eine normale Änderung
   const sync = usePlannerSync(data, dataRef, setData, plan);
   // Projekte (eigener Delta-Abgleich, Offline-Kopie in IndexedDB) und ihr Spiegel im Planer (data.projectTasks):
   // einplanbare Projektaufgaben werden wie Aufgaben eingeplant (siehe projects/adapter.ts). Erst wenn der
   // Projektstand vollständig ist (ready), sonst gingen Blöcke noch unbekannter Aufgaben verloren.
   const { store: projects, snap: psnap } = useProjects(sync);
+  projectsRef.current = projects;
+  useEffect(() => {
+    projects.onUndoable = recordProjects;
+    return () => { projects.onUndoable = null; };
+  }, [projects, recordProjects]);
   useEffect(() => {
     if (!psnap.ready) return;
     setData(d => {

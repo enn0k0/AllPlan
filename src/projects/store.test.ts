@@ -37,6 +37,7 @@ function fakeServer() {
             if (type === 'project') for (const [k, v] of rows.item) if (v.projectId === id) rows.item.set(k, { ...v, deleted: true, version: seq });
             return { type, id, ok: true, row: r };
           }
+          if (cur?.deleted && !op.restore) return { type, id, ok: false, error: 'gelöscht', row: cur };
           const r = { ...(cur ?? {}), ...(op.set as object), id, version: seq, deleted: false } as Row;
           rows[type].set(id, r);
           return { type, id, ok: true, row: r };
@@ -277,5 +278,115 @@ describe('ProjectStore', () => {
     expect(store.state.pending.every(o => o.base === 0 && !('version' in (o.set ?? {})))).toBe(true);
     await store.sync(true);
     expect(srv.rows.item.get('c')?.parentId).toBe('a');
+  });
+});
+
+describe('ProjectStore: Rückgängig', () => {
+  const setup = async () => {
+    const m = make();
+    const steps: import('./store').ProjectUndo[] = [];
+    m.store.onUndoable = u => steps.push(u);
+    const p = m.store.createProject({ name: 'Umzug' });
+    const a = m.store.createItem({ projectId: p, title: 'Kartons', estimate: 60 });
+    const s = m.store.createItem({ projectId: p, parentId: a, title: 'Klebeband' });
+    await m.store.sync(true);
+    steps.length = 0;
+    return { ...m, steps, p, a, s };
+  };
+
+  it('meldet je Änderung einen Schritt mit dem Stand vorher (nur geänderte Zeilen)', async () => {
+    const { store, steps, a } = await setup();
+    store.updateItem(a, { estimate: 90 });
+    expect(steps).toHaveLength(1);
+    expect(steps[0].rows).toHaveLength(1);
+    expect(steps[0].rows[0]).toMatchObject({ type: 'item', id: a, before: { estimate: 60, title: 'Kartons' } });
+    expect(steps[0].key).toBe(`item:${a}:estimate`);
+    store.updateItem(a, { estimate: 90 }); // ohne Wirkung: kein Schritt
+    expect(steps).toHaveLength(1);
+  });
+
+  it('Feld ändern (Schätzung, Erledigt) und zurück – auch auf dem Server', async () => {
+    const { store, steps, srv, a } = await setup();
+    store.updateItem(a, { estimate: 120, status: 'done' });
+    await store.sync(true);
+    expect(srv.rows.item.get(a)).toMatchObject({ estimate: 120, status: 'done' });
+    store.undo(steps[0]);
+    expect(store.item(a)).toMatchObject({ estimate: 60, status: 'todo' });
+    expect(steps).toHaveLength(1); // Rückgängig selbst ist kein neuer Schritt
+    await store.sync(true);
+    expect(srv.rows.item.get(a)).toMatchObject({ estimate: 60, status: 'todo' });
+  });
+
+  it('Neu angelegt → gelöscht (Aufgabe und Projekt)', async () => {
+    const { store, steps, srv, p } = await setup();
+    const b = store.createItem({ projectId: p, title: 'Neu' });
+    await store.sync(true);
+    store.undo(steps[0]);
+    expect(store.item(b)).toBeUndefined();
+    await store.sync(true);
+    expect(srv.rows.item.get(b)?.deleted).toBe(true);
+    const q = store.createProject({ name: 'Neu' });
+    store.undo(steps[1]);
+    expect(store.project(q)).toBeUndefined();
+    expect(store.state.pending.some(o => o.id === q)).toBe(false); // nie hochgeladen: einfach vergessen
+  });
+
+  it('Aufgabe gelöscht (mit Unteraufgabe, schon beim Server) → wiederhergestellt mit gleicher ID', async () => {
+    const { store, steps, srv, a, s } = await setup();
+    store.deleteItem(a);
+    await store.sync(true);
+    expect(srv.rows.item.get(a)?.deleted).toBe(true);
+    expect(store.item(a)).toBeUndefined();
+    store.undo(steps[0]);
+    expect(store.item(a)?.title).toBe('Kartons');
+    expect(store.item(s)?.parentId).toBe(a);
+    const ops = store.state.pending;
+    expect(ops.map(o => o.id)).toEqual([a, s]); // Hauptaufgabe vor Unteraufgabe
+    expect(ops.every(o => o.restore)).toBe(true);
+    await store.sync(true);
+    expect(srv.rows.item.get(a)).toMatchObject({ deleted: false, title: 'Kartons', estimate: 60 });
+    expect(srv.rows.item.get(s)).toMatchObject({ deleted: false, parentId: a });
+    const batch = srv.calls.filter(c => c.path === '/api/projects/batch').at(-1)!.body as { ops: Record<string, unknown>[] };
+    expect(batch.ops.every(o => o.restore === true)).toBe(true);
+    expect(store.state.pending).toHaveLength(0);
+  });
+
+  it('Löschen noch nicht gesendet → Rückgängig ersetzt das Löschen', async () => {
+    const { store, steps, srv, a } = await setup();
+    store.deleteItem(a);
+    store.undo(steps[0]);
+    expect(store.item(a)?.title).toBe('Kartons');
+    expect(store.state.pending.some(o => o.delete)).toBe(false);
+    await store.sync(true);
+    expect(srv.rows.item.get(a)?.deleted).toBe(false);
+  });
+
+  it('Projekt gelöscht → Projekt samt Aufgaben zurück (Projekt zuerst)', async () => {
+    const { store, steps, srv, p, a, s } = await setup();
+    store.deleteProject(p);
+    await store.sync(true);
+    expect(srv.rows.project.get(p)?.deleted).toBe(true);
+    expect(store.getSnapshot().items).toHaveLength(0);
+    store.undo(steps[0]);
+    expect(store.state.pending.map(o => o.id)).toEqual([p, a, s]);
+    await store.sync(true);
+    expect(srv.rows.project.get(p)?.deleted).toBe(false);
+    expect(store.getSnapshot().items.map(i => i.id).sort()).toEqual([a, s].sort());
+    expect(srv.rows.item.get(s)?.deleted).toBe(false);
+  });
+
+  it('Verschieben (Spalte/Reihenfolge, mehrere Aufgaben) und Projektwechsel zurück', async () => {
+    const { store, steps, p, a, s } = await setup();
+    const q = store.createProject({ name: 'Anderes' });
+    steps.length = 0;
+    store.updateItem(a, { projectId: q });
+    expect(store.item(s)?.projectId).toBe(q); // Unteraufgabe zieht mit
+    expect(steps[0].rows.map(r => r.id).sort()).toEqual([a, s].sort());
+    store.undo(steps[0]);
+    expect(store.item(a)?.projectId).toBe(p);
+    expect(store.item(s)?.projectId).toBe(p);
+    store.updateProject(p, { name: 'Umzug 2027', archived: true });
+    store.undo(steps[1]);
+    expect(store.project(p)).toMatchObject({ name: 'Umzug', archived: false });
   });
 });

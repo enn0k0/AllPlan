@@ -31,6 +31,11 @@ export interface PendingOp {
   at: number;
   set?: Record<string, unknown>;
   delete?: true;
+  /**
+   * Rückgängig gemachtes Löschen: Der Server stellt eine gelöschte Zeile mit `set` wieder her (bzw. legt sie neu an
+   * oder ändert sie, wenn sie nicht gelöscht ist). Grabsteine im Delta verwerfen eine solche Operation nicht.
+   */
+  restore?: true;
   /** Eindeutige Änderungsnummer (zum Erkennen von Änderungen während des Hochladens). */
   rev: number;
 }
@@ -76,6 +81,19 @@ const KEY = 'state';
 const MAX_OPS = 200;
 const MAX_BYTES = 400_000;
 const PAGE = 500;
+
+/**
+ * Rückgängig-Schritt einer Nutzeränderung an Projekten (siehe ProjectStore.onUndoable/undo): der Stand jeder
+ * betroffenen Zeile vorher (beschreibbare Felder; null = gab es noch nicht).
+ */
+export interface ProjectUndo {
+  rows: { type: Entity; id: string; before: Record<string, unknown> | null }[];
+  /** Betroffene Zeilen und Felder (zum Zusammenfassen schneller Folgeänderungen, z. B. Tippen in einem Zahlenfeld). */
+  key: string;
+  at: number;
+}
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 const empty = (): Persisted => ({ v: 1, server: null, cursor: 0, pulled: false, projects: {}, items: {}, pending: [] });
 
@@ -124,6 +142,9 @@ export class ProjectStore {
   failures = 0;
   /** Frühester Zeitpunkt des nächsten automatischen Versuchs (ms). */
   retryAt = 0;
+  /** Meldet jede Nutzeränderung als Rückgängig-Schritt (App: gemeinsamer Verlauf mit dem Planer, siehe undo.ts). */
+  onUndoable: ((u: ProjectUndo) => void) | null = null;
+  private tracking = false;
 
   constructor(private client: ApiClient, opts: StoreOptions = {}) {
     this.kv = opts.kv ?? defaultKV();
@@ -212,7 +233,7 @@ export class ProjectStore {
 
   // ------------------------------------------------------------------ Lokale Änderungen
 
-  private queue(type: Entity, id: string, change: { set?: Record<string, unknown>; delete?: true }) {
+  private queue(type: Entity, id: string, change: { set?: Record<string, unknown>; delete?: true; restore?: true }) {
     const list = this.st.pending;
     const i = list.findIndex(o => o.type === type && o.id === id);
     const server = (type === 'project' ? this.st.projects : this.st.items)[id];
@@ -226,9 +247,15 @@ export class ProjectStore {
     }
     if (i >= 0) {
       const op = list[i];
-      if (op.delete) return;
-      list[i] = { ...op, at, set: { ...op.set, ...change.set }, rev: this.revSeq++ };
-    } else list.push({ type, id, base: server?.version ?? 0, at, set: { ...change.set }, rev: this.revSeq++ });
+      if (op.delete && !change.restore) return;
+      // Löschen rückgängig: statt des (noch nicht gesendeten) Löschens die Zeile wiederherstellen
+      if (op.delete) list[i] = { type, id, base: op.base, at, set: { ...change.set }, restore: true, rev: this.revSeq++ };
+      else list[i] = { ...op, at, set: { ...op.set, ...change.set }, rev: this.revSeq++ };
+    } else {
+      const op: PendingOp = { type, id, base: server?.version ?? 0, at, set: { ...change.set }, rev: this.revSeq++ };
+      if (change.restore) op.restore = true;
+      list.push(op);
+    }
   }
 
   private edited() {
@@ -242,6 +269,10 @@ export class ProjectStore {
   }
 
   createProject(p: Partial<Project> & { name: string }): string {
+    return this.track(() => this.createProjectRaw(p));
+  }
+
+  private createProjectRaw(p: Partial<Project> & { name: string }): string {
     const id = p.id ?? this.newId();
     const sort = p.sort ?? Math.max(0, ...this.view().projects.map(x => x.sort)) + 1;
     this.queue('project', id, { set: writableOf('project', newProject(id, { ...p, sort }) as unknown as Record<string, unknown>) });
@@ -250,6 +281,10 @@ export class ProjectStore {
   }
 
   updateProject(id: string, patch: Partial<Project>) {
+    return this.track(() => this.updateProjectRaw(id, patch));
+  }
+
+  private updateProjectRaw(id: string, patch: Partial<Project>) {
     const set = writableOf('project', patch as Record<string, unknown>);
     if (!Object.keys(set).length) return;
     this.queue('project', id, { set });
@@ -257,6 +292,10 @@ export class ProjectStore {
   }
 
   deleteProject(id: string) {
+    return this.track(() => this.deleteProjectRaw(id));
+  }
+
+  private deleteProjectRaw(id: string) {
     // Ausstehende Änderungen an seinen Aufgaben sind hinfällig (der Server löscht sie mit)
     const items = new Set(this.view().items.filter(i => i.projectId === id).map(i => i.id));
     this.st.pending = this.st.pending.filter(o => !(o.type === 'item' && items.has(o.id)));
@@ -265,6 +304,10 @@ export class ProjectStore {
   }
 
   createItem(p: Partial<Item> & { projectId: string; title: string }): string {
+    return this.track(() => this.createItemRaw(p));
+  }
+
+  private createItemRaw(p: Partial<Item> & { projectId: string; title: string }): string {
     const id = p.id ?? this.newId();
     const proj = this.view().projects.find(x => x.id === p.projectId);
     const status = p.status ?? (proj ? defaultColumn(proj.columns) : 'todo');
@@ -276,6 +319,10 @@ export class ProjectStore {
   }
 
   updateItem(id: string, patch: Partial<Item>) {
+    return this.track(() => this.updateItemRaw(id, patch));
+  }
+
+  private updateItemRaw(id: string, patch: Partial<Item>) {
     const set = writableOf('item', patch as Record<string, unknown>);
     if (!Object.keys(set).length) return;
     const { items, projects } = this.view();
@@ -296,9 +343,82 @@ export class ProjectStore {
   }
 
   deleteItem(id: string) {
+    return this.track(() => this.deleteItemRaw(id));
+  }
+
+  private deleteItemRaw(id: string) {
     const subs = new Set(this.view().items.filter(i => i.parentId === id).map(i => i.id));
     this.st.pending = this.st.pending.filter(o => !(o.type === 'item' && subs.has(o.id)));
     this.queue('item', id, { delete: true });
+    this.edited();
+  }
+
+  // ------------------------------------------------------------------ Rückgängig
+
+  private writableView() {
+    const { projects, items } = this.view();
+    const m = new Map<string, Record<string, unknown>>();
+    for (const p of projects) m.set(`project:${p.id}`, writableOf('project', p as unknown as Record<string, unknown>));
+    for (const i of items) m.set(`item:${i.id}`, writableOf('item', i as unknown as Record<string, unknown>));
+    return m;
+  }
+
+  /** Führt eine Nutzeränderung aus und meldet ihren Rückgängig-Schritt (Stand der geänderten Zeilen vorher). */
+  private track<T>(fn: () => T): T {
+    if (this.tracking || !this.onUndoable) return fn();
+    this.tracking = true;
+    let before: Map<string, Record<string, unknown>>;
+    let r: T;
+    try {
+      before = this.writableView();
+      r = fn();
+    } finally { this.tracking = false; }
+    const after = this.writableView();
+    const rows: ProjectUndo['rows'] = [];
+    const keys: string[] = [];
+    for (const k of new Set([...before.keys(), ...after.keys()])) {
+      const a = before.get(k), b = after.get(k);
+      if (a && b) {
+        const fields = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(f => !sameJson(a[f], b[f]));
+        if (!fields.length) continue;
+        keys.push(`${k}:${fields.sort().join(',')}`);
+      } else keys.push(`${k}:${a ? 'delete' : 'create'}`);
+      const [type, id] = k.split(/:(.*)/s) as [Entity, string];
+      rows.push({ type, id, before: a ?? null });
+    }
+    if (rows.length) this.onUndoable!({ rows, key: keys.sort().join('|'), at: this.now() });
+    return r;
+  }
+
+  /**
+   * Macht einen Rückgängig-Schritt rückgängig – als normale Änderungen in der Warteschlange (Server wie gewohnt):
+   * neu angelegte Zeilen werden gelöscht, gelöschte wiederhergestellt (`restore`, gleiche ID; erst Projekte, dann
+   * Aufgaben, dann Unteraufgaben), geänderte Felder auf den alten Wert gesetzt. Wird selbst nicht gemeldet.
+   */
+  undo(u: ProjectUndo) {
+    const cur = this.writableView();
+    const rank = (r: ProjectUndo['rows'][number]) => (r.type === 'project' ? 0 : r.before?.parentId ? 2 : 1);
+    // Wiederherstellen und Ändern: Eltern zuerst
+    for (const r of [...u.rows].filter(x => x.before).sort((a, b) => rank(a) - rank(b))) {
+      const now = cur.get(`${r.type}:${r.id}`);
+      const before = r.before!;
+      if (!now) { this.queue(r.type, r.id, { set: { ...before }, restore: true }); continue; }
+      const set: Record<string, unknown> = {};
+      for (const f of new Set([...Object.keys(before), ...Object.keys(now)])) if (!sameJson(before[f], now[f])) set[f] = before[f] ?? null;
+      if (Object.keys(set).length) this.queue(r.type, r.id, { set });
+    }
+    // Neu Angelegtes löschen: Kinder zuerst (gelöschte Projekte nehmen ihre Aufgaben ohnehin mit)
+    const gone = u.rows.filter(x => !x.before && cur.has(`${x.type}:${x.id}`));
+    for (const r of gone.filter(x => x.type === 'item')) {
+      const subs = new Set(this.view().items.filter(i => i.parentId === r.id).map(i => i.id));
+      this.st.pending = this.st.pending.filter(o => !(o.type === 'item' && subs.has(o.id)));
+      this.queue('item', r.id, { delete: true });
+    }
+    for (const r of gone.filter(x => x.type === 'project')) {
+      const items = new Set(this.view().items.filter(i => i.projectId === r.id).map(i => i.id));
+      this.st.pending = this.st.pending.filter(o => !(o.type === 'item' && items.has(o.id)));
+      this.queue('project', r.id, { delete: true });
+    }
     this.edited();
   }
 
@@ -422,7 +542,8 @@ export class ProjectStore {
         chunk.push({ ...op });
         bytes += size;
       }
-      const ops = chunk.map(o => (o.delete ? { type: o.type, id: o.id, base: o.base, at: o.at, delete: true } : { type: o.type, id: o.id, base: o.base, at: o.at, set: o.set }));
+      const ops = chunk.map(o => (o.delete ? { type: o.type, id: o.id, base: o.base, at: o.at, delete: true }
+        : { type: o.type, id: o.id, base: o.base, at: o.at, set: o.set, ...(o.restore ? { restore: true } : {}) }));
       let res: { seq: number; results: BatchResult[] };
       for (const o of chunk) this.inflight.add(`${o.type}:${o.id}`);
       try {
@@ -476,7 +597,8 @@ export class ProjectStore {
       }
       // Grabsteine: ausstehende Änderungen an gelöschten Zeilen verwerfen
       const gone = new Set([...(page.projects ?? []), ...(page.items ?? [])].filter(r => r.deleted).map(r => String(r.id)));
-      if (gone.size) this.st.pending = this.st.pending.filter(o => !gone.has(o.id));
+      // (außer Wiederherstellungen: die gelten gerade dem Grabstein)
+      if (gone.size) this.st.pending = this.st.pending.filter(o => o.restore || !gone.has(o.id));
       since = typeof page.next === 'number' ? page.next : since;
       if (!page.more) break;
     }

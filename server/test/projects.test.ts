@@ -290,6 +290,43 @@ describe('Löschen und Delta', () => {
     expect((await t.item('late')).ok).toBe(false);
   });
 
+  it('restore (Rückgängig in der App): Grabstein wird wieder zur Zeile, gleiche ID; Projekt samt Aufgaben', async () => {
+    const t = await setup();
+    await t.project();
+    await t.item('a', { estimate: 60 });
+    await t.item('b', { parentId: 'a' });
+    await t.batch([{ type: 'item', id: 'a', base: 0, delete: true }]);
+    const s1 = (await t.changes()).body.next;
+    const r = await t.batch([
+      { type: 'item', id: 'a', base: 0, restore: true, set: { projectId: 'p1', title: 'a', estimate: 60, status: 'todo' } },
+      { type: 'item', id: 'b', base: 0, restore: true, set: { projectId: 'p1', title: 'b', parentId: 'a', status: 'todo' } },
+    ]);
+    expect(r.body.results.map(x => x.ok)).toEqual([true, true]);
+    expect(r.body.results[0].row).toMatchObject({ id: 'a', deleted: false, estimate: 60, title: 'a' });
+    const d = (await t.changes(s1)).body;
+    expect(d.items.map(i => [i.id, i.deleted]).sort()).toEqual([['a', false], ['b', false]]);
+    expect((await t.changes()).body.items.map(i => i.id).sort()).toEqual(['a', 'b']);
+    // restore auf einer nicht gelöschten Zeile = normales set; auf unbekannter = neu
+    const n = await t.batch([
+      { type: 'item', id: 'a', base: r.body.results[0].row!.version, restore: true, set: { projectId: 'p1', title: 'a2' } },
+      { type: 'item', id: 'z', base: 0, restore: true, set: { projectId: 'p1', title: 'z' } },
+    ]);
+    expect(n.body.results.map(x => [x.ok, x.row?.title])).toEqual([[true, 'a2'], [true, 'z']]);
+    // Projekt löschen und wiederherstellen (Projekt zuerst, dann Aufgaben)
+    await t.batch([{ type: 'project', id: 'p1', base: 0, delete: true }]);
+    const back = await t.batch([
+      { type: 'project', id: 'p1', base: 0, restore: true, set: { name: 'Projekt' } },
+      { type: 'item', id: 'a', base: 0, restore: true, set: { projectId: 'p1', title: 'a2' } },
+    ]);
+    expect(back.body.results.map(x => x.ok)).toEqual([true, true]);
+    const full = (await t.changes()).body;
+    expect(full.projects.map(p => p.id)).toEqual(['p1']);
+    expect(full.items.map(i => i.id)).toEqual(['a']);
+    // Prüfung der Struktur
+    const bad = await t.j<{ error: string }>('POST', '/api/projects/batch', { token: t.token, origin: ORIGIN, body: { ops: [{ type: 'item', id: 'a', base: 0, delete: true, restore: true }] } });
+    expect(bad.status).toBe(400);
+  });
+
   it('Seiten: more/next, jede Zeile genau einmal', async () => {
     const t = await setup();
     await t.project();

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { goalSig, replan } from './scheduler';
 import { emptyData } from './store';
 import { Block, Data, Goal } from './types';
-import { addDays, Now, weekdayOf } from './time';
+import { Now, weekdayOf } from './time';
 
 // Woche ab Montag, 30.11.2026; geplant wird Montag früh
 const WS = '2026-11-30';

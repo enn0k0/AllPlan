@@ -570,6 +570,10 @@ Standard 500):
 - `set`: **nur die geänderten Felder** (jedes Feld wird geprüft, unbekannte/serverseitige Felder → `400`).
 - `delete: true` statt `set`: Grabstein. Projekt löschen löscht alle Aufgaben mit; Aufgabe löschen löscht ihre
   Unteraufgaben mit. Erneutes Löschen ist ok.
+- `restore: true` (mit `set`, alle Felder): **Löschen rückgängig** – ein Grabstein wird wieder zur Zeile (gleiche ID,
+  im Protokoll als `create`); ist die Zeile nicht gelöscht bzw. unbekannt, wirkt die Operation wie ein normales `set`.
+  Ein gelöschtes Projekt kommt ohne seine Aufgaben zurück; die App schickt sie im selben Batch danach mit `restore`
+  (Projekt → Hauptaufgaben → Unteraufgaben). Ohne `restore` wird `set` auf einer gelöschten Zeile abgelehnt.
 - Operationen werden der Reihe nach angewendet (Projekt anlegen und im selben Batch Aufgaben darin anlegen geht)
   und gemeinsam in **einer** Transaktion gespeichert.
 
@@ -613,7 +617,10 @@ Für die Sortierung reicht ein Zahlenwert zwischen den Nachbarn (z. B. Mittelwer
 ```
 
 `source`: `app` | `claude` | `shortcut`; `actor`: ID des Tokens (bei Claude/Kurzbefehl). `diff.op`: `create`,
-`update`, `delete`; `fields`: `[alt, neu]` (lange Texte gekürzt). Rückgängig = Batch mit den alten Werten.
+`update`, `delete`; `fields`: `[alt, neu]` (lange Texte gekürzt). Rückgängig = Batch mit den alten Werten (gelöschte
+Zeilen mit `restore`). Die App macht es so über ihren gemeinsamen Rückgängig-Verlauf (`src/undo.ts`,
+`ProjectStore.undo` in `src/projects/store.ts`): jede Nutzeränderung merkt sich den Stand der geänderten Zeilen
+vorher.
 
 ### Projektaufgaben im Planer (`data.projectTasks`, Blöcke mit `source.type: "project"`)
 

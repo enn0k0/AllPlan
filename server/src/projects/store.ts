@@ -39,6 +39,11 @@ export interface Op {
   at?: number;
   set?: Record<string, unknown>;
   delete?: boolean;
+  /**
+   * Gelöschte Zeile wiederherstellen (Rückgängig in der App): mit `set` (alle Felder) wird ein Grabstein wieder zur
+   * Zeile (gleiche ID); ist die Zeile nicht gelöscht bzw. unbekannt, wirkt die Operation wie ein normales `set`.
+   */
+  restore?: boolean;
   /** nur intern */
   server?: ServerPatch;
 }
@@ -191,6 +196,14 @@ function mergeInto(rec: Rec, set: Record<string, unknown>, base: number, at: num
 
 const fail = (msg: string): never => { throw new OpError(msg); };
 
+/** Grabstein wieder zur Zeile machen (siehe Op.restore): alle Felder kommen danach aus `set`. */
+function revive(cur: Rec, at: number): Rec {
+  const rec = structuredClone(cur);
+  rec.deleted = false;
+  rec.meta.deleted = [PENDING, at];
+  return rec;
+}
+
 const sameList = (a: string | null | undefined, b: string | null | undefined) =>
   (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
 
@@ -221,6 +234,12 @@ async function applyProject(tx: Tx, op: Op, at: number): Promise<void> {
     rec = newRec('project', op.id, tx.ctx.now);
     for (const fd of FIELDS.project) rec.meta[fd.key] = [PENDING, at];
     changed = mergeInto(rec, set, op.base, at, true);
+  } else if (cur!.deleted && op.restore) {
+    if (typeof set.name !== 'string') fail('name fehlt.');
+    const active = [...tx.projects.values()].filter(p => !p.deleted).length;
+    if (active >= LIMITS.projects) fail(`Höchstens ${LIMITS.projects} Projekte.`);
+    rec = revive(cur!, at);
+    changed = mergeInto(rec, set, op.base, at, true);
   } else {
     if (cur!.deleted) fail('Projekt wurde gelöscht.');
     rec = structuredClone(cur!);
@@ -229,10 +248,11 @@ async function applyProject(tx: Tx, op: Op, at: number): Promise<void> {
   if (rec.remindersList && [...tx.projects.values()].some(p => p.id !== rec.id && !p.deleted && sameList(p.remindersList as string, rec.remindersList as string))) {
     fail('Diese Erinnerungsliste ist schon mit einem anderen Projekt verknüpft.');
   }
-  if (!isNew && !Object.keys(changed).length) return;
-  tx.put('project', rec, isNew ? 'create' : 'update', changed);
+  const created = isNew || !!cur!.deleted;
+  if (!created && !Object.keys(changed).length) return;
+  tx.put('project', rec, created ? 'create' : 'update', changed);
   // Entfernte Spalten: Aufgaben dort in die Standardspalte
-  if (!isNew && changed.columns) {
+  if (!created && changed.columns) {
     const cols = rec.columns as Column[];
     const ids = new Set(cols.map(c => c.id));
     for (const it of await tx.projectItems(rec.id)) {
@@ -270,11 +290,17 @@ async function applyItem(tx: Tx, op: Op, at: number): Promise<void> {
     rec = newRec('item', op.id, tx.ctx.now);
     for (const fd of FIELDS.item) rec.meta[fd.key] = [PENDING, at];
     changed = mergeInto(rec, set, op.base, at, true);
+  } else if (cur!.deleted && op.restore) {
+    if (typeof set.projectId !== 'string') fail('projectId fehlt.');
+    if (typeof set.title !== 'string') fail('title fehlt.');
+    rec = revive(cur!, at);
+    changed = mergeInto(rec, set, op.base, at, true);
   } else {
     if (cur!.deleted) fail('Aufgabe wurde gelöscht.');
     rec = structuredClone(cur!);
     changed = mergeInto(rec, set, op.base, at, false);
   }
+  const created = isNew || !!cur!.deleted;
   // Serverseitige Felder (Erinnerungen)
   const srv = op.server ?? {};
   let serverChanged = false;
@@ -284,13 +310,13 @@ async function applyItem(tx: Tx, op: Op, at: number): Promise<void> {
     (rec as Record<string, unknown>)[k] = srv[k] ?? null;
     serverChanged = true;
   }
-  if (!isNew && !Object.keys(changed).length && !serverChanged) return;
+  if (!created && !Object.keys(changed).length && !serverChanged) return;
 
   // ---- Prüfen
   const project = tx.projects.get(rec.projectId as string);
   if (!project || project.deleted) fail('Projekt nicht gefunden.');
   const cols = project!.columns as Column[];
-  const moved = isNew || 'projectId' in changed;
+  const moved = created || 'projectId' in changed;
   if (moved && (await tx.projectItems(project!.id)).filter(i => i.id !== rec.id).length >= LIMITS.itemsPerProject) {
     fail(`Höchstens ${LIMITS.itemsPerProject} Aufgaben je Projekt.`);
   }
@@ -300,7 +326,7 @@ async function applyItem(tx: Tx, op: Op, at: number): Promise<void> {
       const old = rec.status;
       rec.status = defaultColumn(cols);
       rec.meta.status = [PENDING, at];
-      if (!isNew) changed.status = [old, rec.status];
+      if (!created) changed.status = [old, rec.status];
     } else fail(`Unbekannte Spalte: ${String(rec.status)}`);
   }
   if (rec.parentId && (moved || 'parentId' in changed)) {
@@ -309,19 +335,19 @@ async function applyItem(tx: Tx, op: Op, at: number): Promise<void> {
     if (!parent || parent.deleted) fail('Übergeordnete Aufgabe nicht gefunden.');
     if (parent!.parentId) fail('Unteraufgaben können keine eigenen Unteraufgaben haben (nur eine Ebene).');
     if (parent!.projectId !== rec.projectId) fail('Unteraufgabe und übergeordnete Aufgabe müssen im selben Projekt sein.');
-    if (!isNew && (await tx.projectItems(cur!.projectId as string)).some(i => i.parentId === rec.id)) {
+    if (!created && (await tx.projectItems(cur!.projectId as string)).some(i => i.parentId === rec.id)) {
       fail('Eine Aufgabe mit Unteraufgaben kann nicht selbst Unteraufgabe werden.');
     }
   }
   if (rec.due === null && rec.dueTime !== null) {
-    if (!isNew) changed.dueTime = [rec.dueTime, null];
+    if (!created) changed.dueTime = [rec.dueTime, null];
     rec.dueTime = null;
     rec.meta.dueTime = [PENDING, at];
   }
-  tx.put('item', rec, isNew ? 'create' : 'update', changed);
+  tx.put('item', rec, created ? 'create' : 'update', changed);
 
   // ---- Unteraufgaben ziehen beim Projektwechsel mit
-  if (!isNew && 'projectId' in changed) {
+  if (!created && 'projectId' in changed) {
     const oldProject = changed.projectId[0] as string;
     for (const child of (await tx.projectItems(oldProject)).filter(i => i.parentId === rec.id)) {
       const c = structuredClone(child);
@@ -471,7 +497,7 @@ export function parseOps(input: unknown): Op[] {
     try {
       if (!o || typeof o !== 'object' || Array.isArray(o)) throw new ValidationError('Operation muss ein Objekt sein.');
       const r = o as Record<string, unknown>;
-      const allowed = ['type', 'id', 'base', 'at', 'set', 'delete'];
+      const allowed = ['type', 'id', 'base', 'at', 'set', 'delete', 'restore'];
       const extra = Object.keys(r).find(k => !allowed.includes(k));
       if (extra) throw new ValidationError(`Unbekanntes Feld ${extra.slice(0, 40)}.`);
       if (r.type !== 'project' && r.type !== 'item') throw new ValidationError("type muss 'project' oder 'item' sein.");
@@ -481,11 +507,14 @@ export function parseOps(input: unknown): Op[] {
       if (r.at !== undefined && (typeof r.at !== 'number' || !Number.isFinite(r.at))) throw new ValidationError('at muss ein Zeitpunkt in ms sein.');
       if (r.delete !== undefined && r.delete !== true) throw new ValidationError('delete muss true sein.');
       if (r.delete && r.set !== undefined) throw new ValidationError('delete und set schließen sich aus.');
+      if (r.restore !== undefined && r.restore !== true) throw new ValidationError('restore muss true sein.');
+      if (r.restore && r.delete) throw new ValidationError('delete und restore schließen sich aus.');
       if (!r.delete && r.set === undefined) throw new ValidationError('set fehlt.');
       const op: Op = { type: r.type, id: r.id, base };
       if (typeof r.at === 'number') op.at = r.at;
       if (r.delete) op.delete = true;
       else op.set = validateSet(r.type, r.set);
+      if (r.restore) op.restore = true;
       return op;
     } catch (e) {
       if (e instanceof ValidationError) throw new ValidationError(`ops[${i}]: ${e.message}`);
