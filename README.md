@@ -91,9 +91,16 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 - Blöcke **abhaken**, **verschieben** (Assistent sucht neuen Platz) oder **fixieren**.
 - **Bedienung:** Das **Listen-Symbol** oben rechts öffnet **„Verwalten“** mit den Reitern „Assistent“, „Ziele“,
   „Aufgaben“, „Termine“, „Orte“ und „Urlaub“; das **Zahnrad** öffnet die **„Einstellungen“** (u. a. „Konto & Sync“).
-- **Erinnerungen** im Browser (solange der Tab offen ist), über Apple Kalender als iPhone-Mitteilung oder als
-  **Push-Mitteilung** vom eigenen Server – auch bei geschlossener App: Erinnerungen, verpasste Blöcke,
-  Morgen-Briefing, Wochenbilanz (Teil E).
+- **Erinnerungen** kommen automatisch auf dem passenden Weg: Ist der Apple-Abgleich eingeschaltet, über Apple
+  Kalender als iPhone-Mitteilung; sonst als **Push-Mitteilung** vom eigenen Server (auch bei geschlossener App) bzw. im
+  Browser, solange der Tab offen ist. Dazu per Push: verpasste Blöcke, Morgen-Briefing, Wochenbilanz (Teil E).
+- **Einfache Ansicht:** Jedes Formular (Ziel, Aufgabe, Termin, Ort, „＋“) und jeder Einstellungs-Abschnitt zeigt nur
+  das Wichtigste. Selten Gebrauchtes – z. B. Frühestens/Spätestens, Maximalblock, Max. Blöcke pro Tag, „nie an
+  aufeinanderfolgenden Tagen“, Orte, Apple-Kalender, Anfahrt/Rückweg, Notiz, Link, Erinnerungen, Adresse – steht
+  ganz unten unter **„Erweitert“** (zum Aufklappen; eingeklappt zeigt die Zeile, was darin gesetzt ist). Ob
+  „Erweitert“ offen ist, merkt sich der Browser je Formular.
+- **Darstellung:** Hell, Dunkel oder Automatisch und eine **Akzentfarbe** (Farbpunkt antippen → eigene Farbe wählen).
+  „Apple-Termine hervorheben“ zeigt Termine aus Apple Kalender gestrichelt mit 🍎.
 - Daten liegen lokal im Browser; Backup per JSON-Export/-Import (Zahnrad → „Backup exportieren“).
 - Optional: **Sync** zwischen Geräten und **Apple Kalender** in beide Richtungen (eigener Server, siehe Teil B/C).
 - **Projekte** ([unten](#de-projekte)) als Board, Liste oder Galerie – Aufgaben mit Dauer plant der Assistent
@@ -107,8 +114,8 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 <a id="de-orte"></a>
 
 ## Orte & Zeitfenster
-- **Orte** (Verwalten → „Orte“): Name, Farbe, optional Adresse – z. B. „Uni“, „Coworking“, „Zuhause“. An Zielen,
-  Aufgaben und Terminen wählst du den Ort unter „Details“ per Chip (freier Text geht weiterhin). Nach Apple Kalender
+- **Orte** (Verwalten → „Orte“): Name, Farbe, optional Adresse (unter „Erweitert“) – z. B. „Uni“, „Coworking“, „Zuhause“. An Zielen,
+  Aufgaben und Terminen wählst du den Ort unter „Erweitert“ per Chip (freier Text geht weiterhin). Nach Apple Kalender
   geht die Adresse des Orts (sonst sein Name). Bisherige Ortstexte werden beim ersten Start automatisch zu Orten
   zusammengefasst (gleiche Schreibweise ohne Groß-/Kleinschreibung und Leerzeichen).
 - **Zeitfenster an einem Ort**: fest (wöchentlich, z. B. Coworking Di + Do 9–17) unter „Termine“ → Art
@@ -124,7 +131,8 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 - **Hinweise** im Assistenten: freie Zeit in den Fenstern heute und diese Woche, „außerhalb des bevorzugten Orts
   geplant“ und „kein passendes Zeitfenster mehr“.
 - **Apple Kalender:** Zeitfenster selbst werden nur übertragen, wenn du es einschaltest (Zahnrad → Apple Kalender →
-  „Zeitfenster an Orten auch nach Apple übertragen“, je Ort änderbar); dann als „frei“, sie blockieren dort nichts.
+  „Erweitert“ → „Zeitfenster an Orten auch nach Apple übertragen“, gilt für alle Orte); dann als „frei“, sie blockieren
+  dort nichts.
 
 [↑ nach oben](#top)
 
@@ -458,9 +466,9 @@ noch (x von y)“.
   löschst du so einen Termin in Apple Kalender, stellt der nächste Abgleich die AllPlan-Fassung wieder her – feste
   Termine also bitte in AllPlan ändern. (Geplante **Blöcke** dagegen darfst du in Apple verschieben oder löschen;
   AllPlan übernimmt das.)
-- **Erinnerungen** an Blöcken kommen über Apple Kalender als normale iPhone-Mitteilungen – auch wenn AllPlan
-  geschlossen ist. (Stellst du in Teil E „Erinnerungen über: Push“ ein, trägt der Server keine Erinnerungen mehr in
-  Apple Kalender ein.)
+- **Erinnerungen** an Blöcken und Terminen kommen, solange der Abgleich eingeschaltet ist, automatisch über Apple
+  Kalender als normale iPhone-Mitteilungen – auch wenn AllPlan geschlossen ist – und nicht zusätzlich per Push.
+  Schaltest du den Abgleich aus, kommen sie per Push (Teil E).
 - Lässt sich der Kalender „AllPlan“ nicht anlegen, lege ihn in Apple Kalender selbst an (iCloud, Name genau `AllPlan`).
 - **Zugriff widerrufen:** auf account.apple.com beim app-spezifischen Passwort „AllPlan“ auf **Widerrufen**.
 
@@ -525,11 +533,12 @@ Wie in B9: Cloudflare → **Workers & Pages** → **allplan-api** → **Settings
    Mitteilungen gehen auf iOS/iPadOS nur so und erst ab Version 16.4. Auf dem Mac/PC reicht der Browser.
 2. Zahnrad (Einstellungen) → **Benachrichtigungen** → **„Auf diesem Gerät aktivieren“** und die Nachfrage des
    Systems erlauben. Mit **„Testnachricht senden“** prüfen.
-3. Einstellen: **„Erinnerungen über“** Push, Apple-Kalender oder beides (bei „Push“ trägt der Server keine
-   Erinnerungen mehr in Apple Kalender ein – keine doppelten Mitteilungen), verpasste Blöcke, Morgen-Briefing,
-   Wochenbilanz, Ruhezeit. Die Vorlaufzeit ist die **Standard-Erinnerung** (Einstellungen → Planung) bzw. die
-   Erinnerung am Eintrag. Diese Einstellungen gelten für alle Geräte.
-4. Jedes Gerät wird einzeln aktiviert; in der Geräteliste lässt sich jedes Gerät wieder **entfernen**.
+3. Einstellen: verpasste Blöcke, Morgen-Briefing, Wochenbilanz; unter „Erweitert“ die Ruhezeit. **Erinnerungen**
+   brauchen keine Einstellung: Ist der Apple-Abgleich eingerichtet und eingeschaltet, kommen sie über Apple Kalender
+   (keine doppelten Mitteilungen), sonst per Push. Die Vorlaufzeit ist die **Standard-Erinnerung** (Einstellungen →
+   Planung) bzw. die Erinnerung am Eintrag. Diese Einstellungen gelten für alle Geräte.
+4. Jedes Gerät wird einzeln aktiviert; in der Geräteliste (unter „Erweitert“) lässt sich jedes Gerät wieder
+   **entfernen**.
 
 Steht dort **„Server nicht eingerichtet“**, fehlen die Secrets aus E2. Werden die Schlüssel später ausgetauscht,
 müssen alle Geräte Mitteilungen neu aktivieren.
@@ -735,9 +744,16 @@ through the setup step by step – no terminal needed, everything happens in the
 - **Navigation:** the **list icon** at the top right opens **„Verwalten“** (Manage) with the tabs „Assistent“
   (Assistant), „Ziele“ (Goals), „Aufgaben“ (Tasks), „Termine“ (Appointments), „Orte“ (Places) and „Urlaub“ (Vacation); the **gear
   icon** opens **„Einstellungen“** (Settings), including „Konto & Sync“ (Account & sync).
-- **Reminders** in the browser (as long as the tab is open), via Apple Calendar as iPhone notifications, or as
-  **push notifications** from your own server – even when the app is closed: reminders, missed blocks, morning
-  briefing, weekly summary (Part E).
+- **Reminders** automatically take the right route: with Apple Calendar sync switched on, via Apple Calendar as
+  iPhone notifications; otherwise as **push notifications** from your own server (even when the app is closed) or in
+  the browser while the tab is open. Also via push: missed blocks, morning briefing, weekly summary (Part E).
+- **Simple view:** every form (goal, task, appointment, place, „＋“) and every settings section shows only the
+  essentials. Rarely used fields – e.g. earliest/latest, maximum block, max. blocks per day, “never on consecutive
+  days”, places, Apple calendar, travel time, note, link, reminders, address – are at the very bottom under
+  **„Erweitert“** (Advanced; collapsible, when collapsed the line shows what is set inside). The browser remembers per
+  form whether „Erweitert“ is open.
+- **Appearance:** light, dark or automatic and one **accent colour** (tap the colour dot → pick your own colour).
+  „Apple-Termine hervorheben“ (highlight Apple events) shows events from Apple Calendar dashed with 🍎.
 - Data is stored locally in the browser; backup via JSON export/import (gear icon → „Backup exportieren“).
 - Optional: **sync** between devices and two-way **Apple Calendar** integration (your own server, see Parts B/C).
 - **Projects** ([below](#en-projects)) as board, list or gallery – the assistant schedules tasks with a duration into
@@ -751,8 +767,8 @@ through the setup step by step – no terminal needed, everything happens in the
 <a id="en-places"></a>
 
 ## Places & time windows
-- **Places** (Manage → „Orte“): name, colour, optional address – e.g. “University”, “Coworking”, “Home”. On goals,
-  tasks and appointments you pick the place under „Details“ with a chip (free text still works). Apple Calendar
+- **Places** (Manage → „Orte“): name, colour, optional address (under „Erweitert“) – e.g. “University”, “Coworking”, “Home”. On goals,
+  tasks and appointments you pick the place under „Erweitert“ (Advanced) with a chip (free text still works). Apple Calendar
   receives the place's address (or its name). Existing location texts are merged into places automatically on first
   start (same text ignoring case and extra spaces).
 - **Time window at a place**: fixed (weekly, e.g. coworking Tue + Thu 9–17) under „Termine“ → type „Zeitfenster an
@@ -768,7 +784,8 @@ through the setup step by step – no terminal needed, everything happens in the
 - **Hints** in the assistant: free time left in windows today and this week, “planned outside the preferred place”
   and “no matching window left”.
 - **Apple Calendar:** the windows themselves are only transferred if you enable it (gear → Apple Kalender →
-  „Zeitfenster an Orten auch nach Apple übertragen“, can be overridden per place); they are then marked as free.
+  „Erweitert“ → „Zeitfenster an Orten auch nach Apple übertragen“, applies to all places); they are then marked as
+  free.
 
 [↑ back to top](#top)
 
@@ -1085,9 +1102,9 @@ The very first sync of large calendars may be spread over several runs; the app 
   delete such an appointment in Apple Calendar, the next sync restores the AllPlan version – so please change fixed
   appointments in AllPlan. (Scheduled **blocks**, on the other hand, may be moved or deleted in Apple; AllPlan picks
   that up.)
-- **Reminders** for blocks arrive via Apple Calendar as normal iPhone notifications – even when AllPlan is closed.
-  (If you set „Erinnerungen über: Push“ (reminders via push) in Part E, the server no longer writes reminders to
-  Apple Calendar.)
+- **Reminders** for blocks and appointments automatically arrive via Apple Calendar as normal iPhone notifications
+  while the sync is switched on – even when AllPlan is closed – and not additionally via push. If you switch the
+  sync off, they arrive via push (Part E).
 - If the “AllPlan” calendar cannot be created, create it yourself in Apple Calendar (iCloud, name exactly `AllPlan`).
 - **Revoke access:** on account.apple.com, click **Revoke** next to the app-specific password “AllPlan”.
 
@@ -1154,11 +1171,12 @@ As in B9: Cloudflare → **Workers & Pages** → **allplan-api** → **Settings*
    notifications only work this way and only from version 16.4. On a Mac/PC the browser is enough.
 2. Gear icon („Einstellungen“) → **„Benachrichtigungen“** (notifications) → **„Auf diesem Gerät aktivieren“**
    (enable on this device) and allow the system prompt. Check with **„Testnachricht senden“** (send test message).
-3. Choose **„Erinnerungen über“** (reminders via) Push, Apple-Kalender or beides (both) – with “Push” the server no
-   longer writes reminders to Apple Calendar, so you don't get duplicates – plus missed blocks, morning briefing,
-   weekly summary and quiet hours. The lead time is the **default reminder** (Settings → „Planung“) or the
-   entry's own reminder. These settings apply to all devices.
-4. Each device is enabled separately; any device can be **removed** („Entfernen“) from the device list.
+3. Choose missed blocks, morning briefing, weekly summary; quiet hours are under „Erweitert“ (Advanced).
+   **Reminders** need no setting: if Apple Calendar sync is set up and switched on they arrive via Apple Calendar (no
+   duplicates), otherwise via push. The lead time is the **default reminder** (Settings → „Planung“) or the entry's
+   own reminder. These settings apply to all devices.
+4. Each device is enabled separately; any device can be **removed** („Entfernen“) from the device list (under
+   „Erweitert“).
 
 If it says **„Server nicht eingerichtet“** (server not set up), the secrets from E2 are missing. If you replace the
 keys later, all devices have to enable notifications again.

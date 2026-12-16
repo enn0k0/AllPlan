@@ -3,6 +3,7 @@ import { migrate } from './store';
 import { AppleMode, AppleStatus, appleProgressText as progressText, appleSummaryText as summaryText, errorText, FirstChoice, SyncClient, SyncState } from './sync';
 import type { Data } from './types';
 import { safeHex } from './appleCalendars';
+import { Advanced } from './Advanced';
 import './account.css';
 
 export const PLANNER = 'planner';
@@ -43,6 +44,22 @@ export function usePlannerSync(data: Data, dataRef: MutableRefObject<Data>, setD
 }
 
 export const useSyncState = (client: SyncClient): SyncState => useSyncExternalStore(client.subscribe, client.getState);
+
+/**
+ * Apple-Abgleich eingerichtet und eingeschaltet? (bestimmt den Kanal der Erinnerungen, siehe reminderChannel in
+ * notify.ts). null = unbekannt (nicht angemeldet oder Status nicht ladbar). Wird nach jeder Synchronisierung neu geladen.
+ */
+export function useAppleActive(client: SyncClient): boolean | null {
+  const s = useSyncState(client);
+  const [active, setActive] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!s.loggedIn) { setActive(null); return; }
+    let live = true;
+    client.appleStatus().then(st => { if (live) setActive(!!(st.configured && st.enabled)); }, () => { if (live) setActive(null); });
+    return () => { live = false; };
+  }, [client, s.loggedIn, s.lastSync]);
+  return active;
+}
 
 const fmtTime = (t: number | string | null | undefined) => {
   if (!t) return '';
@@ -207,10 +224,6 @@ function AppleSection({ client, data, update }: { client: SyncClient; data?: Dat
           Mit Apple Kalender abgleichen
         </label>
         {st.enabled && <>
-          <div className="acc-mode" role="radiogroup" aria-label="Abgleich">
-            <label className="acc-check"><input type="radio" name="apple-mode" checked={st.mode !== 'manual'} onChange={() => void save({ mode: 'auto' })} />Automatisch (alle 15 min)</label>
-            <label className="acc-check"><input type="radio" name="apple-mode" checked={st.mode === 'manual'} onChange={() => void save({ mode: 'manual' })} />Nur auf Knopfdruck</label>
-          </div>
           <p className="field-label muted small">Diese Kalender als feste Termine lesen:</p>
           {cals.length ? (
             <ul className="acc-cals">
@@ -226,15 +239,21 @@ function AppleSection({ client, data, update }: { client: SyncClient; data?: Dat
               ))}
             </ul>
           ) : <p className="muted small">Die Kalenderliste erscheint nach dem ersten Abgleich.</p>}
-          {data && update && <>
-            <label className="acc-check">
-              <input type="checkbox" checked={!!data.settings.appleWindows}
-                onChange={e => { const on = e.target.checked; update(d => ({ ...d, settings: { ...d.settings, appleWindows: on } })); }} />
-              Zeitfenster an Orten auch nach Apple übertragen
-            </label>
-            <p className="muted small">Als „frei“ (blockiert in Apple nichts). Je Ort änderbar unter Verwalten → Orte. Blöcke in einem Zeitfenster
-              bekommen immer die Adresse des Orts.</p>
-          </>}
+          <Advanced form="settings-apple" summary={[st.mode === 'manual' && 'nur auf Knopfdruck', !!data?.settings.appleWindows && 'Zeitfenster nach Apple']}>
+            <div className="acc-mode" role="radiogroup" aria-label="Abgleich">
+              <label className="acc-check"><input type="radio" name="apple-mode" checked={st.mode !== 'manual'} onChange={() => void save({ mode: 'auto' })} />Automatisch (alle 15 min)</label>
+              <label className="acc-check"><input type="radio" name="apple-mode" checked={st.mode === 'manual'} onChange={() => void save({ mode: 'manual' })} />Nur auf Knopfdruck</label>
+            </div>
+            {data && update && <>
+              <label className="acc-check">
+                <input type="checkbox" checked={!!data.settings.appleWindows}
+                  onChange={e => { const on = e.target.checked; update(d => ({ ...d, settings: { ...d.settings, appleWindows: on } })); }} />
+                Zeitfenster an Orten auch nach Apple übertragen
+              </label>
+              <p className="muted small">Gilt für alle Orte. Als „frei“ (blockiert in Apple nichts). Blöcke in einem Zeitfenster bekommen immer
+                die Adresse des Orts.</p>
+            </>}
+          </Advanced>
           <div className="row">
             <button className="primary" disabled={busy || !st.configured} onClick={() => void syncApple()}>{busy ? 'Gleiche ab …' : 'Jetzt mit Apple abgleichen'}</button>
           </div>
@@ -247,8 +266,9 @@ function AppleSection({ client, data, update }: { client: SyncClient; data?: Dat
         {result && <p className={`acc-msg ${result.err ? 'err' : 'muted'}`}>{result.text}</p>}
       </>}
       <p className="muted small">
-        Deine geplanten Blöcke landen im Kalender „AllPlan“. Orte, Notizen und Erinnerungen werden mit übertragen –
-        Erinnerungen kommen dann als Mitteilung auf dem iPhone, auch wenn AllPlan geschlossen ist.
+        Deine geplanten Blöcke landen im Kalender „AllPlan“. Orte, Notizen und Erinnerungen werden mit übertragen.
+        Solange der Abgleich eingeschaltet ist, kommen Erinnerungen automatisch über Apple Kalender (als Mitteilung auf dem iPhone, auch wenn
+        AllPlan geschlossen ist) und nicht zusätzlich per Push.
       </p>
     </div>
   );

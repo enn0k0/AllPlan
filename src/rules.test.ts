@@ -134,27 +134,21 @@ describe('Fahrtzeiten', () => {
   });
 });
 
-describe('Verpasstes übertragen', () => {
-  it('addiert den Fehlbetrag der Vorwoche (höchstens 1× das Ziel)', () => {
+describe('Verpasstes übertragen (entfallen)', () => {
+  it('altes carryOver wird ignoriert: kein Fehlbetrag der Vorwoche', () => {
     const g = goal({ target: 3, carryOver: true });
     const d = data(g);
-    expect(effectiveTarget(d, g, WS)).toBe(3); // keine Blöcke in der Vorwoche
     d.blocks = [blk({ status: 'done' }), blk({ status: 'missed' })];
-    expect(effectiveTarget(d, g, WS)).toBe(5);
-    expect(effectiveTarget(d, { ...g, carryOver: false }, WS)).toBe(3);
-    d.blocks = [blk({ status: 'missed' })];
-    expect(effectiveTarget(d, g, WS)).toBe(6);
-    d.blocks = [blk({ status: 'missed', weekStart: '2026-11-16', date: '2026-11-16' })]; // nicht die direkte Vorwoche
     expect(effectiveTarget(d, g, WS)).toBe(3);
   });
 
-  it('planWeek und analyze nutzen das effektive Ziel', () => {
+  it('planWeek und analyze nutzen das Grundziel', () => {
     const g = goal({ kind: 'hours', target: 2, sessionMinutes: 60, carryOver: true });
     const d = data(g);
     d.blocks = [blk({ status: 'done', start: 600, end: 630 })];
-    expect(effectiveTarget(d, g, WS)).toBe(3.5);
+    expect(effectiveTarget(d, g, WS)).toBe(2);
     d.blocks = [...d.blocks, ...planWeek(d, WS, NOW)];
-    expect(goalBlocks(d.blocks).reduce((s, b) => s + b.end - b.start, 0)).toBe(210);
+    expect(goalBlocks(d.blocks).filter(b => b.weekStart === WS).reduce((s, b) => s + b.end - b.start, 0)).toBe(120);
     expect(analyze(d, WS, NOW).filter(i => i.level === 'warn')).toHaveLength(0);
   });
 });

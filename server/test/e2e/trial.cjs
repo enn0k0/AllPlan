@@ -99,6 +99,13 @@ const fake = async (method, p, body) => (await fetch(`${FAKE}${p}`, { method, bo
 
 const localData = page => page.evaluate(() => JSON.parse(localStorage.getItem('allplan:v1') || 'null'));
 const syncDocState = page => page.evaluate(() => JSON.parse(localStorage.getItem('allplan:sync:planner') || 'null'));
+/** Abschnitt „Erweitert“ eines Formulars öffnen (falls zu); `form` = data-form, z. B. 'goal', 'event', 'settings-apple'. */
+async function openAdvanced(scope, form) {
+  const d = scope.locator(`details.advanced[data-form="${form}"]`).first();
+  await d.waitFor({ timeout: 10000 });
+  if (!(await d.evaluate(e => e.open))) await d.locator('summary').first().click();
+}
+
 async function closeSheet(page) {
   if (await page.locator('.msheet').count()) {
     await page.locator('.msheet-head button[aria-label="Schließen"]').click();
@@ -504,6 +511,7 @@ async function openBlock(page, b) {
   await section('6) Apple: neuer Apple-Termin über einem geplanten Block', async () => {
     await tab(A, '⚙');
     await A.getByLabel('Mit Apple Kalender abgleichen').check();
+    await openAdvanced(A, 'settings-apple');
     await A.getByLabel('Nur auf Knopfdruck').check();
     await waitFor(async () => { const s = (await api('GET', '/api/apple/status', undefined, TOKEN)).json; return s.enabled && s.mode === 'manual'; }, 'Apple eingeschaltet');
     await A.getByRole('button', { name: 'Jetzt mit Apple abgleichen' }).click();

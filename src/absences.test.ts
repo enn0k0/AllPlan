@@ -102,20 +102,13 @@ describe('effectiveTarget mit Abwesenheit', () => {
     expect(analyze({ ...d, blocks: bs }, WS, NOW).filter(i => i.level === 'warn')).toHaveLength(0);
   });
 
-  it('Übertrag: Abwesenheitswoche ohne Blöcke zählt nicht als verpasst', () => {
+  it('kein Übertrag mehr (altes carryOver wird ignoriert), Abwesenheit kürzt weiter', () => {
     const g = goal({ target: 3, carryOver: true });
-    const d = data([g], [away(PREV, addDays(PREV, 6))]);
+    const d = data([g], [away(PREV, addDays(PREV, 2))]);
+    d.blocks = [{ id: 'p0', weekStart: PREV, date: addDays(PREV, 4), start: 600, end: 660, source: { type: 'goal' as const, id: 'g' }, status: 'done' as const }];
     expect(effectiveTarget(d, g, WS)).toBe(3);
-    // Teilweise abwesend in der Vorwoche (Mo–Mi): dort war das Ziel 2, erledigt 2 → kein Übertrag
-    d.absences = [away(PREV, addDays(PREV, 2))];
-    d.blocks = [0, 1].map(i => ({ id: `p${i}`, weekStart: PREV, date: addDays(PREV, 4 + i), start: 600, end: 660, source: { type: 'goal' as const, id: 'g' }, status: 'done' as const }));
-    expect(effectiveTarget(d, g, WS)).toBe(3);
-    // Nur 1 erledigt → Fehlbetrag 1 wird übertragen
-    d.blocks = d.blocks.slice(0, 1);
-    expect(effectiveTarget(d, g, WS)).toBe(4);
-    // Übertrag bleibt bei teilweiser Abwesenheit in dieser Woche bestehen
     d.absences.push(MO_MI);
-    expect(effectiveTarget(d, g, WS)).toBe(3); // 2 + 1
+    expect(effectiveTarget(d, g, WS)).toBe(2);
   });
 
   it('planWeek plant nur das gekürzte Ziel; analyze warnt nicht', () => {

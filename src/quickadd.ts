@@ -1,4 +1,4 @@
-import { paletteOf } from './theme';
+import { PALETTE } from './theme';
 import { Absence, Data, FixedEvent, Goal, Place, Task, TimeWindow, WINDOW_LABEL } from './types';
 import { normPlace } from './places';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, toISODate, uid, weekdayOf, WEEKDAYS } from './time';
@@ -369,6 +369,6 @@ function daysLabel(days: number[]) {
 export function applyQuick(d: Data, r: QuickResult, id: string = uid()): Data {
   if (r.kind === 'event') return { ...d, events: [...d.events, { ...r.item, id }] };
   if (r.kind === 'absence') return { ...d, absences: [...(d.absences ?? []), { ...r.item, id }] };
-  if (r.kind === 'goal') { const pal = paletteOf(d.settings); return { ...d, goals: [...d.goals, { ...r.item, id, color: pal[d.goals.length % pal.length] }] }; }
+  if (r.kind === 'goal') { const pal = PALETTE; return { ...d, goals: [...d.goals, { ...r.item, id, color: pal[d.goals.length % pal.length] }] }; }
   return { ...d, tasks: [...d.tasks, { ...r.item, id }] };
 }

@@ -137,16 +137,15 @@ describe('archiveOld', () => {
     expect(b.history[0].counted).toHaveLength(3);
   });
 
-  it('effektives Ziel bei Urlaub und Übertrag aus archivierter Vorwoche', () => {
+  it('effektives Ziel bei Urlaub (altes carryOver wird ignoriert)', () => {
     const vac: Absence = { id: 'v', title: 'Urlaub', from: old2, to: addDays(old2, 3) }; // Mo–Do weg → 3/7 · 3 ≈ 1
     const g = goal({ carryOver: true });
     const d = data({ goals: [g], absences: [vac], blocks: [...blocks(old1, 1), ...blocks(addDays(old2, 4), 1, 'done', { weekStart: old2 })] });
-    const target2 = effectiveTarget(d, g, old2); // 1 + Fehlbetrag 2 der Vorwoche (gedeckelt auf 3)
+    const target2 = effectiveTarget(d, g, old2); // 3/7 · 3 ≈ 1, kein Übertrag
     const a = archiveOld(d, today);
     expect(a.history[0].goals.g).toEqual({ done: 1, target: 3, minutes: 60 });
     expect(a.history[1].goals.g.target).toBe(target2);
-    expect(target2).toBe(3);
-    // Übertrag in die erste nicht archivierte Woche nutzt die Zusammenfassung
+    expect(target2).toBe(1);
     expect(effectiveTarget(a, g, cutoff)).toBe(effectiveTarget(d, g, cutoff));
   });
 

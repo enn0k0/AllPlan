@@ -1,15 +1,14 @@
-import type { ColorProfile, Data, Settings, ThemeMode } from './types';
+import type { Data, Settings, ThemeMode } from './types';
 
 /**
- * Erscheinungsbild (Hell/Dunkel/Automatisch) und Farbprofile.
+ * Erscheinungsbild: Hell/Dunkel/Automatisch und EINE Akzentfarbe. Beides liegt in data.settings (wird zwischen
+ * Geräten synchronisiert):
+ *   theme   'auto' | 'light' | 'dark'
+ *   accent  eigene Akzentfarbe „#RRGGBB“ (fehlt = DEFAULT_ACCENT)
  *
- * Ein Farbprofil besteht aus Akzentfarbe, Palette für Eintragsfarben (Farben, die neue Ziele angeboten bekommen) und
- * optional einer Tönung des Hintergrunds. Alles liegt in data.settings (wird zwischen Geräten synchronisiert):
- *   theme          'auto' | 'light' | 'dark'
- *   colorProfile   ID des aktiven Profils (eingebaut oder eigenes)
- *   accent         eigene Akzentfarbe, überschreibt die des (eingebauten) Profils
- *   customProfiles eigene Profile
- *   remapColors    gespeicherte Ziel-Farben aus einer Profil-Palette beim Anzeigen auf das aktive Profil abbilden
+ * Frühere Farbprofile (colorProfile, customProfiles, remapColors, Hintergrund-Tönung) entfallen: normalizeAppearance()
+ * übernimmt die Akzentfarbe des zuletzt aktiven Profils als `accent` und verwirft den Rest. Eintragsfarben bleiben,
+ * wie sie gespeichert sind; neue Einträge bekommen Farben aus PALETTE.
  *
  * Farben gelangen als CSS-Werte in die Seite – deshalb gilt überall nur „#RRGGBB“ (isHex), alles andere wird verworfen.
  */
@@ -22,116 +21,52 @@ export const hexOr = (x: unknown): string | undefined => (isHex(x) ? x.toLowerCa
 
 export const THEMES: [ThemeMode, string][] = [['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']];
 
+/** Standard-Akzentfarbe (weißer Text darauf erreicht WCAG AA). */
+export const DEFAULT_ACCENT = '#2870d4';
+
+/** Farben für neue Einträge (Ziele, Orte, Schnelleingabe): die bisherige Standardpalette + Umbra. */
+export const PALETTE: readonly string[] = ['#2f7de1', '#e0663a', '#2a9d6f', '#9b5de5', '#d4a017', '#d6457a', '#1a9bb0', '#8c6d4f'];
+
+/** Akzentfarben der früheren eingebauten Farbprofile (nur für die Migration). */
+export const LEGACY_PROFILE_ACCENTS: Readonly<Record<string, string>> = {
+  ozean: '#2870d4', wald: '#2e7d4f', sonne: '#c4472d', lavendel: '#7a4fd0', graphit: '#0e7c86',
+};
+
 /**
- * Eingebaute Profile. Jede Akzentfarbe trägt weißen Text mit mindestens 4,5:1 (WCAG AA, hell wie dunkel – die
- * Knöpfe haben in beiden Modi dieselbe Farbe). Als Textfarbe auf dem Hintergrund wird die Akzentfarbe je Modus
- * nachgeschärft (accentText). Die Paletten überschneiden sich nicht, damit das Abbilden per Index eindeutig ist.
+ * Akzentfarbe aus alten Einstellungen: eigene Akzentfarbe vor der des aktiven (eingebauten oder eigenen) Profils.
+ * undefined = Standard.
  */
-export const BUILTIN_PROFILES: readonly ColorProfile[] = [
-  {
-    id: 'ozean', name: 'Ozean', accent: '#2870d4',
-    // die bisherigen Farben (Reihenfolge unverändert) + Umbra
-    palette: ['#2f7de1', '#e0663a', '#2a9d6f', '#9b5de5', '#d4a017', '#d6457a', '#1a9bb0', '#8c6d4f'],
-  },
-  {
-    id: 'wald', name: 'Wald', accent: '#2e7d4f', tint: '#6f8f5e',
-    palette: ['#3f8f5a', '#7f9a35', '#c08a2e', '#8b5e3c', '#2f8a87', '#c0603e', '#5f7d9c', '#a78a5a'],
-  },
-  {
-    id: 'sonne', name: 'Sonnenuntergang', accent: '#c4472d', tint: '#e8956b',
-    palette: ['#e2604a', '#ef8a3c', '#d9a21b', '#c8416e', '#8e3b76', '#5d4397', '#2f6f8f', '#b46a4c'],
-  },
-  {
-    id: 'lavendel', name: 'Lavendel', accent: '#7a4fd0', tint: '#a48fe0',
-    palette: ['#8e6fd8', '#c176cc', '#e07aa5', '#6f93e0', '#45ad9f', '#df9c50', '#9a85a8', '#5c6bc0'],
-  },
-  {
-    id: 'graphit', name: 'Graphit', accent: '#0e7c86', tint: '#64748b',
-    palette: ['#0e8a95', '#5b6b84', '#8190a6', '#a6b0bf', '#77749a', '#66807a', '#8f7e6c', '#b07f45'],
-  },
-];
-export const DEFAULT_PROFILE = 'ozean';
-
-/** Vorschläge für die Akzentfarbe (Reihe unter dem Farbwähler). */
-export const ACCENT_SWATCHES = ['#2870d4', '#0e7c86', '#2e7d4f', '#c4472d', '#b5338a', '#7a4fd0', '#4f5bd5', '#475569'];
-
-const LIMIT = { profiles: 20, palette: 12, name: 40 };
-
-/** Eigene Profile absichern: nur gültige Farben, eindeutige IDs, begrenzte Anzahl und Länge. */
-export function cleanProfiles(raw: unknown): ColorProfile[] {
-  if (!Array.isArray(raw)) return [];
-  const out: ColorProfile[] = [];
-  const ids = new Set(BUILTIN_PROFILES.map(p => p.id));
-  for (const x of raw) {
-    if (out.length >= LIMIT.profiles) break;
-    if (!x || typeof x !== 'object') continue;
-    const p = x as Record<string, unknown>;
-    if (typeof p.id !== 'string' || !/^[\w-]{1,40}$/.test(p.id) || ids.has(p.id)) continue;
-    const accent = hexOr(p.accent);
-    if (!accent) continue;
-    const palette = Array.isArray(p.palette) ? [...new Set(p.palette.map(hexOr).filter((c): c is string => !!c))].slice(0, LIMIT.palette) : [];
-    const name = typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, LIMIT.name) : 'Eigenes Profil';
-    const tint = hexOr(p.tint);
-    ids.add(p.id);
-    out.push({ id: p.id, name, accent, palette: palette.length ? palette : [...BUILTIN_PROFILES[0].palette], ...(tint ? { tint } : {}) });
+function legacyAccent(s: Record<string, unknown>): string | undefined {
+  const own = hexOr(s.accent);
+  if (own) return own;
+  const id = s.colorProfile;
+  if (typeof id !== 'string') return undefined;
+  if (Array.isArray(s.customProfiles)) {
+    const p = s.customProfiles.find(x => !!x && typeof x === 'object' && (x as { id?: unknown }).id === id) as { accent?: unknown } | undefined;
+    if (p) return hexOr(p.accent);
   }
-  return out;
+  return LEGACY_PROFILE_ACCENTS[id];
 }
 
 /** Erscheinungsbild-Felder der Einstellungen normalisieren (für normalize() in store.ts). */
-export function normalizeAppearance(s: Record<string, unknown>): Pick<Settings, 'theme' | 'colorProfile' | 'accent' | 'customProfiles' | 'remapColors'> {
-  const customProfiles = cleanProfiles(s.customProfiles);
-  const known = (id: unknown) => typeof id === 'string' && [...BUILTIN_PROFILES, ...customProfiles].some(p => p.id === id);
+export function normalizeAppearance(s: Record<string, unknown>): Pick<Settings, 'theme' | 'accent'> {
+  const accent = legacyAccent(s);
   return {
     theme: THEMES.some(([k]) => k === s.theme) ? (s.theme as ThemeMode) : 'auto',
-    colorProfile: known(s.colorProfile) ? (s.colorProfile as string) : DEFAULT_PROFILE,
-    accent: hexOr(s.accent),
-    customProfiles,
-    remapColors: s.remapColors === true,
+    ...(accent && accent !== DEFAULT_ACCENT ? { accent } : {}),
   };
 }
 
-type Look = Partial<Pick<Settings, 'colorProfile' | 'customProfiles' | 'accent' | 'remapColors'>>;
+/** Felder früherer Farbprofile, die normalize() aus den Einstellungen entfernt. */
+export const LEGACY_APPEARANCE_KEYS = ['colorProfile', 'customProfiles', 'remapColors'] as const;
 
-export const allProfiles = (s: Look): ColorProfile[] => [...BUILTIN_PROFILES, ...(s.customProfiles ?? [])];
-export const isBuiltin = (id: string) => BUILTIN_PROFILES.some(p => p.id === id);
+type Look = Partial<Pick<Settings, 'accent'>>;
 
-/** Aktives Profil (unbekannte ID → Ozean). */
-export function activeProfile(s: Look): ColorProfile {
-  return allProfiles(s).find(p => p.id === s.colorProfile) ?? BUILTIN_PROFILES[0];
-}
+/** Wirksame Akzentfarbe. */
+export const accentOf = (s: Look): string => hexOr(s.accent) ?? DEFAULT_ACCENT;
 
-/** Wirksame Akzentfarbe: eigene Akzentfarbe vor der des Profils. */
-export const accentOf = (s: Look): string => hexOr(s.accent) ?? hexOr(activeProfile(s).accent) ?? BUILTIN_PROFILES[0].accent;
-
-/** Palette für neue Einträge (Ziele, Schnelleingabe). */
-export const paletteOf = (s: Look): string[] => {
-  const p = activeProfile(s).palette.filter(isHex);
-  return p.length ? p : [...BUILTIN_PROFILES[0].palette];
-};
-
-/**
- * Anzeigefarbe einer gespeicherten Ziel-Farbe. Mit „Eintragsfarben an Profil anpassen“ (remapColors) wird eine Farbe,
- * die in einer Profil-Palette an Stelle i steht, als Farbe i der aktiven Palette angezeigt. Gespeichert bleibt die
- * ursprüngliche Farbe – abschalten stellt alles wieder her; eigene Farben außerhalb jeder Palette bleiben, wie sie sind.
- */
-export function displayColor(s: Look | undefined, color: string): string {
-  if (!s?.remapColors || !isHex(color)) return color;
-  const active = paletteOf(s);
-  const c = color.toLowerCase();
-  if (active.includes(c)) return color;
-  for (const p of allProfiles(s)) {
-    const i = p.palette.indexOf(c);
-    if (i >= 0) return active[i % active.length];
-  }
-  return color;
-}
-
-/** Anzeigefarbe eines Ziels (undefined, wenn es das Ziel nicht gibt). */
-export const goalColor = (data: Pick<Data, 'goals' | 'settings'>, id: string): string | undefined => {
-  const c = data.goals.find(g => g.id === id)?.color;
-  return c ? displayColor(data.settings, c) : undefined;
-};
+/** Farbe eines Ziels (undefined, wenn es das Ziel nicht gibt). */
+export const goalColor = (data: Pick<Data, 'goals'>, id: string): string | undefined => data.goals.find(g => g.id === id)?.color;
 
 /* ---------- Farbrechnung ---------- */
 
@@ -172,31 +107,25 @@ export interface ThemeVars {
   header: string;
 }
 
-/** CSS-Variablen für Profil + Akzent im Hell- bzw. Dunkelmodus. Reine Funktion (getestet). */
+/** CSS-Variablen für die Akzentfarbe im Hell- bzw. Dunkelmodus. Reine Funktion (getestet). */
 export function themeVars(s: Look, dark: boolean): ThemeVars {
   const accent = accentOf(s);
-  const tint = hexOr(activeProfile(s).tint);
   const base = dark ? BASE.dark : BASE.light;
-  const bg = tint ? mix(base.bg, tint, dark ? 0.07 : 0.08) : base.bg;
-  const surface = tint ? mix(base.surface, tint, dark ? 0.06 : 0.025) : base.surface;
-  const line = tint ? mix(base.line, tint, dark ? 0.12 : 0.14) : base.line;
   // Text in Akzentfarbe steht auf Fläche und Hintergrund – gegen den ungünstigeren von beiden prüfen
-  const worst = dark ? (luminance(surface) > luminance(bg) ? surface : bg) : (luminance(surface) < luminance(bg) ? surface : bg);
-  const vars: Record<string, string> = {
-    '--accent': accent,
-    '--on-accent': onAccent(accent),
-    '--accent-text': accentText(accent, worst, dark),
+  const worst = dark ? (luminance(base.surface) > luminance(base.bg) ? base.surface : base.bg) : (luminance(base.surface) < luminance(base.bg) ? base.surface : base.bg);
+  return {
+    vars: { '--accent': accent, '--on-accent': onAccent(accent), '--accent-text': accentText(accent, worst, dark) },
+    header: base.surface,
   };
-  if (tint) Object.assign(vars, { '--bg': bg, '--surface': surface, '--line': line });
-  return { vars, header: surface };
 }
 
 /** Wirksamer Modus. */
 export const isDark = (theme: ThemeMode | undefined, systemDark: boolean) => (theme === 'dark' ? true : theme === 'light' ? false : systemDark);
 
+/** Gesetzte Variablen; --bg/--surface/--line stammen von früheren getönten Profilen und werden nur noch entfernt. */
 const VAR_NAMES = ['--accent', '--on-accent', '--accent-text', '--bg', '--surface', '--line'];
 
-/** Wendet Modus und Profil auf das Dokument an: data-theme an <html>, CSS-Variablen, <meta name="theme-color">. */
+/** Wendet Modus und Akzentfarbe auf das Dokument an: data-theme an <html>, CSS-Variablen, <meta name="theme-color">. */
 export function applyTheme(s: Look & Pick<Settings, 'theme'>, systemDark: boolean, doc: Document = document) {
   const root = doc.documentElement;
   const theme = s.theme ?? 'auto';

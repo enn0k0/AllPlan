@@ -6,10 +6,11 @@ import { ReactNode, useState } from 'react';
 import { CalendarExtras, Data, ID, Place, PlacePrefs } from './types';
 import { isWindow, placeLocation, removePlace, tidyPlace } from './places';
 import { minToHm, fmtDay, uid, WEEKDAYS } from './time';
-import { paletteOf } from './theme';
+import { PALETTE } from './theme';
 import { safeHex } from './appleCalendars';
 import { suggestLocations, SuggestIndex } from './suggest';
 import { SuggestField } from './Suggest';
+import { Advanced } from './Advanced';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -99,10 +100,8 @@ export function PlaceSelect({ places, value, onChange }: { places: Place[]; valu
 
 /* ---------------- Reiter „Orte“ ---------------- */
 
-const APPLE_LABEL: Record<'' | 'on' | 'off', string> = { '': 'wie Einstellung', on: 'immer übertragen', off: 'nie übertragen' };
-
 export function PlacesPanel({ data, update }: { data: Data; update: Update }) {
-  const palette = paletteOf(data.settings);
+  const palette = PALETTE;
   const places = data.places ?? [];
   const blank = (): Place => ({ id: uid(), name: '', color: palette[places.length % palette.length] });
   const [p, setP] = useState<Place>(blank);
@@ -112,7 +111,9 @@ export function PlacesPanel({ data, update }: { data: Data; update: Update }) {
   const save = () => {
     const name = tidyPlace(p.name);
     if (!name || dup) return;
-    const clean: Place = { ...p, name, address: p.address?.trim() || undefined, appleWindows: p.appleWindows || undefined };
+    // früheres „Zeitfenster nach Apple“ je Ort entfällt (es gilt nur die Einstellung beim Apple-Abgleich)
+    const { appleWindows: _old, ...rest } = p;
+    const clean: Place = { ...rest, name, address: p.address?.trim() || undefined };
     update(d => ({
       ...d,
       places: (d.places ?? []).some(x => x.id === clean.id) ? d.places.map(x => (x.id === clean.id ? clean : x)) : [...(d.places ?? []), clean],
@@ -141,19 +142,17 @@ export function PlacesPanel({ data, update }: { data: Data; update: Update }) {
         <h3>{editing ? 'Ort bearbeiten' : 'Neuer Ort'}</h3>
         <Field label="Name"><input value={p.name} onChange={e => set({ name: e.target.value })} placeholder="z. B. Coworking" /></Field>
         {dup && <p className="err">Diesen Ort gibt es schon.</p>}
-        <Field label="Adresse (optional)"><input value={p.address ?? ''} onChange={e => set({ address: e.target.value })} placeholder="z. B. Hauptstr. 1, Berlin" /></Field>
-        <p className="muted small">Die Adresse (sonst der Name) landet als Ort in Apple Kalender.</p>
         <Group label="Farbe">
           <div className="colors">{(c => [...(palette.includes(c) ? [] : [c]), ...palette])(p.color).map(c => (
             <button type="button" key={c} style={{ background: c }} className={c === p.color ? 'on' : ''}
               aria-label={`Farbe ${c}`} aria-pressed={c === p.color} onClick={() => set({ color: c })} />
           ))}</div>
         </Group>
-        <Field label="Zeitfenster nach Apple Kalender">
-          <select value={p.appleWindows ?? ''} onChange={e => set({ appleWindows: (e.target.value || undefined) as Place['appleWindows'] })}>
-            {(['', 'on', 'off'] as const).map(k => <option key={k} value={k}>{APPLE_LABEL[k]}{k === '' ? ` (${data.settings.appleWindows ? 'an' : 'aus'})` : ''}</option>)}
-          </select>
-        </Field>
+        <Advanced form="place" summary={[p.address?.trim()]}>
+          <Field label="Adresse (optional)"><input value={p.address ?? ''} onChange={e => set({ address: e.target.value })} placeholder="z. B. Hauptstr. 1, Berlin" /></Field>
+          <p className="muted small">Die Adresse (sonst der Name) landet als Ort in Apple Kalender. Ob Zeitfenster nach Apple übertragen werden,
+            stellst du für alle Orte in den Einstellungen unter „Apple Kalender“ → „Erweitert“ ein.</p>
+        </Advanced>
         {editing && (
           <>
             <h3>Zeitfenster ({windows.length})</h3>

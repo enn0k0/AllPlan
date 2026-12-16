@@ -45,8 +45,8 @@ export interface Place {
   name: string;
   color?: string;
   address?: string;
-  /** Zeitfenster dieses Orts nach Apple: 'on'/'off' überschreibt settings.appleWindows (Standard aus). */
-  appleWindows?: 'on' | 'off';
+  /** Veraltet (früher je Ort 'on'/'off'): wird ignoriert, es gilt nur settings.appleWindows. */
+  appleWindows?: unknown;
   [k: string]: unknown;
 }
 

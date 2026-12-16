@@ -3,6 +3,7 @@ import { createApp, Env } from '../src/index';
 import { createDb } from './helpers/fakeDb';
 import { sampleData } from './helpers/data';
 import { saveDoc } from '../src/doc';
+import { kvSet } from '../src/db';
 import type { Data } from '../src/types';
 import { b64urlDecode, b64urlEncode, decryptPayload, verifyVapidJwt } from '../src/push/crypto';
 import { buildCandidates, combine, encodeMessage, inQuietHours, inText, notifySettings, selectDue, weeklyText } from '../src/push/plan';
@@ -55,9 +56,12 @@ function data(over: Partial<Data> = {}, notify?: Record<string, unknown>): Data 
 
 describe('Push: Einstellungen und Auswahl', () => {
   it('liest settings.notify mit Standardwerten und prüft Werte', () => {
-    expect(notifySettings(undefined)).toEqual({ channel: 'apple', missed: true, briefing: false, briefingAt: 420, weekly: false });
-    expect(notifySettings({ notify: { channel: 'push', missed: false, briefing: true, briefingAt: 390, weekly: true, quietFrom: 1320, quietTo: 420 } }))
+    expect(notifySettings(undefined)).toEqual({ channel: 'push', missed: true, briefing: false, briefingAt: 420, weekly: false });
+    expect(notifySettings(undefined, true).channel).toBe('apple');
+    // früheres „Erinnerungen über“ (notify.channel) wird ignoriert: der Kanal folgt dem Apple-Abgleich
+    expect(notifySettings({ notify: { channel: 'apple', missed: false, briefing: true, briefingAt: 390, weekly: true, quietFrom: 1320, quietTo: 420 } }))
       .toEqual({ channel: 'push', missed: false, briefing: true, briefingAt: 390, weekly: true, quietFrom: 1320, quietTo: 420 });
+    expect(notifySettings({ notify: { channel: 'push' } }, true).channel).toBe('apple');
     expect(notifySettings({ notify: { channel: 'x', briefingAt: 5000, quietFrom: 60, quietTo: 60 } })).toEqual(notifySettings(undefined));
   });
 
@@ -70,10 +74,10 @@ describe('Push: Einstellungen und Auswahl', () => {
     expect(inQuietHours(notifySettings({}), 0)).toBe(false);
   });
 
-  it('Erinnerungen nur bei Kanal Push/beides; Alarme von Block, Quelle oder Standard', () => {
+  it('Erinnerungen per Push nur ohne aktiven Apple-Abgleich; Alarme von Block, Quelle oder Standard', () => {
     const now = berlin(8);
-    expect(buildCandidates(data(), TZ, now).filter(c => c.kind === 'reminder')).toEqual([]);
-    const c = buildCandidates(data({}, { channel: 'push' }), TZ, now).filter(c => c.kind === 'reminder' && c.date === '2026-12-11');
+    expect(buildCandidates(data(), TZ, now, true).filter(c => c.kind === 'reminder')).toEqual([]);
+    const c = buildCandidates(data(), TZ, now).filter(c => c.kind === 'reminder' && c.date === '2026-12-11');
     // b2 (Aufgabe, Standard 10 min), e1 (Termin, Standard 10 min), b1 (Ziel g1 mit alarms [10])
     expect(c.map(x => x.key)).toEqual(['r:b:b2:2026-12-11:540:10', 'r:e:e1:2026-12-11:780:10', 'r:b:b1:2026-12-11:1080:10']);
     expect(c[0].at).toBe(berlin(8, 50));
@@ -96,7 +100,7 @@ describe('Push: Einstellungen und Auswahl', () => {
   });
 
   it('wählt fällige Mitteilungen: Zeitfenster, schon gesendet, Ruhezeit, nächste Erinnerung je Eintrag', () => {
-    const d = data({}, { channel: 'both', briefing: true, briefingAt: 7 * 60 });
+    const d = data({}, { briefing: true, briefingAt: 7 * 60 });
     d.blocks[1].alarms = [60, 10];
     const now = berlin(8, 50);
     const cands = buildCandidates(d, TZ, now);
@@ -114,17 +118,17 @@ describe('Push: Einstellungen und Auswahl', () => {
   });
 
   it('verpasste Blöcke: nach dem Ende, wenn nicht erledigt; erledigte nicht', () => {
-    const d = data({}, { channel: 'apple' });
+    const d = data({});
     d.blocks[1].status = 'done';
     const now = berlin(19, 5);
-    const due = selectDue(buildCandidates(d, TZ, now), now, new Set(), false).due;
+    const due = selectDue(buildCandidates(d, TZ, now, true), now, new Set(), false).due;
     expect(due.map(c => [c.key, c.title])).toEqual([['m:b1:2026-12-11:1140', 'Block verpasst – neu planen?']]);
     expect(due[0].body).toContain('Sport, Laufen; draußen (18:00–19:00)');
     // als „missed“ markiert (App) zählt genauso; ausgeschaltet → nichts
     d.blocks[0].status = 'missed';
-    expect(selectDue(buildCandidates(d, TZ, now), now, new Set(), false).due).toHaveLength(1);
+    expect(selectDue(buildCandidates(d, TZ, now, true), now, new Set(), false).due).toHaveLength(1);
     d.settings.notify = { missed: false };
-    expect(selectDue(buildCandidates(d, TZ, now), now, new Set(), false).due).toHaveLength(0);
+    expect(selectDue(buildCandidates(d, TZ, now, true), now, new Set(), false).due).toHaveLength(0);
   });
 
   it('Briefing-Text und Wochenbilanz', () => {
@@ -178,16 +182,12 @@ describe('Push: Abonnement-Adressen', () => {
   });
 });
 
-describe('Push: Apple-Kalender ohne VALARM bei „nur Push“', () => {
-  it('lässt VALARM weg und übernimmt beim Rückweg keine leeren Erinnerungen', () => {
+describe('Push: Apple Kalender bekommt die Erinnerungen immer als VALARM', () => {
+  it('auch bei früherem „nur Push“; Rückweg ohne Änderung', () => {
     const d = data({}, { channel: 'push' });
-    expect(blockToIcs(d, d.blocks[0], TZ).ics).not.toContain('VALARM');
-    expect(eventToIcs(d, d.events[0], { date: '2026-12-11', start: 780, end: 1020 }, TZ).ics).not.toContain('VALARM');
-    expect(effectiveExtras(d, d.blocks[0]).alarms).toBeUndefined();
-    const both = data({}, { channel: 'both' });
-    expect(blockToIcs(both, both.blocks[0], TZ).ics).toContain('TRIGGER:-PT10M');
-    expect(blockToIcs(data(), data().blocks[0], TZ).ics).toContain('TRIGGER:-PT10M');
-    // Rückrichtung: Objekt ohne VALARM in Apple → keine Änderung an den Erinnerungen des Blocks
+    expect(blockToIcs(d, d.blocks[0], TZ).ics).toContain('TRIGGER:-PT10M');
+    expect(eventToIcs(d, d.events[0], { date: '2026-12-11', start: 780, end: 1020 }, TZ).ics).toContain('VALARM');
+    expect(effectiveExtras(d, d.blocks[0]).alarms).toEqual([10]);
     const { ics } = blockToIcs(d, d.blocks[0], TZ);
     const m = { blockId: 'b1', href: '/cal/allplan-b1.ics', etag: '"1"', hash: 'h', extras: [] };
     const r = reverse(d, [m], [{ href: m.href, status: 200, etag: '"2"', data: ics }], TZ, (a, b) => a === b);
@@ -197,10 +197,15 @@ describe('Push: Apple-Kalender ohne VALARM bei „nur Push“', () => {
 
 // ------------------------------------------------------------------------------------------- API + Cron
 
-async function setup(opts: { vapid?: boolean } = {}) {
+async function setup(opts: { vapid?: boolean; apple?: boolean } = {}) {
   const db = createDb();
   const vapid = opts.vapid === false ? {} : await vapidKeys();
   const env: Env = { DB: db, ALLOWED_ORIGINS: 'https://beispiel.github.io', TIMEZONE: TZ, APP_PASSWORD: 'richtig', ...vapid };
+  if (opts.apple) {
+    // Apple-Abgleich eingerichtet und eingeschaltet (manuell, damit der Cron nicht abgleicht)
+    Object.assign(env, { APPLE_ID: 'a@example.org', APPLE_APP_PASSWORD: 'x' });
+    await kvSet(db, 'apple_settings', { enabled: true, mode: 'manual' });
+  }
   let now = berlin(8);
   const push = fakePushService();
   const app = createApp({ now: () => now, push: push.fetch });
@@ -288,8 +293,8 @@ describe('Push: API', () => {
 });
 
 describe('Push: Cron', () => {
-  async function withDevice(d: Data) {
-    const s = await setup();
+  async function withDevice(d: Data, apple = false) {
+    const s = await setup({ apple });
     await saveDoc(s.db, 0, d);
     const b = await browserKeys();
     const endpoint = 'https://web.push.apple.com/geraet';
@@ -310,8 +315,8 @@ describe('Push: Cron', () => {
     expect(s.db.raw.prepare('SELECT key FROM push_sent').all().map(r => r.key)).toEqual(['r:b:b2:2026-12-11:540:10']);
   });
 
-  it('nichts ohne Gerät, ohne Secrets, in der Ruhezeit oder bei Kanal Apple', async () => {
-    const s = await withDevice(data({}, { channel: 'apple', missed: false }));
+  it('nichts ohne Gerät, ohne Secrets, in der Ruhezeit oder mit aktivem Apple-Abgleich', async () => {
+    const s = await withDevice(data({}, { missed: false }), true);
     s.setNow(berlin(8, 45));
     await s.cron();
     expect(s.push.reqs).toHaveLength(0);

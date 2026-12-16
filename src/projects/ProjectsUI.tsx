@@ -6,7 +6,7 @@
 import { PointerEvent as RPointerEvent, RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Data } from '../types';
 import { addDays, fmtDay, fmtDuration, minToHm, nowInfo, weekStartOf } from '../time';
-import { displayColor, paletteOf } from '../theme';
+import { PALETTE } from '../theme';
 import { Sheet } from '../Sheet';
 import { effectiveGoal, goalSchedulable, itemProgress, projectWeekMinutes, subtaskEstimate } from './adapter';
 import { CommitInput, Field, ItemDetail, ProgressLine } from './ItemDetail';
@@ -102,7 +102,7 @@ function WeekBar({ w, color }: { w: { done: number; planned: number; target: num
 function ProjectList({ store, snap, data, onOpen }: { store: ProjectStore; snap: ProjectsSnapshot; data: Data; onOpen: (id: string) => void }) {
   const [name, setName] = useState('');
   const [archived, setArchived] = useState(false);
-  const palette = paletteOf(data.settings);
+  const palette = PALETTE;
   const list = snap.projects.filter(p => p.archived === archived).sort(bySort);
   const today = nowInfo().date;
   const add = () => {
@@ -151,7 +151,7 @@ function ProjectList({ store, snap, data, onOpen }: { store: ProjectStore; snap:
 
 function ProjectSettings({ store, project, items, data, onDeleted }: { store: ProjectStore; project: Project; items: Item[]; data: Data; onDeleted: () => void }) {
   const set = (p: Partial<Project>) => store.updateProject(project.id, p);
-  const palette = paletteOf(data.settings);
+  const palette = PALETTE;
   const colors = project.color && !palette.includes(project.color) ? [project.color, ...palette] : palette;
   const cols = project.columns;
   const [newCol, setNewCol] = useState('');
@@ -248,7 +248,7 @@ export function GoalChip({ it, all, data, project }: { it: Item; all: Item[]; da
   const g = id ? data.goals.find(x => x.id === id) : undefined;
   if (!g) return null;
   return (
-    <span className="pj-goal" style={{ ['--gc' as string]: displayColor(data.settings, g.color) }}
+    <span className="pj-goal" style={{ ['--gc' as string]: g.color }}
       title={`Nutzt die Zeit des Ziels „${g.title}“${it.goalId == null ? ' (geerbt)' : ''}`}>🎯 {g.title}</span>
   );
 }
