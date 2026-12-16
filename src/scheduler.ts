@@ -212,6 +212,24 @@ export function subtract(ivs: Iv[], s: number, e: number): Iv[] {
 
 const sourceExists = (d: Data, b: Block) => !!blockSource(d, b);
 
+/**
+ * Fingerabdruck der Einstellungen eines Ziels, die die Verteilung bestimmen (Art, Umfang, Tage, bevorzugte Tage,
+ * Tageszeit, früheste/späteste Uhrzeit, Blocklängen, Blöcke pro Tag, Abstand, Orte, Übertrag). Der Planer stempelt
+ * ihn an die geplanten Blöcke des Ziels (`Block.sig`); weicht er beim nächsten Planen ab, wird das Ziel sofort neu
+ * verteilt (auch wenn seine Blöcke noch alle Regeln erfüllen, z. B. bei geänderten bevorzugten Tagen). Titel, Farbe,
+ * Notizen usw. zählen nicht. Auf allen Geräten gleich (sortierte Listen, feste Feldreihenfolge).
+ */
+export function goalSig(g: Goal): string {
+  const sorted = (xs?: (number | string)[]) => (xs?.length ? [...xs].sort() : null);
+  const v = [g.kind, g.target, g.sessionMinutes, g.window, sorted(g.days), sorted(g.preferredDays), g.earliest ?? null,
+    g.latest ?? null, g.maxBlock ?? null, g.maxPerDay ?? null, !!g.noConsecutive, sorted(g.preferredPlaces),
+    sorted(g.excludedPlaces), !!g.carryOver];
+  const str = JSON.stringify(v);
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
 /** Titel eines Blocks; Projektaufgaben als „Projekt: Aufgabe“ (wie in Apple Kalender, siehe server/src/ics/generate.ts). */
 export function titleOf(d: Data, b: Block) {
   const src = blockSource(d, b);
@@ -561,10 +579,14 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
       };
     }
 
+    // Einstellungen des Ziels geändert (Fingerabdruck an den Blöcken weicht ab, siehe goalSig): sofort neu verteilen,
+    // auch wenn die Blöcke noch alle Regeln erfüllen (z. B. andere bevorzugte Tage). Blöcke ohne Fingerabdruck (vor
+    // dessen Einführung geplant) gelten als passend.
+    if (it.kind === 'goal') { const sg = goalSig(it.g); if (cs.some(b => b.sig !== undefined && b.sig !== sg)) rule = true; }
     // Mehr geplant als nötig (z. B. zwei Geräte haben unabhängig geplant und die Stände wurden zusammengeführt):
     // ohne Vorliebe für bisherige Uhrzeiten neu verteilen – so kommen alle Geräte zum selben Plan wie das erste.
     if (it.kind === 'goal' && it.g.kind !== 'hours' ? cs.length > need : sum(cs) > need) noPrev.add(itemKey(it));
-    if (mode === 'all') {
+    if (mode === 'all' && !rule) {
       const taken: Block[] = [];
       for (const b of cs) {
         if (!hardOk(b, taken)) { rule = true; continue; }
@@ -942,6 +964,14 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   const carriedIds = new Set(out.filter(b => b.id).map(b => b.id));
   assignIds(out, [...discarded, ...absorbed].filter(b => !carriedIds.has(b.id)));
   // Geplante Blöcke, die ganz in einem Zeitfenster liegen, bekommen dessen Ort (Anzeige und LOCATION in Apple).
+  // Geplante Zielblöcke bekommen den Fingerabdruck der Einstellungen ihres Ziels (siehe goalSig).
+  const sigs = new Map(goals.map(g => [g.id, goalSig(g)]));
+  for (let i = 0; i < out.length; i++) {
+    const b = out[i];
+    if (b.status !== 'planned') continue;
+    const sg = b.source.type === 'goal' ? sigs.get(b.source.id) : undefined;
+    if (sg && b.sig !== sg) out[i] = { ...b, sig: sg };
+  }
   for (let i = 0; i < out.length; i++) {
     const b = out[i];
     if (b.status !== 'planned') continue;

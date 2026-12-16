@@ -190,6 +190,11 @@ export interface Block extends CalendarExtras {
    * Blöcke des Ziels; die Aufgaben dahinter rutschen nach hinten.
    */
   extra?: number;
+  /**
+   * Nur Zielblöcke: Fingerabdruck der Ziel-Einstellungen, unter denen der Planer den Block gelegt hat (goalSig in
+   * scheduler.ts). Weicht er ab, verteilt der Planer das Ziel sofort neu. Fehlt = passt.
+   */
+  sig?: string;
 }
 
 export interface Settings {
