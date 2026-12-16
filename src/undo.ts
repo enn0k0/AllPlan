@@ -36,7 +36,8 @@ export class UndoHistory {
   entries: UndoEntry[] = [];
   private open = false;
 
-  constructor(private defer: (fn: () => void) => void = queueMicrotask, private max = MAX_UNDO) {}
+  // queueMicrotask nicht als Methode aufrufen (im Browser „Illegal invocation“)
+  constructor(private defer: (fn: () => void) => void = fn => queueMicrotask(fn), private max = MAX_UNDO) {}
 
   private push(e: UndoEntry) {
     this.entries = pushHistory(this.entries, e, this.max);
