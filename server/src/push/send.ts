@@ -207,6 +207,8 @@ export const CACHE_KEY = 'push:cache';
 
 interface CacheEntry {
   version: number;
+  /** Apple-Abgleich aktiv beim Erstellen (bestimmt, ob Erinnerungen per Push kommen). */
+  apple?: boolean;
   today: string;
   built: number;
   settings: NotifySettings;
@@ -219,6 +221,11 @@ export interface PushRunDeps {
   now: number;
   keys: VapidKeys | null;
   fetch: FetchFn;
+  /**
+   * Apple-Abgleich eingerichtet und eingeschaltet: Erinnerungen kommen dann über Apple Kalender (VALARM), nicht
+   * per Push (siehe reminderChannel). Fehlt = nein.
+   */
+  appleActive?: boolean;
 }
 
 export interface PushRunSummary {
@@ -233,18 +240,21 @@ export interface PushRunSummary {
 }
 
 /** Kandidaten aus dem Zwischenspeicher oder neu aus dem Planer-Dokument. */
-async function candidates(db: Db, tz: string, now: number): Promise<{ entry: CacheEntry | null; rebuilt: boolean }> {
+async function candidates(db: Db, tz: string, now: number, apple: boolean): Promise<{ entry: CacheEntry | null; rebuilt: boolean }> {
   const row = await db.prepare('SELECT version FROM docs WHERE name = ?').bind(PLANNER).first<{ version: number }>();
   if (!row) return { entry: null, rebuilt: false };
   const version = Number(row.version);
   const today = todayIn(tz, now);
   const cached = await kvGet<CacheEntry>(db, CACHE_KEY);
-  if (cached && cached.version === version && cached.today === today && now - cached.built < REBUILD_MS && now >= cached.built) {
+  if (cached && cached.version === version && cached.today === today && !!cached.apple === apple && now - cached.built < REBUILD_MS && now >= cached.built) {
     return { entry: cached, rebuilt: false };
   }
   const doc = await loadDoc(db, PLANNER);
   if (!doc.data) return { entry: null, rebuilt: false };
-  const entry: CacheEntry = { version: doc.version, today, built: now, settings: notifySettings(doc.data.settings), cands: buildCandidates(doc.data, tz, now) };
+  const entry: CacheEntry = {
+    version: doc.version, today, built: now, apple,
+    settings: notifySettings(doc.data.settings, apple), cands: buildCandidates(doc.data, tz, now, apple),
+  };
   await kvSet(db, CACHE_KEY, entry);
   return { entry, rebuilt: true };
 }
@@ -257,7 +267,7 @@ export async function runPush(d: PushRunDeps): Promise<PushRunSummary> {
   sum.devices = subs.length;
   if (!subs.length) return { ...sum, skipped: 'keine Geräte' };
 
-  const { entry, rebuilt } = await candidates(d.db, d.tz, d.now);
+  const { entry, rebuilt } = await candidates(d.db, d.tz, d.now, !!d.appleActive);
   sum.rebuilt = rebuilt;
   if (!entry) return { ...sum, skipped: 'keine Daten' };
   const quiet = inQuietHours(entry.settings, toDateMin(d.now, d.tz).min);

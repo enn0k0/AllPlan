@@ -189,15 +189,12 @@ const validTimes = (o: unknown): o is { start: number; end: number } => {
 };
 
 /**
- * Wird dieses Zeitfenster an einem Ort nach Apple übertragen? Nur wenn sein Ort existiert und die Einstellung
- * des Orts (`appleWindows: 'on' | 'off'`) bzw. sonst `settings.appleWindows === true` es erlaubt. Standard: nein.
+ * Wird dieses Zeitfenster an einem Ort nach Apple übertragen? Nur wenn sein Ort existiert und die eine globale
+ * Einstellung `settings.appleWindows === true` es erlaubt (Standard: nein). Das frühere `place.appleWindows`
+ * ('on' | 'off' je Ort) wird ignoriert.
  */
 export function windowToApple(data: Data, e: Source): boolean {
-  const p = placeOf(data, e.placeId);
-  if (!p) return false;
-  if (p.appleWindows === 'on') return true;
-  if (p.appleWindows === 'off') return false;
-  return data.settings?.appleWindows === true;
+  return !!placeOf(data, e.placeId) && data.settings?.appleWindows === true;
 }
 
 /**

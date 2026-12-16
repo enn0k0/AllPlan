@@ -7,7 +7,6 @@ import { goalGroups } from './goalgroup';
 import type { MergeWhere } from './goalmerge';
 import { minToHm, Now, weekdayOf, WEEKDAYS } from './time';
 import { DayRange, isMultiDay, rangeSegment, segmentEdges } from './multiday';
-import { displayColor } from './theme';
 import { Block, Data, ExternalEvent, FixedEvent, TASK_COLOR } from './types';
 import { EntryIcon, entryIcons, recurringExternal } from './entryIcon';
 import { blockCalendarColor, eventCalendarColor, safeHex } from './appleCalendars';
@@ -108,8 +107,7 @@ function layout(items: Item[]) {
 export const colorOf = (data: Data, b: Block) => {
   const c = b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color
     : b.source.type === 'project' ? safeHex(data.projectTasks?.find(t => t.id === b.source.id)?.color) : undefined;
-  // Ziel-Farbe ggf. auf das aktive Farbprofil abgebildet (Einstellung „Eintragsfarben an Profil anpassen“)
-  return c ? displayColor(data.settings, c) : TASK_COLOR;
+  return c || TASK_COLOR;
 };
 
 /** Farbe eines Apple-Termins (Kalenderfarbe; nur echte Hex-Farben gelangen in CSS). */

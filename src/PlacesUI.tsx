@@ -6,7 +6,7 @@ import { ReactNode, useState } from 'react';
 import { CalendarExtras, Data, ID, Place, PlacePrefs } from './types';
 import { isWindow, placeLocation, removePlace, tidyPlace } from './places';
 import { minToHm, fmtDay, uid, WEEKDAYS } from './time';
-import { paletteOf } from './theme';
+import { PALETTE } from './theme';
 import { safeHex } from './appleCalendars';
 import { suggestLocations, SuggestIndex } from './suggest';
 import { SuggestField } from './Suggest';
@@ -99,10 +99,8 @@ export function PlaceSelect({ places, value, onChange }: { places: Place[]; valu
 
 /* ---------------- Reiter „Orte“ ---------------- */
 
-const APPLE_LABEL: Record<'' | 'on' | 'off', string> = { '': 'wie Einstellung', on: 'immer übertragen', off: 'nie übertragen' };
-
 export function PlacesPanel({ data, update }: { data: Data; update: Update }) {
-  const palette = paletteOf(data.settings);
+  const palette = PALETTE;
   const places = data.places ?? [];
   const blank = (): Place => ({ id: uid(), name: '', color: palette[places.length % palette.length] });
   const [p, setP] = useState<Place>(blank);
@@ -112,7 +110,9 @@ export function PlacesPanel({ data, update }: { data: Data; update: Update }) {
   const save = () => {
     const name = tidyPlace(p.name);
     if (!name || dup) return;
-    const clean: Place = { ...p, name, address: p.address?.trim() || undefined, appleWindows: p.appleWindows || undefined };
+    // früheres „Zeitfenster nach Apple“ je Ort entfällt (es gilt nur die Einstellung beim Apple-Abgleich)
+    const { appleWindows: _old, ...rest } = p;
+    const clean: Place = { ...rest, name, address: p.address?.trim() || undefined };
     update(d => ({
       ...d,
       places: (d.places ?? []).some(x => x.id === clean.id) ? d.places.map(x => (x.id === clean.id ? clean : x)) : [...(d.places ?? []), clean],
@@ -149,11 +149,6 @@ export function PlacesPanel({ data, update }: { data: Data; update: Update }) {
               aria-label={`Farbe ${c}`} aria-pressed={c === p.color} onClick={() => set({ color: c })} />
           ))}</div>
         </Group>
-        <Field label="Zeitfenster nach Apple Kalender">
-          <select value={p.appleWindows ?? ''} onChange={e => set({ appleWindows: (e.target.value || undefined) as Place['appleWindows'] })}>
-            {(['', 'on', 'off'] as const).map(k => <option key={k} value={k}>{APPLE_LABEL[k]}{k === '' ? ` (${data.settings.appleWindows ? 'an' : 'aus'})` : ''}</option>)}
-          </select>
-        </Field>
         {editing && (
           <>
             <h3>Zeitfenster ({windows.length})</h3>

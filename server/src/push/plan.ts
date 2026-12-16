@@ -7,14 +7,23 @@
  */
 import type { Block, Data, Source } from '../types';
 import { addDays, parseIso, todayIn, wallToUtc, weekdayOf, weekStartOf } from '../time';
-import { blockAlarms, eventAlarms, reminderChannel, sourceOf, sourceTitle } from '../ics/generate';
+import { blockAlarms, eventAlarms, sourceOf, sourceTitle } from '../ics/generate';
 import { eventOccurrences, isWritableBlock } from '../apple/plan';
 
 export type PushKind = 'reminder' | 'missed' | 'briefing' | 'weekly' | 'test';
 
+/**
+ * Kanal der Erinnerungen – automatisch, nicht einstellbar: Ist der Apple-Abgleich eingerichtet (APPLE_ID +
+ * APPLE_APP_PASSWORD) und eingeschaltet, kommen Erinnerungen als VALARM über Apple Kalender und nicht per Push
+ * (sonst doppelt). Andernfalls kommen sie per Push (auf Geräten mit aktivem Push) bzw. in der App.
+ * Das frühere `settings.notify.channel` wird ignoriert.
+ */
+export type ReminderChannel = 'push' | 'apple';
+export const reminderChannel = (appleActive: boolean): ReminderChannel => (appleActive ? 'apple' : 'push');
+
 export interface NotifySettings {
-  /** Erinnerungen über Push und/oder Apple Kalender (siehe reminderChannel). */
-  channel: 'push' | 'apple' | 'both';
+  /** Erinnerungen über Push oder Apple Kalender (siehe reminderChannel). */
+  channel: ReminderChannel;
   /** „Block verpasst – neu planen?“ (Standard an). */
   missed: boolean;
   /** Morgen-Briefing (Standard aus) um `briefingAt` (Minuten ab Mitternacht, Zeitzone des Servers). */
@@ -35,12 +44,15 @@ export const WEEKLY_AT = 18 * 60;
 const minute = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1440 ? v : undefined;
 
-/** Einstellungen aus `data.settings.notify` (vom Client, daher streng geprüft). */
-export function notifySettings(settings: Data['settings'] | undefined): NotifySettings {
+/**
+ * Einstellungen aus `data.settings.notify` (vom Client, daher streng geprüft). `appleActive`: Apple-Abgleich
+ * eingerichtet und eingeschaltet (bestimmt den Kanal der Erinnerungen).
+ */
+export function notifySettings(settings: Data['settings'] | undefined, appleActive = false): NotifySettings {
   const raw = settings?.notify;
   const n = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const out: NotifySettings = {
-    channel: reminderChannel(settings),
+    channel: reminderChannel(appleActive),
     missed: n.missed !== false,
     briefing: n.briefing === true,
     briefingAt: minute(n.briefingAt) ?? DEFAULT_BRIEFING_AT,
@@ -175,17 +187,17 @@ export function weeklyText(data: Data, weekStart: string): { title: string; body
 
 /**
  * Alle Mitteilungen mit Zeitpunkt in [now − 3 h, now + HORIZON_MS], die noch nicht abgelaufen sind.
- * Erinnerungen nur bei Kanal 'push'/'both'.
+ * Erinnerungen nur bei Kanal 'push' (Apple-Abgleich nicht aktiv, siehe reminderChannel).
  */
-export function buildCandidates(data: Data, tz: string, now: number): Candidate[] {
-  const s = notifySettings(data.settings);
+export function buildCandidates(data: Data, tz: string, now: number, appleActive = false): Candidate[] {
+  const s = notifySettings(data.settings, appleActive);
   const today = todayIn(tz, now);
   const lo = now - 3 * 3600_000, hi = now + HORIZON_MS;
   const out: Candidate[] = [];
   const keep = (c: Candidate) => { if (c.at >= lo && c.at <= hi && c.until > now) out.push(c); };
   const days = [addDays(today, -1), today, addDays(today, 1), addDays(today, 2)];
   const occs: Occ[] = eventOccurrences(data, today).filter(o => o.date >= days[0] && o.date <= days[3]);
-  const reminders = s.channel !== 'apple';
+  const reminders = s.channel === 'push';
 
   for (const date of days) {
     for (const b of plannedOn(data, date).concat(s.missed ? missedOn(data, date) : [])) {

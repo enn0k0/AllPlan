@@ -44,6 +44,22 @@ export function usePlannerSync(data: Data, dataRef: MutableRefObject<Data>, setD
 
 export const useSyncState = (client: SyncClient): SyncState => useSyncExternalStore(client.subscribe, client.getState);
 
+/**
+ * Apple-Abgleich eingerichtet und eingeschaltet? (bestimmt den Kanal der Erinnerungen, siehe reminderChannel in
+ * notify.ts). null = unbekannt (nicht angemeldet oder Status nicht ladbar). Wird nach jeder Synchronisierung neu geladen.
+ */
+export function useAppleActive(client: SyncClient): boolean | null {
+  const s = useSyncState(client);
+  const [active, setActive] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!s.loggedIn) { setActive(null); return; }
+    let live = true;
+    client.appleStatus().then(st => { if (live) setActive(!!(st.configured && st.enabled)); }, () => { if (live) setActive(null); });
+    return () => { live = false; };
+  }, [client, s.loggedIn, s.lastSync]);
+  return active;
+}
+
 const fmtTime = (t: number | string | null | undefined) => {
   if (!t) return '';
   const d = new Date(t);
@@ -232,8 +248,8 @@ function AppleSection({ client, data, update }: { client: SyncClient; data?: Dat
                 onChange={e => { const on = e.target.checked; update(d => ({ ...d, settings: { ...d.settings, appleWindows: on } })); }} />
               Zeitfenster an Orten auch nach Apple übertragen
             </label>
-            <p className="muted small">Als „frei“ (blockiert in Apple nichts). Je Ort änderbar unter Verwalten → Orte. Blöcke in einem Zeitfenster
-              bekommen immer die Adresse des Orts.</p>
+            <p className="muted small">Gilt für alle Orte. Als „frei“ (blockiert in Apple nichts). Blöcke in einem Zeitfenster bekommen immer
+              die Adresse des Orts.</p>
           </>}
           <div className="row">
             <button className="primary" disabled={busy || !st.configured} onClick={() => void syncApple()}>{busy ? 'Gleiche ab …' : 'Jetzt mit Apple abgleichen'}</button>
@@ -248,7 +264,8 @@ function AppleSection({ client, data, update }: { client: SyncClient; data?: Dat
       </>}
       <p className="muted small">
         Deine geplanten Blöcke landen im Kalender „AllPlan“. Orte, Notizen und Erinnerungen werden mit übertragen –
-        Erinnerungen kommen dann als Mitteilung auf dem iPhone, auch wenn AllPlan geschlossen ist.
+        Solange der Abgleich eingeschaltet ist, kommen Erinnerungen automatisch über Apple Kalender (als Mitteilung auf dem iPhone, auch wenn
+        AllPlan geschlossen ist) und nicht zusätzlich per Push.
       </p>
     </div>
   );

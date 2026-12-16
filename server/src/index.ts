@@ -577,7 +577,9 @@ export function createApp(opts: { http?: HttpFn; now?: () => number; push?: Fetc
         // Zuerst Web Push (zeitkritisch, wenige Anfragen); deren Unteranfragen gehen vom Budget des Apple-Abgleichs ab
         let used = 0;
         try {
-          const r = await runPush({ db: env.DB, tz: timezone(env), now: now(), keys: vapidFromEnv(env), fetch: pushHttp });
+          // Erinnerungen automatisch: mit aktivem Apple-Abgleich über Apple (VALARM), sonst per Push
+          const appleActive = appleConfigured(env) && (await loadAppleSettings(env.DB)).enabled;
+          const r = await runPush({ db: env.DB, tz: timezone(env), now: now(), keys: vapidFromEnv(env), fetch: pushHttp, appleActive });
           used = r.requests;
         } catch (e) {
           console.error('Push', e);

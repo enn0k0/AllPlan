@@ -18,13 +18,13 @@ function data(p: Partial<Data> = {}, settings: Data['settings'] = {}): Data {
 }
 
 describe('Zeitfenster an Orten nach Apple', () => {
-  it('Standard: nicht übertragen; Einstellung an: ja; je Ort überschreibbar', () => {
+  it('Standard: nicht übertragen; Einstellung an: ja; frühere Einstellung je Ort wird ignoriert', () => {
     expect(eventOccurrences(data({ events: [win()] }), TODAY)).toEqual([]);
     const on = eventOccurrences(data({ events: [win()] }, { appleWindows: true }), TODAY);
     expect(on.length).toBeGreaterThan(0);
     expect(on.every(o => o.event.id === 'w1')).toBe(true);
-    expect(eventOccurrences(data({ events: [win()], places: [{ ...CO, appleWindows: 'off' }] }, { appleWindows: true }), TODAY)).toEqual([]);
-    expect(eventOccurrences(data({ events: [win()], places: [{ ...CO, appleWindows: 'on' }] }), TODAY).length).toBe(on.length);
+    expect(eventOccurrences(data({ events: [win()], places: [{ ...CO, appleWindows: 'off' }] }, { appleWindows: true }), TODAY).length).toBe(on.length);
+    expect(eventOccurrences(data({ events: [win()], places: [{ ...CO, appleWindows: 'on' }] }), TODAY)).toEqual([]);
     // Ort gelöscht → nie
     expect(windowToApple(data({ places: [] }, { appleWindows: true }), win())).toBe(false);
     // normale Termine bleiben unberührt

@@ -177,26 +177,11 @@ function weekBase(data: Data, g: Goal, ws: string) {
 }
 
 /**
- * Ziel dieser Woche inklusive Übertrag: Bei carryOver wird der Fehlbetrag der direkten Vorwoche
- * (deren Grundziel − erledigt) addiert, aber nur, wenn es dort Blöcke dieses Ziels gab, und höchstens 1× das Ziel.
- * Für 'daily' gibt es keinen Übertrag (mehr als eine Einheit pro Tag ist nicht vorgesehen).
- * Abwesenheiten kürzen das Grundziel anteilig (siehe weekBase); ist die ganze Woche abwesend, ist das Ziel 0.
- * Eine Abwesenheitswoche ohne Blöcke erzeugt keinen Übertrag für die Woche danach.
+ * Ziel dieser Woche: das Grundziel, bei Abwesenheiten anteilig gekürzt (siehe weekBase); ist die ganze Woche
+ * abwesend, ist das Ziel 0. Das frühere „Verpasstes übertragen“ (Goal.carryOver) entfällt und wird ignoriert.
  */
 export function effectiveTarget(data: Data, g: Goal, ws: string): number {
-  const base = weekBase(data, g, ws);
-  if (!g.carryOver || g.kind === 'daily') return base;
-  const free = data.settings.freeDays ?? [];
-  const allowed = weekDays(ws).filter(d => goalDays(g, free).includes(weekdayOf(d)));
-  if (allowed.length && allowed.every(d => absenceOn(data, d))) return 0;
-  const prevWs = addDays(ws, -7);
-  const prev = data.blocks.filter(b => b.weekStart === prevWs && isOf(b, 'goal', g.id));
-  // Bereits archivierte Vorwoche: Ergebnis aus data.history
-  const arch = prev.length ? undefined : (data.history ?? []).find(w => w.weekStart === prevWs)?.goals[g.id];
-  if (!prev.length && !arch) return base;
-  const prevBase = weekBase(data, g, prevWs);
-  const short = Math.max(0, prevBase - (arch ? arch.done : goalProgress(g, prev, prevBase).done));
-  return base + Math.min(short, baseTarget(g, free));
+  return weekBase(data, g, ws);
 }
 
 /** Entfernt [s, e) aus einer Liste freier Intervalle. */

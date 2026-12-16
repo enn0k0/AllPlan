@@ -10,7 +10,7 @@ import { fmtDay, fmtDuration, hmToMin, minToHm, nowInfo, uid, WEEKDAYS } from '.
 import { Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
 import { AppleCalendarField } from './appleCalendars';
 import type { AppleCalendarInfo } from './types';
-import { displayColor, paletteOf } from './theme';
+import { PALETTE } from './theme';
 import { AppearanceSettings } from './Appearance';
 import { cleanPrefs, eventTitle, isWindow, placeById, windowColor } from './places';
 import { PlacePrefsField, PlaceSelect } from './PlacesUI';
@@ -44,8 +44,7 @@ function upsert<T extends { id: string }>(list: T[], item: T) {
 /* ---------------- Ziele ---------------- */
 
 export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Update; appleCals?: AppleCalendarInfo[] }) {
-  // Farben aus dem aktiven Farbprofil
-  const palette = paletteOf(data.settings);
+  const palette = PALETTE;
   const blank = (): Goal => ({ id: uid(), title: '', kind: 'sessions', target: 3, sessionMinutes: 60, window: 'any', days: [0, 1, 2, 3, 4, 5, 6], color: palette[data.goals.length % palette.length] });
   const [g, setG] = useState<Goal>(blank);
   const set = (p: Partial<Goal>) => setG({ ...g, ...p });
@@ -79,7 +78,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
       <ul className="list">
         {data.goals.map(x => (
           <li key={x.id} onClick={() => setG(x)} className={x.id === g.id ? 'sel' : ''}>
-            <i style={{ background: displayColor(data.settings, x.color) }} />
+            <i style={{ background: x.color }} />
             <span>{x.title}</span>
             <span className="muted">{x.kind === 'daily' ? `täglich ${x.sessionMinutes} min` : x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {WINDOW_LABEL[x.window]}{(n => (n ? ` · ${n} ${n === 1 ? 'Aufgabe' : 'Aufgaben'}` : ''))(goalTasks(data, x.id).length)}</span>
           </li>
@@ -123,9 +122,9 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
         {!daily && check('Verpasstes der Vorwoche übertragen', g.carryOver, carryOver => set({ carryOver }))}
         <PlacePrefsField places={data.places ?? []} value={g} onChange={set} />
         <Field label="Farbe">
-          <div className="colors">{(shown => [...(palette.includes(shown) ? [] : [shown]), ...palette])(displayColor(data.settings, g.color)).map(c => (
-            <button type="button" key={c} style={{ background: c }} className={c === displayColor(data.settings, g.color) ? 'on' : ''}
-              aria-label={`Farbe ${c}`} aria-pressed={c === displayColor(data.settings, g.color)} onClick={() => set({ color: c })} />
+          <div className="colors">{(shown => [...(palette.includes(shown) ? [] : [shown]), ...palette])(g.color).map(c => (
+            <button type="button" key={c} style={{ background: c }} className={c === g.color ? 'on' : ''}
+              aria-label={`Farbe ${c}`} aria-pressed={c === g.color} onClick={() => set({ color: c })} />
           ))}</div>
         </Field>
         <AppleCalendarField calendars={appleCals} value={g.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
