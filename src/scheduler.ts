@@ -137,6 +137,15 @@ export function eventSpan(e: FixedEvent): { start: number; end: number } {
   return { start: e.start - Math.max(0, e.travelBefore ?? 0), end: e.end + Math.max(0, e.travelAfter ?? 0) };
 }
 
+/**
+ * Wurde heute schon zweimal ein Block dieses Ziels verpasst (vorbei, nicht erledigt) – also auch der Ersatz für den
+ * ersten? Dann plant der Planer es heute nicht noch einmal ein (siehe planCore), sondern erst an den folgenden Tagen.
+ */
+export const missedToday = (d: Pick<Data, 'blocks' | 'goals' | 'focusSessions'>, goalId: ID, now: Now) =>
+  d.blocks.filter(b => b.date === now.date && isOf(b, 'goal', goalId) && (b.status === 'missed'
+    // vorbei, aber noch nicht markiert (wird beim Planen verpasst; Fokusblöcke mit Fokus-Einheiten erledigt)
+    || (b.status === 'planned' && b.end <= now.min && !(isFocusBlock(d, b) && sessionIn(d, b.date, b.start, b.end))))).length >= 2;
+
 /** Wochentage (0 = Mo), an denen ein Ziel geplant werden darf: erlaubte Tage ohne freie Tage. */
 export const goalDays = (g: Goal, freeDays: number[] = []) => g.days.filter(w => !freeDays.includes(w));
 
@@ -217,10 +226,12 @@ export const WINDOW_SPREAD_MAX = 120;
 /**
  * Wie viel vom bisherigen Plan beim Neuplanen liegen bleibt (siehe planWeek):
  *  - 'all': alle noch gültigen Blöcke unveränderter Ziele/Aufgaben; nur betroffene werden neu verteilt,
+ *  - 'keep': wie 'all', aber ein Ziel mit gültigen Blöcken bleibt auch liegen, wenn sie zusammen zu wenig oder zu
+ *    viel sind (fehlt etwas, ergänzt placeGoal, was noch Platz hat) – nur, wenn 'all' nichts Besseres findet (planWeek),
  *  - 'today': nur die heutigen Blöcke (alles andere neu),
  *  - 'none': nichts (alles neu wie früher).
  */
-type Carry = 'all' | 'today' | 'none';
+type Carry = 'all' | 'keep' | 'today' | 'none';
 
 /**
  * Plant eine Woche neu. Erledigte, verschobene, fixierte und bereits begonnene Blöcke bleiben erhalten,
@@ -240,16 +251,23 @@ type Carry = 'all' | 'today' | 'none';
  * bei Gleichstand gewinnt der stabilere Plan.
  */
 export function planWeek(data: Data, ws: string, now: Now): Block[] {
-  let best: { blocks: Block[]; short: number } | null = null;
-  for (const mode of ['all', 'today', 'none'] as const) {
-    const r = planCore(data, ws, now, mode);
-    if (!best || r.short < best.short) best = r;
-    if (best.short === 0) break;
+  let best = planCore(data, ws, now, 'all');
+  // Passt nicht alles (short) bzw. ist ein Ziel überplant (over: ein Rest unter dem Mindestblock wurde auf einen
+  // ganzen Mindestblock aufgerundet), bleibt der bisherige Plan liegen ('keep'), wenn Neuverteilen nicht besser ist –
+  // sonst würde er bei jedem Durchlauf anders, aber nicht besser verteilt.
+  if (best.short > 0 || best.over > 0) {
+    const keep = planCore(data, ws, now, 'keep');
+    if (keep.short < best.short || (keep.short === best.short && keep.over <= best.over)) best = keep;
   }
-  return best!.blocks;
+  for (const mode of ['today', 'none'] as const) {
+    if (best.short === 0) break;
+    const r = planCore(data, ws, now, mode);
+    if (r.short < best.short) best = r;
+  }
+  return best.blocks;
 }
 
-function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Block[]; short: number } {
+function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Block[]; short: number; over: number } {
   const { settings: st } = data;
   const goals = plannedGoals(data);
   const planned = new Set(goals.map(g => g.id));
@@ -373,8 +391,10 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   };
   const sum = (bs: Block[]) => bs.reduce((s, b) => s + minutes(b), 0);
   const goalHave = (g: Goal) => out.filter(b => isOf(b, 'goal', g.id) && counts(b));
-  /** Tägliche Routine: Tage ab heute, an denen eine Einheit fehlt. */
+  /** Tägliche Routine: Tage ab heute, an denen eine Einheit fehlt (heute nicht mehr, wenn heute zweimal verpasst). */
+  const lostToday = new Set(goals.filter(g => missedToday(data, g.id, now)).map(g => g.id));
   const dailyOpen = (g: Goal, allowed: string[]) => allowed.filter(d => d >= now.date && free[d].length > 0
+    && !(d === now.date && lostToday.has(g.id))
     && !out.some(b => b.date === d && isOf(b, 'goal', g.id) && counts(b))).length;
 
   const prevOf = new Map<ID, Block[]>();
@@ -430,9 +450,23 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
         && (c || sameDay < R.perDay)
         && !(g.noConsecutive && (ds.has(addDays(b.date, -1)) || ds.has(addDays(b.date, 1))));
     };
-    // Stunden-Ziel ohne „Blöcke pro Tag“: zwei Blöcke an einem Tag nur, wenn der Planer es so wollte
-    const softOk = (b: Block, taken: Block[]) => inIv(b, R.wins[0])
-      && !(g.kind === 'hours' && g.maxPerDay == null && !cont(b) && [...have, ...taken].some(x => x.date === b.date))
+    // Stunden-Ziel ohne „Blöcke pro Tag“: zwei Blöcke an einem Tag nur, wenn der Planer es so wollte – d. h. wenn ab
+    // heute kein erlaubter Tag ohne Block dieses Ziels mehr Platz für einen Mindestblock hat (in der Tageszeit des
+    // Blocks; sonst würde der Planer seinen eigenen Plan beim nächsten Durchlauf verwerfen und anders verteilen).
+    const fresh = (w: Iv | null, taken: Block[]) => R.allowed.some(d => d >= now.date
+      && ![...have, ...taken, ...cs].some(x => x.date === d) && slot(d, R.minB, w, R.hard) !== null);
+    const freshDay = (b: Block, taken: Block[]) => (inIv(b, R.wins[0]) ? fresh(R.wins[0], taken) : R.wins.some(w => fresh(w, taken)));
+    // Außerhalb der Tageszeit (window) nur, wenn sie an keinem passenden Tag mehr Platz hat (wie beim Einplanen)
+    const others = (b: Block, taken: Block[]) => [...have, ...taken, ...cs].filter(x => x !== b && x.id !== b.id);
+    const windowMiss = (b: Block, taken: Block[]) => !inIv(b, R.wins[0]) && R.allowed.some(d => {
+      if (d < now.date) return false;
+      const o = others(b, taken);
+      if (d !== b.date && o.some(x => x.date === d)) return false;
+      if (g.noConsecutive && o.some(x => x.date === addDays(d, -1) || x.date === addDays(d, 1))) return false;
+      return slot(d, minutes(b), R.wins[0], R.hard) !== null;
+    });
+    const softOk = (b: Block, taken: Block[]) => !windowMiss(b, taken)
+      && !(g.kind === 'hours' && g.maxPerDay == null && !cont(b) && [...have, ...taken].some(x => x.date === b.date) && freshDay(b, taken))
       && !missesPreferred(b, g, R.allowed, R.minB, d => [...have, ...taken, ...cs].some(x => x.date === d));
     let need: number;
     /** Übernimmt einen Block im Rahmen des Bedarfs (ggf. gekürzt); null = passt nicht mehr in den Bedarf. */
@@ -464,7 +498,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     // Mehr geplant als nötig (z. B. zwei Geräte haben unabhängig geplant und die Stände wurden zusammengeführt):
     // ohne Vorliebe für bisherige Uhrzeiten neu verteilen – so kommen alle Geräte zum selben Plan wie das erste.
     if (g.kind !== 'hours' ? cs.length > need : sum(cs) > need) noPrev.add(g.id);
-    if (mode === 'all' && !rule) {
+    if ((mode === 'all' || mode === 'keep') && !rule) {
       const taken: Block[] = [];
       for (const b of cs) {
         if (!hardOk(b, taken)) { rule = true; continue; }
@@ -474,6 +508,8 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
         reserve(b);
       }
       if (!rule && !soft && totalsOk(cs)) return; // unverändert bzw. nur kollidierte Blöcke neu
+      // 'keep': alles gültig, nur zu wenig bzw. zu viel – liegen lassen, placeGoal ergänzt, was noch fehlt
+      if (!rule && !soft && mode === 'keep') return;
       restore();
     }
     // Neu verteilen – heute bleibt, wie es ist (soweit noch gültig und nötig)
@@ -490,8 +526,11 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
 
   // Heute schon ein Block des Ziels (geplant, fixiert, erledigt)? Dann bleibt heute, wie es ist: Neu verteilt wird auf
   // die folgenden Tage (heute nur, wenn sonst kein Tag mehr bleibt).
+  // Heute schon zweimal ein Block des Ziels verpasst (auch der Ersatz)? Dann heute keinen neuen mehr (auch nicht am
+  // letzten Tag): sonst käme bei offener App immer wieder ein neuer Block, der verfällt (jedes Mal „Block verpasst“).
   const noToday = new Set<ID>();
   for (const g of goals) {
+    if (lostToday.has(g.id)) { noToday.add(g.id); continue; }
     if (!goalHave(g).some(b => b.date === now.date)) continue;
     if (goalRules(g).allowed.some(d => d > now.date && free[d].length > 0)) noToday.add(g.id);
   }
@@ -586,7 +625,42 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
         cap = Math.min(maxB, Math.max(prefLen, weekShare, Math.min(WINDOW_SPREAD_MAX, ceil15(rest / Math.max(1, remain)))));
       }
       const roomOn = (d: string) => cap - dayMin(d);
+      /**
+       * Rest, für den kein eigener Block (mehr) passt: an die in diesem Durchlauf gelegten Blöcke des Ziels hinten
+       * anhängen, soweit direkt danach frei ist (höchstens maxB, innerhalb Tageszeit, Zeitfenster und earliest/latest)
+       * – statt ihn fallen zu lassen bzw. auf einen ganzen Mindestblock aufzurunden.
+       */
+      const prefPlaces = new Set(prefsOf(data, g).preferred);
+      const topUp = (max: number) => {
+        // nicht im 1. Durchgang (Zeitfenster bevorzugter Orte): der Rest gehört in den 2. Durchgang
+        if (zone.only) return 0;
+        let added = 0;
+        for (const b of out) {
+          if (added >= max) break;
+          if (b.id !== '' || !isOf(b, 'goal', g.id) || b.status !== 'planned') continue;
+          // Blöcke in Fenstern bevorzugter Orte behalten ihre Länge (gleichmäßig über die Fenster, siehe cap)
+          if (winOn[b.date].some(x => prefPlaces.has(x.place) && x.start <= b.start && b.end <= x.end)) continue;
+          let lim = Math.min(max - added, maxB - minutes(b), st.maxPerDay - load[b.date]);
+          if (hard) lim = Math.min(lim, hard[1] - b.end);
+          if (wins[0] && inIv(b, wins[0])) lim = Math.min(lim, wins[0][1] - b.end);
+          const w = winOn[b.date].find(x => x.start <= b.start && b.end <= x.end);
+          if (w) lim = Math.min(lim, w.end - b.end);
+          const iv = free[b.date].find(([a, z]) => a <= b.end + buf && b.end + buf < z);
+          if (iv) lim = Math.min(lim, iv[1] - b.end); // das Ende der freien Zeit enthält schon den Puffer zum Nächsten
+          lim -= lim % 15;
+          if (!iv || lim <= 0) continue;
+          free[b.date] = subtract(free[b.date], b.end + buf, b.end + buf + lim);
+          load[b.date] += lim;
+          b.end += lim;
+          added += lim;
+        }
+        return added;
+      };
       while (rest >= 15) {
+        if (rest < minB) {
+          rest -= topUp(rest);
+          if (rest < 15) break;
+        }
         const used = mine();
         // Kandidaten mit Platz für mindestens einen Mindestblock; Tage ohne Block dieses Ziels zählen für die Verteilung.
         const cand = order(used, 1).filter(d => (!freshOnly || !used.some(b => b.date === d)) && roomOn(d) >= lo
@@ -597,7 +671,10 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
         if (g.noConsecutive && perDay === 1) D = Math.max(1, Math.min(D, room(used.map(b => b.date))));
         // Zahl der Blöcke für den Rest: höchstens ein Block je freiem Tag, aber keiner kürzer als die Wunschlänge
         // (z. B. 90 min Rest → ein Block à 90 statt 60 + 30); maxB erzwingt ggf. mehr Blöcke. Gleich lang verteilt.
-        const n = Math.max(1, Math.min(D, Math.floor(rest / prefLen)), Math.ceil(rest / maxB));
+        let n = Math.max(1, Math.min(D, Math.floor(rest / prefLen)), Math.ceil(rest / maxB));
+        // In den Zeitfenstern bevorzugter Orte gibt es höchstens einen Block je Fenster-Tag: Was dort nicht hineinpasst,
+        // kommt im 2. Durchgang woandershin – die Fenster-Blöcke deshalb nicht kürzer machen, als sie sein dürfen.
+        if (freshOnly) n = Math.min(n, D);
         let want = Math.min(maxB, rest, ceil15(rest / n));
         // Keinen Rest unter dem Mindestblock übrig lassen.
         const left = rest - want;
@@ -614,7 +691,19 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
         let placed = 0;
         for (const w of wins) {
           const d = cs.find(c => slot(c, lenOn(c), w, hard) !== null);
-          if (d) { const L = lenOn(d); put(d, slot(d, L, w, hard)!, L, { type: 'goal', id: g.id }); placed = L; break; }
+          if (!d) continue;
+          let at = { d, L: lenOn(d) };
+          // Ohne „Blöcke pro Tag“: lieber ein kürzerer Block an einem Tag ohne Block dieses Ziels als ein zweiter an
+          // einem Tag, der schon einen hat (gleichmäßig verteilen, nicht stapeln)
+          if (g.maxPerDay == null && used.some(b => b.date === d))
+            for (const c of cs) {
+              if (used.some(b => b.date === c)) continue;
+              const L = fitLen(c, lo, lenOn(c) - 15, w, hard);
+              if (L !== null && (at.d === d || L > at.L)) at = { d: c, L };
+            }
+          put(at.d, slot(at.d, at.L, w, hard)!, at.L, { type: 'goal', id: g.id });
+          placed = at.L;
+          break;
         }
         if (!placed) {
           let best: { d: string; L: number; w: Iv | null } | null = null;
@@ -624,11 +713,20 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
               if (L !== null && (!best || L > best.L)) best = { d, L, w };
             }
           if (!best) break;
+          // Kein Rest unter dem Mindestblock übrig lassen (er würde später auf einen ganzen Mindestblock aufgerundet und
+          // das Ziel überplanen): lieber kürzer, wenn der Rest als Mindestblock noch an einem anderen Tag Platz hat.
+          const r = rest - best.L;
+          if (r > 0 && r < minB && rest - minB >= lo) {
+            const b0 = best;
+            const other = cs.some(d => d !== b0.d && wins.some(w => slot(d, minB, w, hard) !== null));
+            if (other) best = { ...b0, L: rest - minB };
+          }
           put(best.d, slot(best.d, best.L, best.w, hard)!, best.L, { type: 'goal', id: g.id });
           placed = best.L;
         }
         rest -= placed;
       }
+      if (rest >= 15) topUp(rest);
       return;
     }
 
@@ -655,11 +753,12 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   zone = {};
   prevStarts = new Map();
 
-  // Was fehlt (Minuten): Maß für den Vergleich der Varianten in planWeek.
-  let short = 0;
+  // Was fehlt bzw. zu viel geplant ist (Minuten, Stunden-Ziele): Maß für den Vergleich der Varianten in planWeek.
+  let short = 0, over = 0;
   for (const g of goals) {
     const have = goalHave(g);
-    if (g.kind === 'hours') short += Math.max(0, Math.round(effectiveTarget(data, g, ws) * 60) - have.reduce((s, b) => s + goalMinutes(b), 0));
+    const diff = Math.round(effectiveTarget(data, g, ws) * 60) - have.reduce((s, b) => s + goalMinutes(b), 0);
+    if (g.kind === 'hours') { short += Math.max(0, diff); over += Math.max(0, -diff); }
     else if (g.kind === 'sessions') short += Math.max(0, effectiveTarget(data, g, ws) - have.length) * g.sessionMinutes;
     else short += dailyOpen(g, goalRules(g).allowed) * g.sessionMinutes;
   }
@@ -687,7 +786,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
       out[i] = c;
     }
   }
-  return { blocks: out.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start), short };
+  return { blocks: out.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start), short, over };
 }
 
 /** Schnittmenge freier Intervalle mit (ggf. überlappenden) Fenstern. */
@@ -891,7 +990,7 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
 export function goalMissing(data: Data, g: Goal, ws: string, wb: Block[], now: Now): number {
   if (g.kind === 'daily') {
     const free = data.settings.freeDays ?? [];
-    return weekDays(ws).filter(d => (d > now.date || (d === now.date && now.min < data.settings.dayEnd))
+    return weekDays(ws).filter(d => (d > now.date || (d === now.date && now.min < data.settings.dayEnd && !missedToday(data, g.id, now)))
       && goalDays(g, free).includes(weekdayOf(d)) && !absenceOn(data, d)
       && !wb.some(b => b.date === d && isOf(b, 'goal', g.id) && counts(b))).length;
   }
@@ -946,9 +1045,15 @@ export function placeHints(data: Data, ws: string, now: Now): Issue[] {
     if (!outside.length) continue;
     const names = preferred.map(id => placeById(data, id)!.name).join(', ');
     const n = outside.length === 1 ? '1 Block' : `${outside.length} Blöcke`;
-    out.push(preferred.some(hasWindow)
-      ? { level: 'info', text: `„${x.title}“: ${n} außerhalb des bevorzugten Orts geplant, weil die Zeitfenster dort voll sind (${names}).` }
-      : { level: 'info', text: `„${x.title}“: kein passendes Zeitfenster mehr diese Woche (${names}) – ${n} anderswo geplant.` });
+    // Sind die Fenster gar nicht voll, liegt es an „ein Block je Tag“ (Stunden-Ziel ohne „Blöcke pro Tag“, siehe
+    // placeGoal) – dann nicht „voll“ behaupten.
+    const roomLeft = rest.reduce((s, d) => s + preferred.reduce((t, p) => t + windowFree(data, d, p, from(d)), 0), 0);
+    const oneADay = x.kind === 'hours' && x.maxPerDay == null && roomLeft >= Math.max(15, x.sessionMinutes);
+    out.push(!preferred.some(hasWindow)
+      ? { level: 'info', text: `„${x.title}“: kein passendes Zeitfenster mehr diese Woche (${names}) – ${n} anderswo geplant.` }
+      : oneADay
+        ? { level: 'info', text: `„${x.title}“: ${n} außerhalb des bevorzugten Orts geplant – in den Zeitfenstern dort (${names}) ist je Tag schon ein Block eingeplant.` }
+        : { level: 'info', text: `„${x.title}“: ${n} außerhalb des bevorzugten Orts geplant, weil die Zeitfenster dort voll sind (${names}).` });
   }
   return out;
 }
