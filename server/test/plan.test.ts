@@ -150,6 +150,18 @@ describe('Rückrichtung', () => {
     expect(r.updated[0].extras).toEqual(['X-APPLE-TRAVEL-ADVISORY-BEHAVIOR:AUTOMATIC']);
   });
 
+  it('Fokusblock: der vom Server geschriebene Fokus-Abschnitt wird nicht als Notiz übernommen', () => {
+    const d = dataWith([{ ...blk('f', '2026-12-10', 600, 720), source: { type: 'goal', id: 'focus-time' } }]);
+    d.goals.push({ id: 'focus-time', title: 'Fokuszeit', focusTime: true });
+    d.focusSessions = [{ id: 's', date: '2026-12-10', start: 600, end: 650, title: 'Kapitel 2', done: true }];
+    const same = remoteFor(d, d.blocks[0], '"5"');
+    expect(same.data).toContain('DESCRIPTION:In der Fokuszeit:\\n✓ Kapitel 2 (50 min)');
+    expect(reverse(d, [mapping('f')], [same], TZ, samePath).patches.size).toBe(0);
+    // eigene Notiz in Apple davor: wird übernommen (ohne den Abschnitt)
+    const edited = remoteFor(d, d.blocks[0], '"6"', s => s.replace('DESCRIPTION:', 'DESCRIPTION:Laptop\\n\\n'));
+    expect(reverse(d, [mapping('f')], [edited], TZ, samePath).patches.get('f')).toEqual({ notes: 'Laptop' });
+  });
+
   it('Ort in Apple entfernt → leere Zeichenkette (überschreibt den Ort des Ziels)', () => {
     const d = dataWith([blk('a', '2026-12-10', 600, 660)]);
     const edited = remoteFor(d, d.blocks[0], '"4"', s => s.replace('LOCATION:Stadtpark\r\n', ''));

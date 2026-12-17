@@ -5,7 +5,7 @@
  */
 import type { Block, CalendarExtras, Data, Source } from '../types';
 import { addDays, dayNumber, fromDayNumber, isoDate, parseIso, toDateMin, wallToUtc, weekdayOf, weekStartOf } from '../time';
-import { blockTitle, blockToIcs, blockUid, effectiveExtras, eventExtras, eventTitle, eventToIcs, eventUid, isAllDayEvent, isWindowEvent, placeOf, sourceOf } from '../ics/generate';
+import { blockIcsExtras, blockTitle, blockToIcs, blockUid, effectiveExtras, eventIcsExtras, eventTitle, eventToIcs, eventUid, isAllDayEvent, isWindowEvent, placeOf, sourceOf, stripFocusNotes } from '../ics/generate';
 import { alarmMinutesOf, eventInfo, eventTimes } from '../ics/events';
 import { findComponents, parseIcs } from '../ics/parse';
 import { foreignLines } from '../ics/generate';
@@ -143,7 +143,7 @@ export function quickHash(s: string): string {
  * fremde Zeilen, Zeitzone. Gleicher Fingerabdruck → gleiches ICS, also weder erzeugen noch hashen.
  */
 export function blockInput(data: Data, b: Block, tz: string, extras: string[] | undefined): string {
-  return quickHash(JSON.stringify([GENERATOR_VERSION, tz, b, blockTitle(data, b), effectiveExtras(data, b), extras ?? []]));
+  return quickHash(JSON.stringify([GENERATOR_VERSION, tz, b, blockTitle(data, b), blockIcsExtras(data, b), extras ?? []]));
 }
 
 const MAX_OCCURRENCES_PER_EVENT = 64;
@@ -239,7 +239,7 @@ export function eventOccurrences(data: Data, today: string): EventOccurrence[] {
 /** Fingerabdruck aller Eingaben von `eventToIcs` (wie `blockInput`). */
 export function eventInput(data: Data, o: EventOccurrence, tz: string, extras: string[] | undefined): string {
   // endDate nur bei mehrtägigen Terminen: Fingerabdrücke eintägiger Termine bleiben gleich (kein Neuschreiben)
-  return quickHash(JSON.stringify([GENERATOR_VERSION, 'ev', tz, o.event.id, eventTitle(data, o.event), o.date, o.start, o.end, eventExtras(data, o.event), extras ?? [],
+  return quickHash(JSON.stringify([GENERATOR_VERSION, 'ev', tz, o.event.id, eventTitle(data, o.event), o.date, o.start, o.end, eventIcsExtras(data, o.event, o), extras ?? [],
     ...(o.endDate ? [o.endDate] : []), ...(isWindowEvent(o.event) ? ['window'] : []), ...(o.allDay ? ['allday'] : [])]));
 }
 
@@ -437,7 +437,9 @@ export function reverse(
       }
     }
 
-    const info = eventInfo(ev);
+    // Fokus-Abschnitt der Notiz schreibt der Server selbst – nicht als eigene Notiz zurück übernehmen
+    const raw = eventInfo(ev);
+    const info = { ...raw, notes: stripFocusNotes(raw.notes) || undefined };
     const eff = effectiveExtras(data, block);
     let took = false;
     const takeStr = (k: 'location' | 'notes' | 'url') => {

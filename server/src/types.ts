@@ -22,7 +22,7 @@ export interface Block extends CalendarExtras {
   end: number;
   /** 'project' = Projektaufgabe aus `data.projectTasks` (Spiegel, den die App pflegt). */
   source: { type: 'goal' | 'task' | 'project'; id: string };
-  /** Nur Zielblöcke: Projektaufgabe (`data.projectTasks[].id`), an der im Block gearbeitet wird (Titel = Aufgabe). */
+  /** Veraltet (bis App-Datenversion 3, „Block im Block“): Projektaufgabe eines Zielblocks (Titel = Aufgabe). */
   projectTask?: string;
   status: 'planned' | 'done' | 'skipped' | 'missed';
   locked?: boolean;
@@ -32,8 +32,13 @@ export interface Block extends CalendarExtras {
 export interface Source extends CalendarExtras {
   id: string;
   title: string;
-  /** Nur feste Termine: 'window' = „Zeitfenster an einem Ort“ (blockiert nichts; nach Apple nur, wenn eingeschaltet). */
+  /**
+   * Nur feste Termine: 'window' = „Zeitfenster an einem Ort“ (blockiert nichts; nach Apple nur, wenn eingeschaltet),
+   * 'focus' = feste Fokuszeit (wie ein Termin; in Apple mit den erledigten Punkten in der Notiz).
+   */
   kind?: unknown;
+  /** Nur Ziele: die gemeinsame Fokuszeit („X Stunden pro Woche“, siehe CLIENT_CONTRACT.md). */
+  focusTime?: unknown;
   /** Nur feste Termine: ganztägig (start 0, end 1440); nach Apple als VALUE=DATE, siehe eventToIcs. */
   allDay?: unknown;
   [k: string]: unknown;
@@ -86,17 +91,34 @@ export interface AppleCalendarInfo {
   allplan?: true;
 }
 
+/** Fokus-Einheit (Teilmenge, siehe App src/types.ts). */
+export interface FocusSession {
+  id: string;
+  date: string;
+  start: number;
+  /** fehlt = läuft noch */
+  end?: number;
+  title: string;
+  done?: boolean;
+  ref?: { type: string; id: string };
+  blockId?: string;
+  eventId?: string;
+  [k: string]: unknown;
+}
+
 export interface Data {
   version: 1;
   events: Array<Source & Record<string, unknown>>;
   goals: Source[];
   tasks: Source[];
   /**
-   * Spiegel der einplanbaren Projektaufgaben (die App leitet ihn aus den Projekten ab): `title` = Aufgabe,
-   * `project` = Name des Projekts, `goalId` = Ziel, dessen Zeit die Aufgabe verbraucht. Blöcke mit
-   * `source.type === 'project'` verweisen darauf, Zielblöcke über `projectTask`.
+   * Spiegel der offenen Projektaufgaben (Fokus-Liste; die App leitet ihn aus den Projekten ab): `title` = Aufgabe,
+   * `project` = Name des Projekts, `goalId` = Ziel, für das die Zeit zählt. Alte Blöcke mit
+   * `source.type === 'project'` verweisen darauf (seit Datenversion 4 entstehen keine neuen).
    */
-  projectTasks?: Array<Source & { project?: unknown; goalId?: unknown }>;
+  projectTasks?: Array<Source & { project?: unknown; goalId?: unknown; done?: unknown; minutes?: unknown; deadline?: unknown }>;
+  /** Fokus-Einheiten (App: FocusSession): woran in der Fokuszeit gearbeitet wurde – Notiz am Fokusblock in Apple. */
+  focusSessions?: FocusSession[];
   places?: Place[];
   blocks: Block[];
   /** defaultAlarms = „Standard-Erinnerung“; remindMin nur in Daten älterer App-Versionen (siehe standardAlarms). */

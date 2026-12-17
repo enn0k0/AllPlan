@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { blockToIcs, effectiveExtras, escapeText, eventExtras, foldLine, foreignLines, sourceTitle } from '../src/ics/generate';
+import {
+  blockIcsExtras, blockToIcs, effectiveExtras, escapeText, eventExtras, eventIcsExtras, focusNotes, foldLine, foreignLines, isFocusBlock, isFocusEvent,
+  sourceTitle, stripFocusNotes,
+} from '../src/ics/generate';
 import { findComponents, parseIcs, textOf, unfold } from '../src/ics/parse';
 import { alarmMinutesOf, eventsFromIcs } from '../src/ics/events';
 import type { Block } from '../src/types';
@@ -145,5 +148,50 @@ describe('Projektaufgaben (source.type "project")', () => {
     expect(blockToIcs(data, b, 'Europe/Berlin').ics).toContain('SUMMARY:Kapitel 2 schreiben');
     expect(sourceTitle(data, { ...b, projectTask: 'weg' })).toBe('Sport, Laufen; draußen');
     expect(sourceTitle({ ...data, projectTasks: undefined }, b)).toBe('Sport, Laufen; draußen');
+  });
+});
+
+describe('Fokuszeit in Apple Kalender', () => {
+  const focusData = () => {
+    const d = sampleData();
+    d.goals.push({ id: 'focus-time', title: 'Fokuszeit', focusTime: true });
+    d.events.push({ id: 'fx', kind: 'focus', title: 'Fokuszeit', start: 8 * 60, end: 10 * 60, weekdays: [3] });
+    d.blocks.push({ id: 'fb', weekStart: '2026-12-07', date: '2026-12-10', start: 14 * 60, end: 16 * 60, source: { type: 'goal', id: 'focus-time' }, status: 'planned', notes: 'Laptop mitnehmen' });
+    d.focusSessions = [
+      { id: 's1', date: '2026-12-10', start: 14 * 60, end: 14 * 60 + 45, title: 'Thesis: Kapitel 2', done: true, ref: { type: 'project', id: 'k2' } },
+      { id: 's2', date: '2026-12-10', start: 14 * 60 + 45, end: 15 * 60 + 15, title: 'Steuer', ref: { type: 'task', id: 't1' } },
+      { id: 's3', date: '2026-12-10', start: 8 * 60 + 10, end: 9 * 60, title: 'Mails', ref: { type: 'task', id: 'm' } },
+      { id: 's4', date: '2026-12-11', start: 14 * 60, end: 15 * 60, title: 'Anderer Tag', ref: { type: 'task', id: 'x' } },
+    ];
+    return d;
+  };
+
+  it('Fokusblock: Notiz nennt, woran gearbeitet wurde (nur Einheiten im Block); eigene Notiz bleibt davor', () => {
+    const d = focusData();
+    const fb = d.blocks.find(b => b.id === 'fb')!;
+    expect(isFocusBlock(d, fb)).toBe(true);
+    expect(isFocusBlock(d, d.blocks[0])).toBe(false);
+    expect(focusNotes(d, fb)).toBe('In der Fokuszeit:\n✓ Thesis: Kapitel 2 (45 min)\n• Steuer (30 min)');
+    expect(blockIcsExtras(d, fb).notes).toBe('Laptop mitnehmen\n\nIn der Fokuszeit:\n✓ Thesis: Kapitel 2 (45 min)\n• Steuer (30 min)');
+    const { ics } = blockToIcs(d, fb, 'Europe/Berlin');
+    expect(ics).toContain('SUMMARY:Fokuszeit\r\n');
+    expect(unfold(ics).find(l => l.startsWith('DESCRIPTION:'))).toBe('DESCRIPTION:Laptop mitnehmen\\n\\nIn der Fokuszeit:\\n✓ Thesis: Kapitel 2 (45 min)\\n• Steuer (30 min)');
+    // andere Blöcke: unverändert
+    expect(blockIcsExtras(d, d.blocks[0])).toEqual(effectiveExtras(d, d.blocks[0]));
+    // laufende Einheit
+    d.focusSessions![1] = { ...d.focusSessions![1], end: undefined };
+    expect(focusNotes(d, fb)).toContain('▶ Steuer (läuft)');
+  });
+
+  it('feste Fokuszeit: Notiz je Vorkommen; Zurücklesen ignoriert den Fokus-Abschnitt', () => {
+    const d = focusData();
+    const ev = d.events[0];
+    expect(isFocusEvent(ev)).toBe(true);
+    expect(eventIcsExtras(d, ev, { date: '2026-12-10', start: 480, end: 600 }).notes).toBe('In der Fokuszeit:\n• Mails (50 min)');
+    expect(eventIcsExtras(d, ev, { date: '2026-12-17', start: 480, end: 600 }).notes).toBeUndefined();
+    expect(stripFocusNotes('Laptop\n\nIn der Fokuszeit:\n✓ A (5 min)')).toBe('Laptop');
+    expect(stripFocusNotes('In der Fokuszeit:\n✓ A')).toBe('');
+    expect(stripFocusNotes('nur Notiz')).toBe('nur Notiz');
+    expect(stripFocusNotes(undefined)).toBeUndefined();
   });
 });

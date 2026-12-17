@@ -1,5 +1,5 @@
 /** Erzeugung von iCalendar-Text für AllPlan-Blöcke (inkl. VTIMEZONE, VALARM, Faltung, Escapes). */
-import type { Block, CalendarExtras, Data, Place, Source } from '../types';
+import type { Block, CalendarExtras, Data, FocusSession, Place, Source } from '../types';
 import { addDays, pad, parseIso, utcToWall, wallToUtc } from '../time';
 import { Component } from './parse';
 
@@ -201,6 +201,66 @@ export function effectiveExtras(data: Data, b: Block): CalendarExtras {
   return out;
 }
 
+// ------------------------------------------------------------------ Fokuszeit
+
+/** Überschrift des Abschnitts, den der Server an die Notiz von Fokuszeiten hängt (beim Zurücklesen entfernt). */
+export const FOCUS_NOTES_HEAD = 'In der Fokuszeit:';
+
+/** Fokusblock: Block der gemeinsamen Fokuszeit (Ziel mit focusTime). */
+export const isFocusBlock = (data: Data, b: Block) => b.source?.type === 'goal' && sourceOf(data, b)?.focusTime === true;
+
+/** Feste Fokuszeit (fester Termin mit kind 'focus'). */
+export const isFocusEvent = (ev: Source) => ev?.kind === 'focus';
+
+const validSession = (s: unknown): s is FocusSession => {
+  const x = s as FocusSession;
+  return !!x && typeof x === 'object' && typeof x.date === 'string' && typeof x.start === 'number' && typeof x.title === 'string';
+};
+
+/**
+ * Abschnitt „In der Fokuszeit:“ – woran in einer Fokuszeit gearbeitet wurde (Fokus-Einheiten, die sie überlappen),
+ * z. B. „✓ Thesis: Kapitel 2 (45 min)“. undefined, wenn nichts.
+ */
+export function focusNotes(data: Data, at: { date: string; start: number; end: number }): string | undefined {
+  const list = (Array.isArray(data.focusSessions) ? data.focusSessions : [])
+    .filter(validSession)
+    .filter(s => s.date === at.date && s.start < at.end && (typeof s.end === 'number' ? s.end : 1440) > at.start)
+    .sort((a, b) => a.start - b.start);
+  if (!list.length) return undefined;
+  const lines = list.map(s => {
+    const t = s.title.replace(/[\r\n]+/g, ' ').trim() || '(ohne Titel)';
+    if (typeof s.end !== 'number') return `▶ ${t} (läuft)`;
+    return `${s.done ? '✓' : '•'} ${t} (${Math.max(0, Math.round(s.end - s.start))} min)`;
+  });
+  return [FOCUS_NOTES_HEAD, ...lines].join('\n');
+}
+
+/** Notiz mit angehängtem Fokus-Abschnitt. */
+function withFocus(x: CalendarExtras, section: string | undefined): CalendarExtras {
+  if (!section) return x;
+  return { ...x, notes: x.notes ? `${x.notes}\n\n${section}` : section };
+}
+
+/** Notiz aus Apple ohne den Fokus-Abschnitt (damit er beim Zurücklesen nicht als eigene Notiz übernommen wird). */
+export function stripFocusNotes(notes: string | undefined): string | undefined {
+  if (notes === undefined) return undefined;
+  const i = notes.indexOf(FOCUS_NOTES_HEAD);
+  if (i < 0) return notes;
+  return notes.slice(0, i).replace(/\s+$/, '');
+}
+
+/** Zusatzfelder, wie sie im Kalenderobjekt eines Blocks stehen (Fokusblöcke mit Fokus-Abschnitt). */
+export function blockIcsExtras(data: Data, b: Block): CalendarExtras {
+  const x = effectiveExtras(data, b);
+  return isFocusBlock(data, b) ? withFocus(x, focusNotes(data, b)) : x;
+}
+
+/** Zusatzfelder eines Vorkommens eines festen Termins (feste Fokuszeiten mit Fokus-Abschnitt). */
+export function eventIcsExtras(data: Data, ev: Source, occ: { date: string; start: number; end: number }): CalendarExtras {
+  const x = eventExtras(data, ev);
+  return isFocusEvent(ev) ? withFocus(x, focusNotes(data, occ)) : x;
+}
+
 export interface BlockIcs {
   /** Vollständiger Text mit CRLF. */
   ics: string;
@@ -217,7 +277,7 @@ export const blockUid = (blockId: string) => `allplan-${String(blockId).replace(
  */
 export function blockToIcs(data: Data, b: Block, tz: string, opts: { now?: number; extras?: string[] } = {}): BlockIcs {
   return vcalendar(
-    { uid: blockUid(b.id), title: blockTitle(data, b), date: b.date, start: b.start, end: b.end, x: effectiveExtras(data, b), marker: `X-ALLPLAN-BLOCK:${escapeText(b.id)}` },
+    { uid: blockUid(b.id), title: blockTitle(data, b), date: b.date, start: b.start, end: b.end, x: blockIcsExtras(data, b), marker: `X-ALLPLAN-BLOCK:${escapeText(b.id)}` },
     tz, opts,
   );
 }
@@ -255,7 +315,7 @@ export function eventToIcs(
   // Ganztägig wie in Apple Kalender: DATE-Werte, Ende exklusiv (Tag nach dem letzten Tag), „frei“ (TRANSP)
   const allDay = !!occ.allDay;
   return vcalendar(
-    { uid: eventUid(ev.id, occ.date), title: eventTitle(data, ev), date: occ.date, start: occ.start, end: occ.end, endDate: occ.endDate, x: eventExtras(data, ev), marker: `X-ALLPLAN-EVENT:${escapeText(ev.id)}`,
+    { uid: eventUid(ev.id, occ.date), title: eventTitle(data, ev), date: occ.date, start: occ.start, end: occ.end, endDate: occ.endDate, x: eventIcsExtras(data, ev, occ), marker: `X-ALLPLAN-EVENT:${escapeText(ev.id)}`,
       transparent: isWindowEvent(ev) || allDay, allDay },
     tz, opts,
   );

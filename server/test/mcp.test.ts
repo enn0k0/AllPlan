@@ -217,7 +217,33 @@ describe('MCP: Werkzeuge', () => {
     expect(s.data.tasks.map(x => x.id)).toEqual(['a']);
     const info = await mcp.tool<{ today: string; projects: Json[] }>('get_schedule_info', { project: 'Haushalt' });
     expect(info.data.today).toBe('2026-12-10');
-    expect(info.data.projects[0]).toMatchObject({ weeklyTargetMinutes: 120, openTasks: 2, estimatedOpenMinutes: 60, overdue: [{ id: 'a' }] });
+    expect(info.data.projects[0]).toMatchObject({ weeklyTargetMinutes: 120, openTasks: 2, estimatedOpenMinutes: 60, focusQueueMinutes: 60, overdue: [{ id: 'a' }] });
+    expect((info.data as Json).focus).toBeNull(); // noch kein Planer-Dokument
+  });
+
+  it('get_schedule_info: Fokuszeit und Anfang der Fokus-Liste aus dem Planer-Dokument', async () => {
+    const { t, session, mcp } = await withProject();
+    const data = {
+      version: 4, events: [{ id: 'fx', kind: 'focus', title: 'Fokuszeit', start: 480, end: 600, weekdays: [3] }],
+      goals: [{ id: 'focus-time', title: 'Fokuszeit', kind: 'hours', target: 5, focusTime: true }], tasks: [], settings: {},
+      blocks: [{ id: 'fb', weekStart: '2026-12-07', date: '2026-12-11', start: 600, end: 720, source: { type: 'goal', id: 'focus-time' }, status: 'planned' }],
+      projectTasks: [
+        { id: 'a', projectId: 'p1', project: 'Haushalt', title: 'Fenster putzen', minutes: 60, priority: 2, done: false, deadline: '2026-12-09' },
+        { id: 'd', projectId: 'p2', project: 'Arbeit', title: 'Bericht', minutes: 90, priority: 2, done: false, deadline: '2026-12-12' },
+        { id: 'x', projectId: 'p2', project: 'Arbeit', title: 'Erledigt', minutes: 30, priority: 2, done: true },
+      ],
+      focusSessions: [{ id: 's', date: '2026-12-08', start: 600, end: 630, title: 'Bericht', ref: { type: 'project', id: 'd' } }],
+      focus: { order: ['project:d'] },
+    };
+    expect((await t.j('PUT', '/api/docs/planner', { token: session, origin: ORIGIN, body: { baseVersion: 0, data } })).status).toBe(200);
+    const info = await mcp.tool<{ focus: Json }>('get_schedule_info');
+    expect(info.data.focus).toMatchObject({
+      weeklyHours: 5, fixedFocusTimes: [{ weekdays: [3], start: 480, end: 600 }],
+      plannedNext7DaysMinutes: 120 + 120, // Fokusblock Fr + feste Fokuszeit Do (heute) workedThisWeekMinutes: 30, manualOrder: true, queueLength: 2,
+      queue: [{ id: 'd', title: 'Bericht', remainingMinutes: 60 }, { id: 'a', title: 'Fenster putzen', due: '2026-12-09' }],
+    });
+    const only = await mcp.tool<{ focus: Json }>('get_schedule_info', { project: 'Haushalt' });
+    expect((only.data.focus.queue as Json[]).map(q => q.id)).toEqual(['a']);
   });
 
   it('goalId: anlegen, ändern, erben (null), „kein Ziel“ (""), prüfen; list/get liefern es; Schema beschreibt es', async () => {

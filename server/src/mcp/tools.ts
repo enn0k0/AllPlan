@@ -5,7 +5,9 @@
 import type { Db } from '../db';
 import { applyOps, getItem, listItems, listProjects, Op } from '../projects/store';
 import { Column, defaultColumn, doneColumn, ITEM_FIELDS, LIMITS, newId, Rec, ValidationError } from '../projects/model';
-import { todayIn, addDays } from '../time';
+import { todayIn, addDays, weekdayOf } from '../time';
+import { loadDoc } from '../doc';
+import type { Data } from '../types';
 import type { Scope } from '../tokens';
 
 export class ToolError extends Error {}
@@ -245,14 +247,75 @@ const TASK_FIELDS_SCHEMA = {
     type: 'array', maxItems: LIMITS.checklist, description: 'Checklist (replaces the list); strings or {text, done}',
     items: { anyOf: [{ type: 'string' }, { type: 'object', properties: { text: { type: 'string' }, done: { type: 'boolean' } }, required: ['text'], additionalProperties: false }] },
   },
-  noSchedule: { type: 'boolean', description: 'true = the planner should not schedule this task automatically' },
+  noSchedule: { type: 'boolean', description: 'true = "not in focus time": the task does not appear in the planner\'s focus queue (open tasks are worked on in the shared focus time by default)' },
   goalId: {
     type: ['string', 'null'], maxLength: 64,
-    description: 'Weekly goal of the AllPlan planner whose time this task uses (goal id from the app; not validated by the server, unknown ids are ignored by the app). null = inherit from the parent task or the project\'s default goal, "" = explicitly no goal. Tasks with a goal are worked on inside the goal\'s time blocks (earliest due first) instead of getting own blocks.',
+    description: 'Weekly goal of the AllPlan planner that time spent on this task counts for (goal id from the app; not validated by the server, unknown ids are ignored by the app). null = inherit from the parent task or the project\'s default goal, "" = explicitly no goal. Tasks never get own calendar blocks: all open tasks are worked on in the shared focus time; the goal only receives the time.',
   },
 };
 
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
+
+// ------------------------------------------------------------------------------------------ Fokuszeit
+
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+
+/** Montag der Woche (Wochentag 0 = Montag). */
+const weekStart = (d: string) => addDays(d, -weekdayOf(d));
+
+/**
+ * Fokuszeit aus dem Planer-Dokument (nur lesen): Wochenstunden, feste Fokuszeiten, geplante Fokuszeit der nächsten
+ * 7 Tage, diese Woche gearbeitete Minuten und der Anfang der Fokus-Liste (Projektaufgaben). `projects`: nur diese.
+ */
+export function focusInfo(data: Data | null, today: string, projects?: Set<string>) {
+  if (!data || typeof data !== 'object') return null;
+  const goals = Array.isArray(data.goals) ? data.goals : [];
+  const goal = goals.filter(g => g && g.focusTime === true).sort((a, b) => String(a.id).localeCompare(String(b.id)))[0];
+  const events = (Array.isArray(data.events) ? data.events : []).filter(e => e && e.kind === 'focus' && isNum(e.start) && isNum(e.end));
+  const fixed = events.map(e => ({
+    ...(typeof e.date === 'string' ? { date: e.date } : { weekdays: Array.isArray(e.weekdays) ? e.weekdays : [] }),
+    start: e.start, end: e.end, ...(typeof e.placeId === 'string' ? { placeId: e.placeId } : {}),
+  }));
+  const until = addDays(today, 6);
+  let planned = 0;
+  for (const b of Array.isArray(data.blocks) ? data.blocks : [])
+    if (goal && b && b.source?.type === 'goal' && b.source.id === goal.id && b.status === 'planned' && b.date >= today && b.date <= until) planned += b.end - b.start;
+  for (let d = today; d <= until; d = addDays(d, 1))
+    for (const e of events) {
+      const skip = Array.isArray(e.skipDates) && (e.skipDates as unknown[]).includes(d);
+      if (!skip && (e.date === d || (typeof e.date !== 'string' && Array.isArray(e.weekdays) && (e.weekdays as unknown[]).includes(weekdayOf(d))))) planned += (e.end as number) - (e.start as number);
+    }
+  const ws = weekStart(today);
+  const sessions = (Array.isArray(data.focusSessions) ? data.focusSessions : []).filter(s => s && typeof s.date === 'string' && isNum(s.start));
+  const worked = sessions.filter(s => s.date >= ws && s.date <= addDays(ws, 6) && isNum(s.end)).reduce((n, s) => n + Math.max(0, (s.end as number) - s.start), 0);
+  const running = sessions.find(s => s.end === undefined);
+  const excluded = new Set(Array.isArray((data.focus as { excludedProjects?: unknown })?.excludedProjects) ? (data.focus as { excludedProjects: unknown[] }).excludedProjects : []);
+  const order = Array.isArray((data.focus as { order?: unknown })?.order) ? ((data.focus as { order: unknown[] }).order) : [];
+  const pos = new Map(order.map((k, i) => [k, i]));
+  const spent = new Map<string, number>();
+  for (const s of sessions) if (s.ref?.type === 'project' && isNum(s.end)) spent.set(s.ref.id, (spent.get(s.ref.id) ?? 0) + Math.max(0, s.end - s.start));
+  const open = (Array.isArray(data.projectTasks) ? data.projectTasks : [])
+    .filter(t => t && t.done !== true && !excluded.has(t.projectId) && (!projects || projects.has(String(t.projectId))));
+  const key = (t: { id: string }) => `project:${t.id}`;
+  open.sort((a, b) => {
+    const pa = pos.get(key(a)), pb = pos.get(key(b));
+    if (pa !== undefined || pb !== undefined) return (pa ?? Infinity) - (pb ?? Infinity);
+    return String(a.deadline ?? '9999').localeCompare(String(b.deadline ?? '9999')) || Number(a.priority ?? 3) - Number(b.priority ?? 3) || String(a.title).localeCompare(String(b.title));
+  });
+  return {
+    weeklyHours: goal && isNum(goal.target) ? goal.target : 0,
+    fixedFocusTimes: fixed,
+    plannedNext7DaysMinutes: planned,
+    workedThisWeekMinutes: worked,
+    ...(running ? { running: { title: running.title, since: running.start, date: running.date } } : {}),
+    manualOrder: order.length > 0,
+    queue: open.slice(0, 20).map(t => ({
+      id: t.id, title: t.title, project: t.project ?? null, due: t.deadline ?? null,
+      remainingMinutes: isNum(t.minutes) && t.minutes > 0 ? Math.max(0, t.minutes - (spent.get(t.id) ?? 0)) : null,
+    })),
+    queueLength: open.length,
+  };
+}
 
 // ------------------------------------------------------------------------------------------ Werkzeuge
 
@@ -260,7 +323,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'list_projects',
     title: 'List projects',
-    description: 'Lists all AllPlan projects with their status columns (one column is the "done" column), task counts, weekly time target and default goal (goalId: weekly goal of the planner inherited by tasks without own goalId).',
+    description: 'Lists all AllPlan projects with their status columns (one column is the "done" column), task counts, weekly time share in the focus time and default goal (goalId: weekly goal of the planner that time on tasks without own goalId counts for).',
     inputSchema: obj({ includeArchived: { type: 'boolean', description: 'Include archived projects (default false)' } }),
     write: false,
     run: async (a, c) => {
@@ -484,7 +547,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'get_schedule_info',
     title: 'Schedule info',
-    description: 'Read-only planning overview per project: weekly time target, open tasks, total estimated remaining minutes, tasks without estimate, overdue and due within 7 days. The server does not know the planner\'s time blocks; actual scheduling happens in the AllPlan app.',
+    description: 'Read-only planning overview per project (weekly time share, open tasks, estimated remaining minutes, tasks without estimate, overdue, due within 7 days) plus the shared focus time: weekly focus hours, fixed focus times, focus time planned in the next 7 days, focus minutes worked this week, and the start of the focus queue (open tasks, in the app\'s manual order if set, otherwise by due date and priority – the app\'s own suggestion may differ). Tasks are not scheduled as fixed blocks; they are worked on in the focus time.',
     inputSchema: obj({ project: S.str('Project id or name (default: all active projects)') }),
     write: false,
     run: async (a, c) => {
@@ -496,6 +559,7 @@ export const TOOLS: Tool[] = [
       const week = addDays(today, 7);
       return {
         today,
+        focus: focusInfo((await loadDoc(c.db)).data, today, ref ? new Set(list.map(p => p.id)) : undefined),
         projects: list.map(p => {
           const open = v.items.filter(i => i.projectId === p.id && !isDone(i, p));
           const est = open.filter(i => i.estimate != null);
@@ -505,6 +569,8 @@ export const TOOLS: Tool[] = [
             goalId: p.goalId ?? null,
             openTasks: open.length,
             estimatedOpenMinutes: est.reduce((s, i) => s + Number(i.estimate), 0),
+            focusQueueMinutes: est.filter(i => !i.noSchedule).reduce((s, i) => s + Number(i.estimate), 0),
+            // älterer Name (bis zur Fokuszeit), gleicher Wert
             schedulableMinutes: est.filter(i => !i.noSchedule).reduce((s, i) => s + Number(i.estimate), 0),
             tasksWithoutEstimate: open.filter(i => i.estimate == null).map(i => ({ id: i.id, title: i.title })).slice(0, 50),
             overdue: open.filter(i => i.due && String(i.due) < today).map(i => ({ id: i.id, title: i.title, due: i.due })),
