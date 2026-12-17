@@ -4,13 +4,14 @@ import { defined, eventPatch, suggestIndex, suggestTitles, Suggestion, taskPatch
 import { SuggestField } from './Suggest';
 import { emptyData, migrate } from './store';
 import { cleanExtras } from './extras';
-import { AlarmPicker, DetailsSection } from './Details';
+import { AlarmPicker, extrasSummary, ExtrasFields } from './Details';
+import { Advanced } from './Advanced';
 import { exceptionsOf, resetOccurrence } from './exceptions';
 import { fmtDay, fmtDuration, hmToMin, minToHm, nowInfo, uid, WEEKDAYS } from './time';
 import { Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
 import { AppleCalendarField } from './appleCalendars';
 import type { AppleCalendarInfo } from './types';
-import { displayColor, paletteOf } from './theme';
+import { PALETTE } from './theme';
 import { AppearanceSettings } from './Appearance';
 import { cleanPrefs, eventTitle, isWindow, placeById, windowColor } from './places';
 import { PlacePrefsField, PlaceSelect } from './PlacesUI';
@@ -43,8 +44,7 @@ function upsert<T extends { id: string }>(list: T[], item: T) {
 /* ---------------- Ziele ---------------- */
 
 export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Update; appleCals?: AppleCalendarInfo[] }) {
-  // Farben aus dem aktiven Farbprofil
-  const palette = paletteOf(data.settings);
+  const palette = PALETTE;
   const blank = (): Goal => ({ id: uid(), title: '', kind: 'sessions', target: 3, sessionMinutes: 60, window: 'any', days: [0, 1, 2, 3, 4, 5, 6], color: palette[data.goals.length % palette.length] });
   const [g, setG] = useState<Goal>(blank);
   const set = (p: Partial<Goal>) => setG({ ...g, ...p });
@@ -59,7 +59,8 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
       maxPerDay: g.kind === 'hours' && g.maxPerDay ? g.maxPerDay : undefined,
       maxBlock: g.kind === 'hours' && g.maxBlock && g.maxBlock >= g.sessionMinutes ? g.maxBlock : undefined,
       preferredDays: g.preferredDays?.length ? g.preferredDays : undefined,
-      carryOver: !daily && g.carryOver ? true : undefined,
+      // „Verpasstes übertragen“ entfällt (altes Feld wird beim Speichern entfernt)
+      carryOver: undefined,
       noConsecutive: g.noConsecutive || undefined,
       inFocus: !daily && g.inFocus ? true : undefined,
     };
@@ -79,7 +80,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
       <ul className="list">
         {data.goals.filter(x => !x.focusTime).map(x => (
           <li key={x.id} onClick={() => setG(x)} className={x.id === g.id ? 'sel' : ''}>
-            <i style={{ background: displayColor(data.settings, x.color) }} />
+            <i style={{ background: x.color }} />
             <span>{x.title}</span>
             <span className="muted">{x.kind === 'daily' ? `täglich ${x.sessionMinutes} min` : x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {x.inFocus ? 'in der Fokuszeit' : WINDOW_LABEL[x.window]}{(n => (n ? ` · ${n} ${n === 1 ? 'Aufgabe' : 'Aufgaben'}` : ''))((data.projectTasks ?? []).filter(t => !t.done && t.goalId === x.id).length)}</span>
           </li>
@@ -107,29 +108,16 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
               {Object.entries(WINDOW_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </Field>
-          <Field label="Frühestens (optional)">{timeInput(g.earliest, earliest => set({ earliest }))}</Field>
-          <Field label="Spätestens (optional)">{timeInput(g.latest, latest => set({ latest }))}</Field>
-          {g.kind === 'hours' && <Field label="Maximalblock (min, optional)">
-            <input type="number" min={15} step={15} value={g.maxBlock ?? ''} onChange={e => set({ maxBlock: e.target.value ? Math.max(15, Math.round(Number(e.target.value))) : undefined })} />
-          </Field>}
-          {g.kind === 'hours' && <Field label="Max. Blöcke pro Tag (optional)">
-            <input type="number" min={1} step={1} value={g.maxPerDay ?? ''} onChange={e => set({ maxPerDay: e.target.value ? Math.max(1, Math.round(Number(e.target.value))) : undefined })} />
-          </Field>}
         </div>
-        {badRange && <p className="err">Zwischen „Frühestens“ und „Spätestens“ muss mindestens eine Einheit passen.</p>}
         <Field label="Erlaubte Tage"><DayPicker value={g.days} onChange={days => set({ days })} /></Field>
         {!daily && <Field label="Bevorzugte Tage (optional)"><DayPicker value={g.preferredDays ?? []} onChange={preferredDays => set({ preferredDays })} /></Field>}
-        {check('Nie an aufeinanderfolgenden Tagen', g.noConsecutive, noConsecutive => set({ noConsecutive }))}
-        {!daily && check('Verpasstes der Vorwoche übertragen', g.carryOver, carryOver => set({ carryOver }))}
-        <PlacePrefsField places={data.places ?? []} value={g} onChange={set} />
         <Field label="Farbe">
-          <div className="colors">{(shown => [...(palette.includes(shown) ? [] : [shown]), ...palette])(displayColor(data.settings, g.color)).map(c => (
-            <button type="button" key={c} style={{ background: c }} className={c === displayColor(data.settings, g.color) ? 'on' : ''}
-              aria-label={`Farbe ${c}`} aria-pressed={c === displayColor(data.settings, g.color)} onClick={() => set({ color: c })} />
+          <div className="colors">{(shown => [...(palette.includes(shown) ? [] : [shown]), ...palette])(g.color).map(c => (
+            <button type="button" key={c} style={{ background: c }} className={c === g.color ? 'on' : ''}
+              aria-label={`Farbe ${c}`} aria-pressed={c === g.color} onClick={() => set({ color: c })} />
           ))}</div>
         </Field>
-        <AppleCalendarField calendars={appleCals} value={g.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
-        <DetailsSection key={g.id} value={g} onChange={set} places={data.places ?? []} />
+        {badRange && <p className="err">Zwischen „Frühestens“ und „Spätestens“ muss mindestens eine Einheit passen.</p>}
         {/* Fokuszeit (bewusst eigener Abschnitt) */}
         {!daily && (
           <fieldset className="focus-opt">
@@ -139,6 +127,26 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
               der Fokuszeit zählt für das Wochenziel. Aus (z. B. Sport, Lesen): eigene Blöcke im Kalender.</p>
           </fieldset>
         )}
+        <Advanced form="goal" summary={[
+          g.earliest != null && `ab ${minToHm(g.earliest)}`, g.latest != null && `bis ${minToHm(g.latest)}`,
+          g.kind === 'hours' && !!g.maxBlock && `max. ${g.maxBlock} min`, g.kind === 'hours' && !!g.maxPerDay && `max. ${g.maxPerDay}/Tag`,
+          g.noConsecutive && 'nie an Folgetagen', !!(g.preferredPlaces?.length || g.excludedPlaces?.length) && 'Orte',
+          !!g.appleCalendar && 'Apple-Kalender', ...extrasSummary(g, data.places)]}>
+          <div className="grid2">
+            <Field label="Frühestens (optional)">{timeInput(g.earliest, earliest => set({ earliest }))}</Field>
+            <Field label="Spätestens (optional)">{timeInput(g.latest, latest => set({ latest }))}</Field>
+            {g.kind === 'hours' && <Field label="Maximalblock (min, optional)">
+              <input type="number" min={15} step={15} value={g.maxBlock ?? ''} onChange={e => set({ maxBlock: e.target.value ? Math.max(15, Math.round(Number(e.target.value))) : undefined })} />
+            </Field>}
+            {g.kind === 'hours' && <Field label="Max. Blöcke pro Tag (optional)">
+              <input type="number" min={1} step={1} value={g.maxPerDay ?? ''} onChange={e => set({ maxPerDay: e.target.value ? Math.max(1, Math.round(Number(e.target.value))) : undefined })} />
+            </Field>}
+          </div>
+          {check('Nie an aufeinanderfolgenden Tagen', g.noConsecutive, noConsecutive => set({ noConsecutive }))}
+          <PlacePrefsField places={data.places ?? []} value={g} onChange={set} />
+          <AppleCalendarField calendars={appleCals} value={g.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
+          <ExtrasFields key={g.id} value={g} onChange={set} places={data.places ?? []} />
+        </Advanced>
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
           {editing && <>
@@ -241,15 +249,21 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
           {!weekly && <Field label="Endet am (mehrtägig)"><input type="date" min={ev.date} value={ev.endDate && ev.endDate > ev.date! ? ev.endDate : ev.date} onChange={e => set({ endDate: e.target.value && e.target.value > ev.date! ? e.target.value : undefined })} /></Field>}
           {!allDay && <Field label="Von"><input type="time" value={minToHm(ev.start)} onChange={e => e.target.value && set({ start: hmToMin(e.target.value) })} /></Field>}
           {!allDay && <Field label="Bis"><input type="time" value={minToHm(ev.end)} onChange={e => e.target.value && set({ end: hmToMin(e.target.value) })} /></Field>}
-          {!win && !allDay && <Field label="Anfahrt (min)"><input type="number" min={0} step={5} value={ev.travelBefore ?? 0} onChange={e => set({ travelBefore: Math.max(0, Number(e.target.value)) || undefined })} /></Field>}
-          {!win && !allDay && <Field label="Rückweg (min)"><input type="number" min={0} step={5} value={ev.travelAfter ?? 0} onChange={e => set({ travelAfter: Math.max(0, Number(e.target.value)) || undefined })} /></Field>}
         </div>
         {!win && <AllDayToggle value={allDay} onChange={on => setEv(setAllDay(ev, on))} />}
         {allDay && <p className="muted small">Ganztägig: steht in der Ganztagszeile und blockiert die Planung nicht (wie ganztägige Termine aus Apple Kalender). Für freie Tage gibt es „Urlaub“.</p>}
         {weekly && <Field label="Tage"><DayPicker value={ev.weekdays ?? []} onChange={weekdays => set({ weekdays })} /></Field>}
-        <AppleCalendarField calendars={appleCals} value={ev.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
-        {!win && <DetailsSection key={ev.id} value={ev} onChange={set} apple={false} places={places} suggest={idx} />}
         {badTime && <p className="err">Ende muss nach dem Beginn liegen.</p>}
+        {(!win || appleCals) && <Advanced form="event" summary={[
+          !win && !allDay && !!(ev.travelBefore || ev.travelAfter) && `Fahrt ${(ev.travelBefore ?? 0) + (ev.travelAfter ?? 0)} min`,
+          !!ev.appleCalendar && 'Apple-Kalender', ...(win ? [] : extrasSummary(ev, places))]}>
+          {!win && !allDay && <div className="grid2">
+            <Field label="Anfahrt (min)"><input type="number" min={0} step={5} value={ev.travelBefore ?? 0} onChange={e => set({ travelBefore: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
+            <Field label="Rückweg (min)"><input type="number" min={0} step={5} value={ev.travelAfter ?? 0} onChange={e => set({ travelAfter: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
+          </div>}
+          <AppleCalendarField calendars={appleCals} value={ev.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
+          {!win && <ExtrasFields key={ev.id} value={ev} onChange={set} apple={false} places={places} suggest={idx} />}
+        </Advanced>}
         {editing && weekly && exc.length > 0 && <>
           <h3>Ausnahmen ({exc.length})</h3>
           <ul className="exc">
@@ -323,9 +337,13 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
         </div>
         <p className="muted small">Aufgaben werden nicht fest eingeplant: Sie stehen in der Fokus-Liste und werden in der Fokuszeit erledigt
           (Frist und Dauer bestimmen, wann sie drankommen).</p>
-        <PlacePrefsField places={data.places ?? []} value={t} onChange={set} />
-        <AppleCalendarField calendars={appleCals} value={t.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
-        <DetailsSection key={t.id} value={t} onChange={set} places={data.places ?? []} suggest={idx} />
+        <Advanced form="task" summary={[
+          !!(t.preferredPlaces?.length || t.excludedPlaces?.length) && 'Orte',
+          !!t.appleCalendar && 'Apple-Kalender', ...extrasSummary(t, data.places)]}>
+          <PlacePrefsField places={data.places ?? []} value={t} onChange={set} />
+          <AppleCalendarField calendars={appleCals} value={t.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
+          <ExtrasFields key={t.id} value={t} onChange={set} places={data.places ?? []} suggest={idx} />
+        </Advanced>
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
           {editing && <>
@@ -390,16 +408,20 @@ export function SettingsPanel({ data, update, projects }: { data: Data; update: 
       <div className="grid2">
         <Field label="Tag beginnt"><input type="time" value={minToHm(s.dayStart)} onChange={e => e.target.value && set({ dayStart: hmToMin(e.target.value) })} /></Field>
         <Field label="Tag endet"><input type="time" value={minToHm(s.dayEnd)} onChange={e => e.target.value && set({ dayEnd: hmToMin(e.target.value) })} /></Field>
-        <Field label="Puffer zwischen Blöcken (min)"><input type="number" min={0} step={5} value={s.buffer} onChange={e => set({ buffer: Number(e.target.value) })} /></Field>
-        <Field label="Max. geplant pro Tag (h)"><input type="number" min={0.5} step={0.5} value={s.maxPerDay / 60} onChange={e => set({ maxPerDay: Number(e.target.value) * 60 })} /></Field>
       </div>
-      <p className="muted">„Max. geplant pro Tag“ zählt nur Ziele und Aufgaben, nicht feste Termine.</p>
       <Field label="Standard-Erinnerung (vorher)">
         <AlarmPicker value={s.defaultAlarms} onChange={defaultAlarms => set({ defaultAlarms: defaultAlarms ?? [] })} />
       </Field>
-      <p className="muted small">Gilt für alles ohne eigene Erinnerung (Ziele, Aufgaben, Termine, Apple-Termine) – als Mitteilung
-        in der App und als Erinnerung in Apple Kalender. Mehrere Zeiten möglich; „keine“ schaltet sie ab.</p>
-      <Field label="Freie Tage (keine Ziele und Aufgaben)"><DayPicker value={s.freeDays ?? []} onChange={freeDays => set({ freeDays })} /></Field>
+      <p className="muted small">Gilt für alles ohne eigene Erinnerung (Ziele, Aufgaben, Termine, Apple-Termine). Mehrere Zeiten möglich; „keine“ schaltet sie ab.</p>
+      <Advanced form="settings-plan" summary={[
+        `Puffer ${s.buffer} min`, `max. ${fmtDuration(s.maxPerDay)}/Tag`, !!s.freeDays?.length && `frei: ${s.freeDays.map(w => WEEKDAYS[w]).join(' ')}`]}>
+        <div className="grid2">
+          <Field label="Puffer zwischen Blöcken (min)"><input type="number" min={0} step={5} value={s.buffer} onChange={e => set({ buffer: Number(e.target.value) })} /></Field>
+          <Field label="Max. geplant pro Tag (h)"><input type="number" min={0.5} step={0.5} value={s.maxPerDay / 60} onChange={e => set({ maxPerDay: Number(e.target.value) * 60 })} /></Field>
+        </div>
+        <p className="muted small">„Max. geplant pro Tag“ zählt nur Ziele und Aufgaben, nicht feste Termine.</p>
+        <Field label="Freie Tage (keine Ziele und Aufgaben)"><DayPicker value={s.freeDays ?? []} onChange={freeDays => set({ freeDays })} /></Field>
+      </Advanced>
       <h3>Darstellung</h3>
       <AppearanceSettings settings={s} update={update} />
       <label className="abs-check">
@@ -412,8 +434,12 @@ export function SettingsPanel({ data, update, projects }: { data: Data; update: 
       <div className="row">
         <button onClick={exportJson}>Backup exportieren</button>
         <label className="button">Backup importieren<input type="file" accept="application/json" hidden onChange={e => importJson(e.target.files?.[0])} /></label>
-        <button className="danger" onClick={() => confirm('Wirklich alle Daten löschen?') && update(() => emptyData())}>Alles löschen</button>
       </div>
+      <Advanced form="settings-data">
+        <div className="row">
+          <button className="danger" onClick={() => confirm('Wirklich alle Daten löschen?') && update(() => emptyData())}>Alles löschen</button>
+        </div>
+      </Advanced>
     </div>
   );
 }

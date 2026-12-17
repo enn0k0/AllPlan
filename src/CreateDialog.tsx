@@ -15,6 +15,7 @@ import { DayRange, isMultiDay, validRange, withRange } from './multiday';
 import { AllDayToggle, RangeEditor } from './PopupParts';
 import { allDayText } from './allday';
 import { PlaceSelect } from './PlacesUI';
+import { Advanced } from './Advanced';
 
 type Kind = 'event' | 'focus' | 'goal' | 'window';
 const KINDS: [Kind, string][] = [['event', 'Fester Termin'], ['focus', 'Fokuszeit'], ['goal', 'Einheit eines Ziels'], ['window', 'Zeitfenster an Ort']];
@@ -155,15 +156,19 @@ export function CreateDialog({ at, data, update, appleCals, onClose }: Props) {
           <SuggestField label="Titel" autoFocus value={title} onChange={setTitle} enterKeyHint="done"
             placeholder="z. B. Zahnarzt" suggestions={q => suggestTitles(idx, q)} onPick={pickTitle} />
         )}
-        {(kind === 'event' || kind === 'focus') && (
-          <SuggestField label="Ort (optional)" className="create-loc" value={locText} placeholder={places.length ? 'Ort oder Adresse' : 'z. B. Fitnessstudio'}
-            onChange={v => setExtras(x => ({ ...x, placeId: undefined, location: v }))}
-            suggestions={q => suggestLocations(idx, q)} heading="Orte"
-            onPick={s => setExtras(x => ({ ...x, placeId: s.attrs.placeId, location: s.attrs.placeId ? undefined : s.attrs.location ?? s.title }))} />
-        )}
         {kind === 'event' && <AllDayToggle value={allDayOn} onChange={toggleAllDay} />}
         {ranged ? <RangeEditor value={range} onChange={setRange} allDay={allDay} /> : <TimeRangeWheel value={span} onChange={setSpan} />}
-        {kind !== 'goal' && <AppleCalendarField calendars={appleCals} value={appleCalendar} onChange={setAppleCalendar} />}
+        {(kind === 'event' || kind === 'focus' || (kind === 'window' && appleCals)) && (
+          <Advanced form="create" summary={[kind !== 'window' && locText.trim() && `📍 ${locText.trim()}`, !!appleCalendar && 'Apple-Kalender']}>
+            {(kind === 'event' || kind === 'focus') && (
+              <SuggestField label="Ort (optional)" className="create-loc" value={locText} placeholder={places.length ? 'Ort oder Adresse' : 'z. B. Fitnessstudio'}
+                onChange={v => setExtras(x => ({ ...x, placeId: undefined, location: v }))}
+                suggestions={q => suggestLocations(idx, q)} heading="Orte"
+                onPick={s => setExtras(x => ({ ...x, placeId: s.attrs.placeId, location: s.attrs.placeId ? undefined : s.attrs.location ?? s.title }))} />
+            )}
+            <AppleCalendarField calendars={appleCals} value={appleCalendar} onChange={setAppleCalendar} />
+          </Advanced>
+        )}
         <p className="muted small">
           {allDay ? allDayText(range) + (multi ? ` (${fmtDay(range.date)} – ${fmtDay(range.endDate!)})` : '')
             : multi ? `${fmtDay(range.date)} ${minToHm(range.start)} – ${fmtDay(range.endDate!)} ${minToHm(range.end)}` : `${minToHm(start)}–${minToHm(end)}`}

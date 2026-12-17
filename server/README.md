@@ -331,7 +331,7 @@ ihrem Zeitpunkt raus (im Mittel also pünktlich).
 
 | Art | Wann | Bedingung |
 | --- | --- | --- |
-| Erinnerung | Beginn − Vorlaufzeit (Erinnerungen des Blocks/der Quelle bzw. Termins, sonst Standard-Erinnerung); je Eintrag nur die nächste fällige; nicht mehr nach Beginn + 5 min | „Erinnerungen über“ = Push oder beides; geplanter Block oder fester Termin (wöchentliche nicht im Urlaub) |
+| Erinnerung | Beginn − Vorlaufzeit (Erinnerungen des Blocks/der Quelle bzw. Termins, sonst Standard-Erinnerung); je Eintrag nur die nächste fällige; nicht mehr nach Beginn + 5 min | Apple-Abgleich nicht eingerichtet oder ausgeschaltet (sonst kommen Erinnerungen über Apple); geplanter Block oder fester Termin (wöchentliche nicht im Urlaub) |
 | Block verpasst – neu planen? | nach dem Ende eines geplanten (oder von der App als verpasst markierten) Blocks, bis 2 h danach | `missed` (Standard an) |
 | Morgen-Briefing | täglich um `briefingAt`, bis 2 h danach | `briefing` |
 | Wochenbilanz | sonntags 18:00, bis 3 h danach | `weekly` |
@@ -341,8 +341,9 @@ ihrem Zeitpunkt raus (im Mittel also pünktlich).
 - **Keine Doppel:** Jede Mitteilung hat einen Schlüssel (Tabelle `push_sent`, 7 Tage aufbewahrt) und kommt einmal.
   Gesendet wird an alle angemeldeten Geräte; als gesendet gilt sie, sobald ein Gerät sie angenommen hat (bei
   vorübergehenden Fehlern wird es im nächsten Lauf erneut versucht).
-- **Apple Kalender:** Bei „Erinnerungen über: Push“ schreibt der Server keine `VALARM`s in die Kalenderobjekte
-  (sonst kämen Erinnerungen doppelt); bei „Apple-Kalender“ (Standard) und „beides“ wie bisher.
+- **Apple Kalender:** Ist der Apple-Abgleich eingerichtet und eingeschaltet, stehen Erinnerungen als `VALARM` in den
+  Kalenderobjekten und kommen **nicht** zusätzlich per Push (keine Doppel). Eine Auswahl „Erinnerungen über“ gibt es
+  nicht mehr (`settings.notify.channel` wird ignoriert).
 - **Gebündelt:** Je Lauf höchstens eine Nachricht je Gerät; mehrere fällige Mitteilungen werden zusammengefasst
   („AllPlan – 3 Mitteilungen“).
 - **Antippen** öffnet die App am richtigen Tag und den Block bzw. Termin (`?day=YYYY-MM-DD&block=<id>` bzw.

@@ -6,7 +6,6 @@ import { reschedulable } from './blockMove';
 import { focusGoal, FOCUS_DEFAULTS, sessionsIn } from './focus';
 import { minToHm, Now, weekdayOf, WEEKDAYS } from './time';
 import { DayRange, isMultiDay, rangeSegment, segmentEdges } from './multiday';
-import { displayColor } from './theme';
 import { Block, Data, ExternalEvent, FixedEvent, TASK_COLOR } from './types';
 import { EntryIcon, entryIcons, recurringExternal } from './entryIcon';
 import { blockCalendarColor, eventCalendarColor, safeHex } from './appleCalendars';
@@ -101,15 +100,14 @@ function layout(items: Item[]) {
 export const colorOf = (data: Data, b: Block) => {
   const c = b.source.type === 'goal' ? data.goals.find(g => g.id === b.source.id)?.color
     : b.source.type === 'project' ? safeHex(data.projectTasks?.find(t => t.id === b.source.id)?.color) : undefined;
-  // Ziel-Farbe ggf. auf das aktive Farbprofil abgebildet (Einstellung „Eintragsfarben an Profil anpassen“)
-  return c ? displayColor(data.settings, c) : TASK_COLOR;
+  return c || TASK_COLOR;
 };
 
 /** Farbe eines Apple-Termins (Kalenderfarbe; nur echte Hex-Farben gelangen in CSS). */
 export const externalColor = (_data: Data, x: ExternalEvent) => safeHex(x.color) ?? 'var(--event)';
 
 /** Farbe der Fokuszeit (Farbe des Fokus-Ziels bzw. Standard). */
-export const focusColor = (data: Data) => displayColor(data.settings, safeHex(focusGoal(data)?.color) ?? FOCUS_DEFAULTS.color);
+export const focusColor = (data: Data) => safeHex(focusGoal(data)?.color) ?? FOCUS_DEFAULTS.color;
 
 /** Endgültige Farbe eines Eintrags – die einzige Stelle, an der Einträge ihre Farbe bekommen. */
 export const itemColor = (data: Data, it: Item | { kind: 'event'; ev: FixedEvent } | { kind: 'block'; b: Block } | { kind: 'external'; x: ExternalEvent }) =>

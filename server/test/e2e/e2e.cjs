@@ -148,6 +148,13 @@ const localData = page => page.evaluate(() => JSON.parse(localStorage.getItem('a
 const syncDocState = page => page.evaluate(() => JSON.parse(localStorage.getItem('allplan:sync:planner') || 'null'));
 
 /** Schließt ein offenes Sheet (Einstellungen/Verwalten), damit der Kalender wieder bedienbar ist. */
+/** Abschnitt „Erweitert“ eines Formulars öffnen (falls zu); `form` = data-form, z. B. 'goal', 'event', 'settings-apple'. */
+async function openAdvanced(scope, form) {
+  const d = scope.locator(`details.advanced[data-form="${form}"]`).first();
+  await d.waitFor({ timeout: 10000 });
+  if (!(await d.evaluate(e => e.open))) await d.locator('summary').first().click();
+}
+
 async function closeSheet(page) {
   if (await page.locator('.msheet').count()) {
     await page.locator('.msheet-head button[aria-label="Schließen"]').click();
@@ -214,7 +221,7 @@ async function editGoal(page, oldTitle, patch) {
   if (patch.title !== undefined) await page.getByLabel('Name').fill(patch.title);
   if (patch.target !== undefined) await page.getByLabel('Wie oft').fill(String(patch.target));
   if (patch.location !== undefined || patch.alarm !== undefined) {
-    await page.locator('details.extras summary').click();
+    await openAdvanced(page, 'goal');
     if (patch.location !== undefined) await page.getByLabel('Ort').fill(patch.location);
     if (patch.alarm !== undefined) await page.locator('details.extras .alarms button', { hasText: patch.alarm }).first().click();
   }
@@ -364,6 +371,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     assert(g.location === 'Fitnessstudio' && JSON.stringify(g.alarms) === '[10]', `Ziel: ${JSON.stringify(g)}`);
     await tab(A, '⚙');
     await A.getByLabel('Mit Apple Kalender abgleichen').check();
+    await openAdvanced(A, 'settings-apple');
     await A.getByLabel('Nur auf Knopfdruck').check();
     await waitFor(async () => { const s = (await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json; return s.enabled && s.mode === 'manual'; }, 'Einstellungen gespeichert');
     await A.getByRole('button', { name: 'Jetzt mit Apple abgleichen' }).click();
@@ -564,6 +572,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
   await step('Apple 4b) Apple-Kalender „Arbeit“ für Ziel und neuen Termin: Auswahl, Schreiben, Farbe auf beiden Geräten', async () => {
     await tab(A, 'Ziele');
     await A.locator('ul.list li', { hasText: 'Sport' }).first().click();
+    await openAdvanced(A, 'goal');
     const sel = A.getByLabel('Apple-Kalender');
     await sel.waitFor({ timeout: 10000 });
     const opts = (await sel.locator('option').allInnerTexts()).map(s => s.trim());
@@ -573,6 +582,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await tab(A, 'Termine');
     const f = A.locator('form.form').first();
     await f.getByLabel('Titel').fill('E2E-Kurs');
+    await openAdvanced(f, 'event');
     await f.getByLabel('Apple-Kalender').selectOption({ label: '● Arbeit' });
     await f.getByRole('button', { name: 'Hinzufügen' }).click();
     await settled(A);
@@ -622,6 +632,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     assert((await dlg.getByLabel('Titel').inputValue()) === 'E2E-Kurs', 'Titel nicht übernommen');
     assert(!(await dlg.getByRole('listbox').count()), 'Liste nach dem Übernehmen noch offen');
     const arbeitId = (await localData(A)).appleCalendars.find(c => c.name === 'Arbeit').id;
+    await openAdvanced(dlg, 'create');
     assert((await dlg.getByLabel('Apple-Kalender').inputValue()) === arbeitId, 'Apple-Kalender nicht übernommen');
     await dlg.getByRole('button', { name: 'Abbrechen' }).click();
     // Mac: Termine → Titel tippen → ↓ + Enter wählt, Esc schließt nur die Liste
@@ -633,6 +644,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await title.press('ArrowDown');
     await title.press('Enter');
     assert((await title.inputValue()) === 'E2E-Kurs', 'Titel per Tastatur nicht übernommen');
+    await openAdvanced(f, 'event');
     assert((await f.getByLabel('Apple-Kalender').inputValue()) === arbeitId, 'Apple-Kalender (Mac) nicht übernommen');
     await title.fill('');
     await title.pressSequentially('E2E', { delay: 20 });
@@ -650,6 +662,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     const konzert0 = (await fakeCal('Privat')).objects.find(o => o.name === 'konzert.ics');
     await tab(A, 'Ziele');
     await A.locator('ul.list li', { hasText: 'Sport' }).first().click();
+    await openAdvanced(A, 'goal');
     await A.getByLabel('Apple-Kalender').selectOption({ label: '● Privat' });
     await A.getByRole('button', { name: 'Speichern' }).click();
     await settled(A);
@@ -852,6 +865,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
   await step('Apple 6) Modus „automatisch“: Cron gleicht ab', async () => {
     await tab(A, '⚙');
     await A.getByLabel('Mit Apple Kalender abgleichen').check();
+    await openAdvanced(A, 'settings-apple');
     await A.getByLabel('Automatisch (alle 15 min)').check();
     await waitFor(async () => { const s = (await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json; return s.enabled && s.mode === 'auto'; }, 'auto');
     const n0 = await fakeLogLen();
@@ -891,14 +905,17 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await closeSheet(A);
     await tab(A, '⚙');
     const box = A.locator('.notify');
+    await openAdvanced(box, 'settings-notify');
     await box.getByText('E2E-Gerät').waitFor({ timeout: 10000 });
     const n0 = PUSH.reqs.length;
     await box.getByRole('button', { name: 'Testnachricht senden' }).click();
     await box.getByText('Testnachricht an 1 Gerät gesendet.').waitFor({ timeout: 10000 });
     assert(PUSH.reqs.length === n0 + 1, 'Knopf hat nichts gesendet');
-    // Kanal „nur Push“ landet im synchronisierten Dokument
-    await box.getByLabel('Erinnerungen über').selectOption('push');
-    await waitFor(async () => (await serverDoc()).data?.settings?.notify?.channel === 'push', 'settings.notify.channel auf dem Server', 15000);
+    // Kanal der Erinnerungen ist automatisch (keine Auswahl mehr): mit aktivem Apple-Abgleich über Apple, sonst per Push
+    assert(!(await box.getByLabel('Erinnerungen über').count()), 'Auswahl „Erinnerungen über“ noch da');
+    const st = (await api(WORKER, 'GET', '/api/apple/status', undefined, TOKEN)).json;
+    const want = st.configured && st.enabled ? 'über Apple Kalender' : 'per Push';
+    await waitFor(async () => (await box.locator('.notify-channel').innerText()).includes(want), `Kanal „${want}“ angezeigt`, 10000);
     await shot(A, 'push-einstellungen');
     await box.locator('.notify-devices li', { hasText: 'E2E-Gerät' }).getByRole('button', { name: 'Entfernen' }).click();
     await box.getByText('„E2E-Gerät“ entfernt.').waitFor({ timeout: 10000 });

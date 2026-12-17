@@ -13,8 +13,8 @@ import {
 import { Data, FixedEvent, FocusRef, TimeWindow, WINDOW_LABEL } from './types';
 import { fmtDay, fmtDuration, hmToMin, minToHm, Now, nowInfo, uid, WEEKDAYS } from './time';
 import { startGesture } from './dnd';
+import { hexOr } from './theme';
 import { placeById } from './places';
-import { displayColor } from './theme';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -238,7 +238,7 @@ function FocusSettings({ data, update, projects, today }: { data: Data; update: 
               const ex = new Set(d.focus?.excludedProjects ?? []);
               if (e.target.checked) ex.delete(p.id); else ex.add(p.id);
               return { ...d, focus: { ...d.focus, excludedProjects: [...ex] } };
-            })} />{dot(p.color ? displayColor(data.settings, p.color) : undefined)}{p.name}
+            })} />{dot(hexOr(p.color))}{p.name}
           </label>
         ))}
         <p className="muted small">Einzelne Aufgaben: „nicht in Fokuszeit“ in der Aufgabe. Ziele: „Aufgaben in der Fokuszeit erledigen“ im Ziel.</p>

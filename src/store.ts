@@ -1,7 +1,7 @@
 import { Data, Settings } from './types';
 import { addDays, nowInfo, uid } from './time';
 import { archiveOld } from './archive';
-import { normalizeAppearance } from './theme';
+import { LEGACY_APPEARANCE_KEYS, normalizeAppearance } from './theme';
 import { normalizeNotify } from './notify';
 import { linkLocations, normalizePlaces } from './places';
 import { FOCUS_DEFAULTS, FOCUS_GOAL_ID } from './focus';
@@ -88,15 +88,15 @@ function omit(d: Raw, keys: string[]): Raw {
 
 export const defaultSettings: Settings = {
   dayStart: 7 * 60, dayEnd: 22 * 60, buffer: 15, maxPerDay: 300, defaultAlarms: [10], freeDays: [], highlightApple: false,
-  // Darstellung (theme.ts): System folgen, Profil „Ozean“, gespeicherte Ziel-Farben unverändert
-  theme: 'auto', colorProfile: 'ozean', customProfiles: [], remapColors: false,
-  // Zeitfenster an Orten nicht nach Apple übertragen (siehe Place.appleWindows)
+  // Darstellung (theme.ts): System folgen, Standard-Akzentfarbe (accent fehlt)
+  theme: 'auto',
+  // Zeitfenster an Orten nicht nach Apple übertragen (eine Einstellung für alle Orte)
   appleWindows: false,
 };
 
 export const emptyData = (): Data => ({
   version: CURRENT_VERSION, events: [], places: [], goals: [], tasks: [], blocks: [], absences: [], history: [], external: [],
-  settings: { ...defaultSettings, freeDays: [], defaultAlarms: [...defaultSettings.defaultAlarms], customProfiles: [] },
+  settings: { ...defaultSettings, freeDays: [], defaultAlarms: [...defaultSettings.defaultAlarms] },
 });
 
 /** Gültige Erinnerungszeiten: Minuten ≥ 0, ganzzahlig, eindeutig, aufsteigend. */
@@ -148,10 +148,11 @@ export function normalize(d: Partial<Data>): Data {
   if (!Array.isArray(settings.freeDays)) settings.freeDays = [];
   settings.highlightApple = settings.highlightApple === true;
   settings.appleWindows = settings.appleWindows === true;
-  // Erscheinungsbild und Farbprofile: nur gültige Werte, Farben nur „#RRGGBB“ (sie landen in CSS)
+  // Erscheinungsbild: nur gültige Werte, Farben nur „#RRGGBB“ (sie landen in CSS). Frühere Farbprofile → accent
   const look = normalizeAppearance(raw);
   Object.assign(settings, look);
   if (!look.accent) delete settings.accent;
+  for (const k of LEGACY_APPEARANCE_KEYS) delete (settings as Record<string, unknown>)[k];
   // Push-Mitteilungen: nur gültige Werte; fehlt = Standard (siehe notify.ts)
   const notify = normalizeNotify(raw.notify);
   if (notify) settings.notify = notify;

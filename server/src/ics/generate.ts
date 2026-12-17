@@ -142,20 +142,6 @@ export const isAllDayEvent = (ev: Source) => ev?.allDay === true && ev.kind !== 
 /** DTSTART/DTEND als ganzer Tag: `NAME;VALUE=DATE:YYYYMMDD`. */
 export const dateLine = (name: string, date: string) => `${name};VALUE=DATE:${date.replace(/-/g, '')}`;
 
-/**
- * Kanal der Erinnerungen („Erinnerungen über“, settings.notify.channel): 'push' = nur Web Push, 'apple' = nur
- * Apple Kalender (VALARM), 'both' = beides. Fehlt die Einstellung, gilt 'apple' (Verhalten vor Web Push).
- */
-export type ReminderChannel = 'push' | 'apple' | 'both';
-export function reminderChannel(settings: Data['settings'] | undefined): ReminderChannel {
-  const n = settings?.notify;
-  const c = n && typeof n === 'object' ? (n as { channel?: unknown }).channel : undefined;
-  return c === 'push' || c === 'both' ? c : 'apple';
-}
-
-/** Erinnerungen, die als VALARM nach Apple gehen: bei „nur Push“ keine (sonst doppelte Mitteilungen). */
-const icsAlarms = (data: Data, a: number[] | undefined) => (reminderChannel(data.settings) === 'push' ? undefined : a);
-
 /** Ort mit dieser ID aus `data.places` (nur wohlgeformte Einträge). */
 export function placeOf(data: Data, id: unknown): Place | undefined {
   if (typeof id !== 'string' || !id || !Array.isArray(data.places)) return undefined;
@@ -176,8 +162,8 @@ export function sourceLocation(data: Data, s: Source | undefined): string | unde
 }
 
 /**
- * Wirksame Zusatzangaben: Block-Feld vor Quelle; Erinnerungen notfalls die Standard-Erinnerung (standardAlarms),
- * bei Kanal „nur Push“ keine (siehe reminderChannel).
+ * Wirksame Zusatzangaben: Block-Feld vor Quelle; Erinnerungen notfalls die Standard-Erinnerung (standardAlarms).
+ * Ist der Apple-Abgleich aktiv, kommen die Erinnerungen immer über Apple (VALARM), siehe reminderChannel in push/plan.ts.
  * Ort: ausdrückliches Block-`location` (auch leer) > Ort des Zeitfensters (`block.placeId`) > Ort der Quelle.
  */
 export function effectiveExtras(data: Data, b: Block): CalendarExtras {
@@ -193,7 +179,7 @@ export function effectiveExtras(data: Data, b: Block): CalendarExtras {
     : winPlace ? placeLocation(winPlace) : sourceLocation(data, src);
   const notes = pick(b.notes, src?.notes);
   const url = pick(b.url, src?.url);
-  const alarms = icsAlarms(data, blockAlarms(data, b));
+  const alarms = blockAlarms(data, b);
   if (location !== undefined) out.location = location;
   if (notes !== undefined) out.notes = notes;
   if (url !== undefined) out.url = url;
@@ -295,7 +281,7 @@ export function eventExtras(data: Data, ev: Source): CalendarExtras {
     const v = typeof ev[k] === 'string' ? (ev[k] as string).trim() : '';
     if (v) out[k] = v;
   }
-  const alarms = icsAlarms(data, eventAlarms(data, ev));
+  const alarms = eventAlarms(data, ev);
   if (alarms !== undefined) out.alarms = alarms;
   return out;
 }

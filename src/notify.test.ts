@@ -1,20 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { channelOf, deviceLabel, isIos, normalizeNotify, parseDeepLink, sameKey, stripDeepLink, urlBase64ToBytes } from './notify';
+import { deviceLabel, isIos, normalizeNotify, parseDeepLink, sameKey, stripDeepLink, urlBase64ToBytes, reminderChannel } from './notify';
 import { normalize } from './store';
 
 describe('Benachrichtigungen: Einstellungen', () => {
   it('behält nur gültige Werte', () => {
     expect(normalizeNotify(undefined)).toBeUndefined();
     expect(normalizeNotify([])).toBeUndefined();
+    // früheres „Erinnerungen über“ (channel) entfällt: der Kanal ergibt sich aus dem Apple-Abgleich
     expect(normalizeNotify({ channel: 'push', missed: false, briefing: true, briefingAt: 390, weekly: true, quietFrom: 1320, quietTo: 420 }))
-      .toEqual({ channel: 'push', missed: false, briefing: true, briefingAt: 390, weekly: true, quietFrom: 1320, quietTo: 420 });
+      .toEqual({ missed: false, briefing: true, briefingAt: 390, weekly: true, quietFrom: 1320, quietTo: 420 });
     expect(normalizeNotify({ channel: 'mail', missed: 'ja', briefingAt: 1440, quietFrom: 60 })).toEqual({});
-    expect(channelOf(undefined)).toBe('apple');
-    expect(channelOf({ channel: 'both' })).toBe('both');
+    expect(reminderChannel(true)).toBe('apple');
+    expect(reminderChannel(false)).toBe('push');
   });
 
   it('normalize() übernimmt settings.notify geprüft', () => {
-    expect(normalize({ settings: { notify: { channel: 'push', briefingAt: -5 } } } as never).settings.notify).toEqual({ channel: 'push' });
+    expect(normalize({ settings: { notify: { channel: 'push', briefing: true, briefingAt: -5 } } } as never).settings.notify).toEqual({ briefing: true });
     expect('notify' in normalize({}).settings).toBe(false);
   });
 });

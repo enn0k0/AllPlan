@@ -25,7 +25,7 @@ import { Assistant } from './Assistant';
 import { AbsencesPanel } from './Absences';
 import { PlacesPanel } from './PlacesUI';
 import { useUndo } from './undo';
-import { AccountPanel, SyncBadge, usePlannerSync, useSyncState } from './Account';
+import { AccountPanel, SyncBadge, useAppleActive, usePlannerSync, useSyncState } from './Account';
 import { assignableCalendars } from './appleCalendars';
 import { Sheet } from './Sheet';
 import { FocusIcon, GearIcon, ManageIcon, PlusIcon, ProjectsIcon, UndoIcon } from './icons';
@@ -39,7 +39,7 @@ import { isAtToday, nextFullHour, todayTarget } from './today';
 import { H } from './DayColumn';
 import { Popup } from './Popup';
 import { NotificationsPanel } from './Notifications';
-import { channelOf, DeepLink, parseDeepLink, stripDeepLink } from './notify';
+import { DeepLink, parseDeepLink, reminderChannel, stripDeepLink } from './notify';
 import { readLocalPush, refreshSubscription } from './push';
 
 /** Reiter im Sheet „Verwalten“ (Symbol mit Liste in der Kopfzeile) */
@@ -191,6 +191,10 @@ export default function App() {
 
   // Neu planen bei Wochenwechsel und regelmäßig (verpasste Blöcke erkennen); Erinnerungen prüfen
   const notified = useRef(new Set<string>());
+  // Kanal der Erinnerungen: mit aktivem Apple-Abgleich über Apple, sonst Push (siehe reminderChannel)
+  const appleActive = useAppleActive(sync);
+  const appleActiveRef = useRef(appleActive);
+  appleActiveRef.current = appleActive;
   useEffect(() => {
     const tick = () => {
       const n = nowInfo();
@@ -205,7 +209,7 @@ export default function App() {
         const msg = `${it.title} ${it.date === n.date ? '' : 'morgen '}um ${minToHm(it.start)}`;
         setToast(msg);
         // Kommt die Erinnerung schon per Push auf dieses Gerät, keine zweite Systemmitteilung
-        const viaPush = !!readLocalPush() && channelOf(d.settings.notify) !== 'apple';
+        const viaPush = !!readLocalPush() && reminderChannel(!!appleActiveRef.current) === 'push';
         if (notifySupport() === 'granted' && !viaPush) new Notification('AllPlan', { body: msg });
       }
     };

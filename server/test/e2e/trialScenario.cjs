@@ -11,7 +11,7 @@ function buildScenario(ws) {
   const day = i => addDays(ws, i); // 0 = Mo … 6 = So
   return {
     version: 3,
-    settings: { dayStart: h(7), dayEnd: h(22), buffer: 15, maxPerDay: 300, defaultAlarms: [10], freeDays: [], highlightApple: false, customProfiles: [] },
+    settings: { dayStart: h(7), dayEnd: h(22), buffer: 15, maxPerDay: 300, defaultAlarms: [10], freeDays: [], highlightApple: false },
     places: [
       { id: 'pl-uni', name: 'Uni', color: '#2f7de1', address: 'Campus 1' },
       { id: 'pl-cowork', name: 'Coworking', color: '#e0663a' },

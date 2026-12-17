@@ -7,7 +7,6 @@ import type { NotifySettings, ReminderChannel } from './types';
 export const DEFAULT_BRIEFING_AT = 7 * 60;
 export const DEFAULT_QUIET = { from: 22 * 60, to: 7 * 60 };
 
-export const CHANNEL_LABEL: Record<ReminderChannel, string> = { push: 'Push', apple: 'Apple-Kalender', both: 'beides' };
 
 const minute = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1440 ? v : undefined);
 
@@ -16,7 +15,6 @@ export function normalizeNotify(raw: unknown): NotifySettings | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   const out: NotifySettings = {};
-  if (r.channel === 'push' || r.channel === 'apple' || r.channel === 'both') out.channel = r.channel;
   for (const k of ['missed', 'briefing', 'weekly'] as const) if (typeof r[k] === 'boolean') out[k] = r[k] as boolean;
   const b = minute(r.briefingAt);
   if (b !== undefined) out.briefingAt = b;
@@ -25,8 +23,12 @@ export function normalizeNotify(raw: unknown): NotifySettings | undefined {
   return out;
 }
 
-/** Wirksamer Kanal (fehlt = 'apple', wie beim Server). */
-export const channelOf = (n: NotifySettings | undefined): ReminderChannel => n?.channel ?? 'apple';
+/**
+ * Kanal der Erinnerungen (wie beim Server, push/plan.ts): Ist der Apple-Abgleich eingerichtet und eingeschaltet,
+ * kommen sie über Apple Kalender (VALARM); sonst per Push (Geräte mit aktivem Push) bzw. als Mitteilung der App.
+ * Das frühere „Erinnerungen über“ (`notify.channel`) entfällt und wird beim Normalisieren verworfen.
+ */
+export const reminderChannel = (appleActive: boolean): ReminderChannel => (appleActive ? 'apple' : 'push');
 
 export interface DeepLink {
   date: string;

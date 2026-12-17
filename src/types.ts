@@ -98,8 +98,8 @@ export interface Place {
   color: string;
   /** Adresse; wird als LOCATION nach Apple übertragen (sonst der Name). */
   address?: string;
-  /** Zeitfenster dieses Orts nach Apple übertragen: 'on'/'off' überschreibt settings.appleWindows. */
-  appleWindows?: 'on' | 'off';
+  /** Veraltet (früher je Ort „immer/nie nach Apple“): wird ignoriert, es gilt nur settings.appleWindows. */
+  appleWindows?: unknown;
 }
 
 export interface Goal extends CalendarExtras, AppleTarget, PlacePrefs {
@@ -126,7 +126,7 @@ export interface Goal extends CalendarExtras, AppleTarget, PlacePrefs {
   maxBlock?: number;
   /** Höchstens so viele Blöcke pro Tag (nur für 'hours'; sonst immer 1). */
   maxPerDay?: number;
-  /** Fehlbetrag der Vorwoche auf diese Woche übertragen. */
+  /** Veraltet („Verpasstes übertragen“): wird ignoriert, nur noch aus Kompatibilität geduldet. */
   carryOver?: boolean;
   /**
    * Die gemeinsame Fokuszeit (höchstens ein Ziel, siehe focus.ts): ein Stunden-Ziel („X h Fokuszeit pro Woche“),
@@ -266,27 +266,22 @@ export interface Settings {
   highlightApple?: boolean;
   /** Erscheinungsbild: 'auto' folgt dem System (Standard). Siehe theme.ts. */
   theme?: ThemeMode;
-  /** ID des aktiven Farbprofils (eingebaut, z. B. 'ozean', oder aus customProfiles). */
-  colorProfile?: string;
-  /** Eigene Akzentfarbe „#RRGGBB“ (überschreibt die des Profils; fehlt = Farbe des Profils). */
+  /** Eigene Akzentfarbe „#RRGGBB“ (fehlt = Standard). Frühere Farbprofile wurden hierher migriert, siehe theme.ts. */
   accent?: string;
-  /** Eigene Farbprofile. */
-  customProfiles?: ColorProfile[];
-  /** Gespeicherte Ziel-Farben aus einer Profil-Palette in der Palette des aktiven Profils anzeigen. */
-  remapColors?: boolean;
   /** Push-Mitteilungen (Web Push über den Server, siehe notify.ts und server/CLIENT_CONTRACT.md). Fehlt = Standard. */
   notify?: NotifySettings;
-  /** Zeitfenster an Orten auch nach Apple übertragen (als „frei“, TRANSP:TRANSPARENT). Standard false. */
+  /** Zeitfenster an Orten auch nach Apple übertragen (als „frei“, TRANSP:TRANSPARENT), gilt für alle Orte. Standard false. */
   appleWindows?: boolean;
 }
 
-/** „Erinnerungen über“: nur Push, nur Apple Kalender (VALARM) oder beides. */
-export type ReminderChannel = 'push' | 'apple' | 'both';
+/**
+ * Kanal der Erinnerungen – automatisch, nicht einstellbar (siehe reminderChannel in notify.ts): Apple-Abgleich
+ * eingerichtet und eingeschaltet → Apple Kalender (VALARM), sonst Push bzw. Mitteilung der App.
+ */
+export type ReminderChannel = 'push' | 'apple';
 
 /** Einstellungen für Push-Mitteilungen (gelten für alle Geräte; welche Geräte Push bekommen, verwaltet der Server). */
 export interface NotifySettings {
-  /** Standard 'apple' (bei „nur Push“ schreibt der Server keine VALARMs nach Apple). Vorlaufzeit: Standard-Erinnerung bzw. Erinnerungen des Eintrags. */
-  channel?: ReminderChannel;
   /** „Block verpasst – neu planen?“ (Standard an). */
   missed?: boolean;
   /** Morgen-Briefing (Standard aus) um briefingAt (Minuten ab Mitternacht, Europe/Berlin bzw. Zeitzone des Servers). */
@@ -300,15 +295,6 @@ export interface NotifySettings {
 }
 
 export type ThemeMode = 'auto' | 'light' | 'dark';
-
-/** Farbprofil: Akzentfarbe, Palette für Eintragsfarben, optional Tönung des Hintergrunds. Alle Farben „#RRGGBB“. */
-export interface ColorProfile {
-  id: string;
-  name: string;
-  accent: string;
-  palette: string[];
-  tint?: string;
-}
 
 /** Urlaub/Abwesenheit: an diesen Tagen wird nichts automatisch geplant. */
 export interface Absence {
@@ -400,6 +386,6 @@ export const WINDOW_LABEL: Record<TimeWindow, string> = {
   evening: 'abends',
 };
 
-/** Farben des Profils „Ozean“ (ältere Standardpalette); neue Einträge nehmen paletteOf(settings) aus theme.ts. */
+/** Ältere Standardpalette (Anfang von PALETTE in theme.ts); neue Einträge nehmen PALETTE. */
 export const COLORS = ['#2f7de1', '#e0663a', '#2a9d6f', '#9b5de5', '#d4a017', '#d6457a', '#1a9bb0'];
 export const TASK_COLOR = '#6b7280';

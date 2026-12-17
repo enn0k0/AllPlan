@@ -288,9 +288,11 @@ Regeln, nach denen der Server den Wert für einen Block bestimmt:
 
 Für **`FixedEvent`s** gelten die Felder des Termins; `alarms` fehlt → Standard-Erinnerung wie oben (wie in der App).
 
-**Ausnahme Kanal „nur Push“:** Ist `settings.notify.channel === "push"`, schreibt der Server **keine** `VALARM`s
-(weder für Blöcke noch für feste Termine) und vergleicht in der Rückrichtung keine Erinnerungen – die Erinnerungen
-kommen dann per Web Push (siehe unten). Die `alarms`-Felder bleiben unverändert und bestimmen die Vorlaufzeit.
+**Kanal der Erinnerungen (automatisch):** Solange der Apple-Abgleich eingerichtet (`APPLE_ID` +
+`APPLE_APP_PASSWORD`) und eingeschaltet (`enabled`) ist, schreibt der Server die Erinnerungen immer als `VALARM`s
+nach Apple und sendet **keine** Erinnerungen per Web Push (sonst doppelt); ist er es nicht, kommen sie per Web Push
+(siehe unten). Eine Einstellung dafür gibt es nicht mehr: das frühere `settings.notify.channel`
+(„Erinnerungen über“) wird ignoriert.
 
 ### Orte (`data.places`, ab Datenversion 3)
 
@@ -300,13 +302,13 @@ interface Place {
   name: string;
   color: string;                 // "#RRGGBB"
   address?: string;              // → LOCATION (sonst name)
-  appleWindows?: 'on' | 'off';   // Zeitfenster dieses Orts nach Apple: überschreibt settings.appleWindows
+  appleWindows?: unknown;        // veraltet (früher 'on' | 'off' je Ort): wird ignoriert
 }
 data.places: Place[];
 
 interface CalendarExtras { /* … */ placeId?: string }  // verknüpfter Ort an Goal, Task, FixedEvent, Block
 interface PlacePrefs { preferredPlaces?: string[]; excludedPlaces?: string[] } // an Goal und Task (nur Planung)
-interface Settings { /* … */ appleWindows?: boolean }  // Zeitfenster nach Apple übertragen, Standard false
+interface Settings { /* … */ appleWindows?: boolean }  // Zeitfenster aller Orte nach Apple übertragen, Standard false
 ```
 
 LOCATION wird so bestimmt (Ort eines Orts = `address`, sonst `name`; ein `placeId` ohne passenden Ort zählt nicht):
@@ -322,8 +324,9 @@ LOCATION wird so bestimmt (Ort eines Orts = `address`, sonst `name`; ein `placeI
 Ein fester Termin mit `kind: "window"` und `placeId` ist ein **Zeitfenster an einem Ort** (einmalig oder wöchentlich,
 Ausnahmen wie bei Terminen). Es blockiert in der App nichts; der Planer füllt es mit passenden Zielen/Aufgaben.
 
-- Nach Apple nur, wenn `place.appleWindows === "on"` oder (ohne Angabe am Ort) `settings.appleWindows === true`;
-  sonst – auch wenn der Ort fehlt – wird es nicht geschrieben, und bereits geschriebene Vorkommen werden gelöscht.
+- Nach Apple nur, wenn `settings.appleWindows === true` (eine Einstellung für alle Orte; ein `place.appleWindows`
+  älterer App-Versionen wird ignoriert); sonst – auch wenn der Ort fehlt – wird es nicht geschrieben, und bereits
+  geschriebene Vorkommen werden gelöscht.
 - Geschrieben wie ein fester Termin, aber mit `SUMMARY` = Name des Orts, `LOCATION` = Adresse bzw. Name und
   **`TRANSP:TRANSPARENT`** (belegt in Apple keine Zeit).
 
@@ -449,7 +452,6 @@ unbekannte `id` → `404`. `gone` (Push-Dienst meldete 404/410) löscht das Ger�
 
 ```ts
 interface NotifySettings {
-  channel?: 'push' | 'apple' | 'both'; // „Erinnerungen über“; fehlt = 'apple' (Verhalten vor Web Push)
   missed?: boolean;     // „Block verpasst – neu planen?“, Standard true
   briefing?: boolean;   // Morgen-Briefing, Standard false
   briefingAt?: number;  // Minuten ab Mitternacht (TIMEZONE), Standard 420 (07:00)
@@ -460,6 +462,8 @@ interface NotifySettings {
 ```
 Gehört dem Client (normales Planer-Dokument, wird synchronisiert); der Server liest es nur und prüft jeden Wert.
 Vorlaufzeit der Erinnerungen = `alarms` von Block/Quelle bzw. Termin, sonst `settings.defaultAlarms` (wie VALARM).
+Erinnerungen per Push nur, wenn der Apple-Abgleich nicht eingerichtet oder ausgeschaltet ist (sonst kommen sie über
+Apple, siehe „Kanal der Erinnerungen“); ein `channel` älterer App-Versionen wird ignoriert.
 Wann was gesendet wird: [server/README.md, „Web Push“](README.md#web-push).
 
 ### Nachricht (verschlüsselter Inhalt, JSON)
