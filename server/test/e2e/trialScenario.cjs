@@ -10,6 +10,7 @@ const ALL = [0, 1, 2, 3, 4, 5, 6];
 function buildScenario(ws) {
   const day = i => addDays(ws, i); // 0 = Mo … 6 = So
   return {
+    // Datenversion 3 (vor der Fokuszeit): die App migriert beim Laden – Aufgaben ohne feste Blöcke, Fokuszeit angelegt
     version: 3,
     settings: { dayStart: h(7), dayEnd: h(22), buffer: 15, maxPerDay: 300, defaultAlarms: [10], freeDays: [], highlightApple: false },
     places: [
@@ -40,7 +41,7 @@ function buildScenario(ws) {
     tasks: [
       { id: 't-steuer', title: 'Steuererklärung', minutes: 180, deadline: day(3), priority: 1, done: false },
       { id: 't-bewerbung', title: 'Bewerbung schreiben', minutes: 90, deadline: day(8), priority: 2, done: false },
-      { id: 't-einkauf', title: 'Einkaufen', minutes: 45, priority: 3, done: false, window: 'afternoon' },
+      { id: 't-einkauf', title: 'Einkaufen', minutes: 45, priority: 3, done: false },
     ],
     // Urlaub am Freitag (wöchentliche Termine entfallen)
     absences: [{ id: 'abs-fr', title: 'Urlaub', from: day(4), to: day(4) }],

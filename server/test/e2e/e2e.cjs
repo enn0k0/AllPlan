@@ -236,6 +236,7 @@ async function editEvent(page, oldTitle, newTitle) {
 }
 
 const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.end;
+const runningSessionOf = d => (d.focusSessions ?? []).find(s => s.end === undefined);
 
 // ------------------------------------------------------------------------------------------ Ablauf
 
@@ -265,7 +266,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await A.getByRole('button', { name: 'Beispieldaten laden' }).click();
     await login(A, WORKER, PW);
     await settled(A, 'A hochgeladen');
-    const doc = await waitFor(async () => { const d = await serverDoc(); return d.data && d.data.goals.length === 4 && d; }, 'Beispieldaten auf dem Server');
+    const doc = await waitFor(async () => { const d = await serverDoc(); return d.data && d.data.goals.filter(g => !g.focusTime).length === 4 && d.data.goals.some(g => g.focusTime) && d; }, 'Beispieldaten auf dem Server');
     await login(B, WORKER, PW);
     await settled(B, 'B übernommen');
     const b = await localData(B);
@@ -1089,7 +1090,7 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     return `${list.json.tokens.length} Tokens (davon ${list.json.tokens.filter(t => t.kind === 'oauth').length} OAuth), ${d.json.items.length} Aufgaben, Quellen ${sources}`;
   });
 
-  await step('Projekte (App): Projekt + Aufgabe mit Dauer anlegen → Block im Kalender, Ziehen auf dem Board, zweites Gerät', async () => {
+  await step('Projekte (App): Projekt + Aufgabe anlegen → steht in der Fokus-Liste (kein fester Block), Ziehen auf dem Board, zweites Gerät', async () => {
     try { // bei Fehlern Bildschirmfotos (SHOTS) zum Nachsehen
     // B (Mac): Projekte öffnen, Projekt anlegen, Karte anlegen
     await closeSheet(B);
@@ -1105,11 +1106,11 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await todo.getByLabel('Neue Karte in To do').press('Enter');
     const card = B.locator('.pj-card', { hasText: 'Kartons packen' });
     await card.waitFor({ timeout: 5000 });
-    // Detail: Dauer 90 min (ohne Fälligkeit → wird in freie Zeit dieser bzw. der nächsten Woche gelegt)
+    // Detail: Dauer 90 min → steht in der Fokus-Liste (Fokuszeit statt fester Blöcke)
     await card.click();
     await B.locator('.pj-detail').waitFor({ timeout: 5000 });
     await B.getByLabel('Dauer (Minuten)').fill('90');
-    await B.getByText('Wird automatisch im Kalender eingeplant').waitFor({ timeout: 5000 });
+    await B.locator('.pj-detail').getByText('Steht in der Fokus-Liste').waitFor({ timeout: 5000 });
     await B.locator('.pj-detail').getByRole('button', { name: 'Fertig' }).click();
     // Ziehen & Ablegen (Maus): „To do“ → „In Arbeit“
     const target = B.locator('section.pj-col[aria-label="Spalte In Arbeit"]');
@@ -1125,38 +1126,18 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
       const d = await api(WORKER, 'GET', '/api/projects/changes?since=0', undefined, TOKEN);
       return d.json.items.find(i => i.title === 'Kartons packen' && i.estimate === 90 && i.status === 'doing');
     }, 'Aufgabe auf dem Server (Dauer 90, Spalte In Arbeit)');
-    // Kalender: Block „E2E-Umzug: Kartons packen“ (Spiegel im Planer-Dokument, Planer legt ihn in freie Zeit)
+    // Fokus-Ansicht (Kopfzeile „Fokus“): die Aufgabe steht in der Fokus-Liste; feste Blöcke gibt es nicht
     await closeSheet(B);
-    await B.getByRole('button', { name: 'Woche', exact: true }).click();
-    await B.getByRole('button', { name: 'Heute', exact: true }).click();
-    const blocks = async p => (await localData(p)).blocks.filter(b => b.source.type === 'project' && b.source.id === item.id);
-    let next = false;
-    const planned = await waitFor(async () => { const bs = await blocks(B); return bs.reduce((s, b) => s + b.end - b.start, 0) >= 90 && bs; }, 'Projektblöcke im Planer (B)', 15000)
-      .catch(async () => {
-        // Kein Platz mehr in dieser Woche (z. B. Sonntagabend): nächste Woche anzeigen, dann wird auch dort geplant
-        await B.getByRole('button', { name: 'Nächste Woche' }).click();
-        next = true;
-        return waitFor(async () => { const bs = await blocks(B); return bs.length && bs; }, 'Projektblöcke (nächste Woche)');
-      });
-    const first = [...planned].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)[0];
-    const wsOf = x => { const t = new Date(`${x}T12:00:00Z`); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
-    const curWs = wsOf(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }));
-    if (first.weekStart !== curWs && !next) await B.getByRole('button', { name: 'Nächste Woche' }).click();
-    const blockEl = B.locator('.item.block', { hasText: 'E2E-Umzug: Kartons packen' }).first();
-    await blockEl.waitFor({ timeout: 10000 });
-    await settled(B, 'Planer mit Projektblock hochgeladen');
-    const doc = await waitFor(async () => { const d = await serverDoc(); return d.data.projectTasks?.some(t => t.id === item.id && t.project === 'E2E-Umzug') && d; }, 'Spiegel im Planer-Dokument');
-    // Popup → „Aufgabe öffnen“
-    await blockEl.click();
-    await B.getByRole('button', { name: '▤ Aufgabe öffnen' }).click();
-    await B.locator('.pj-detail input[aria-label="Titel"]').waitFor({ timeout: 5000 });
-    assert((await B.locator('.pj-detail input[aria-label="Titel"]').inputValue()) === 'Kartons packen', 'Detail zeigt falsche Aufgabe');
-    await shot(B, 'p-mac-projekt');
-    await B.keyboard.press('Escape');
+    await B.getByRole('button', { name: 'Fokus', exact: true }).click();
+    await B.locator('.msheet[aria-label="Fokuszeit"]').waitFor({ timeout: 5000 });
+    await B.locator('ol.focus-queue li', { hasText: 'Kartons packen' }).waitFor({ timeout: 10000 });
+    assert(!(await localData(B)).blocks.some(b => b.source.type === 'project'), 'Projektaufgabe hat feste Blöcke');
+    await shot(B, 'p-mac-fokus-liste');
     await closeSheet(B);
-    // A (iPhone): nach dem Abgleich sind Projekt, Aufgabe und Blöcke da
+    await settled(B, 'Planer mit Spiegel hochgeladen');
+    const doc = await waitFor(async () => { const d = await serverDoc(); return d.data.projectTasks?.some(t => t.id === item.id && t.project === 'E2E-Umzug' && !t.done) && d; }, 'Spiegel im Planer-Dokument');
+    // A (iPhone): nach dem Abgleich sind Projekt und Aufgabe da – auf dem Board und in der Fokus-Liste
     await syncNow(A);
-    await waitFor(async () => (await blocks(A)).length > 0, 'Projektblöcke auf A');
     await closeSheet(A);
     await A.getByRole('button', { name: 'Projekte', exact: true }).click();
     await A.locator('.pj-projects li', { hasText: 'E2E-Umzug' }).click();
@@ -1164,181 +1145,88 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await A.locator('section.pj-col[aria-label="Spalte In Arbeit"] .pj-card', { hasText: 'Kartons packen' }).waitFor({ timeout: 10000 });
     await shot(A, 'p-iphone-board');
     await closeSheet(A);
-    return `${planned.length} Block/Blöcke ab ${first.date} ${Math.floor(first.start / 60)}:${String(first.start % 60).padStart(2, '0')}, Planer v${doc.version}`;
+    await A.getByRole('button', { name: 'Fokus', exact: true }).click();
+    await A.locator('ol.focus-queue li', { hasText: 'Kartons packen' }).waitFor({ timeout: 10000 });
+    await shot(A, 'p-iphone-fokus');
+    await closeSheet(A);
+    return `in der Fokus-Liste auf beiden Geräten, Planer v${doc.version}`;
     } catch (e) { await shot(B, 'p-fail-mac'); await shot(A, 'p-fail-iphone'); throw e; }
   });
 
-  await step('Projekte im Ziel (Mac): Block im Block, Aufgabe früher erledigt → nächste rückt nach, inneren Block verlängern', async () => {
+  await step('Fokuszeit (Mac): Stunden pro Woche + feste Fokuszeit anlegen, Fokusblöcke im Kalender, Punkt in der Fokuszeit starten, Erledigt → nächster', async () => {
     try {
     await closeSheet(B);
-    const goal = (await localData(B)).goals.find(g => g.title === 'Projekt');
-    assert(goal, 'Ziel „Projekt“ fehlt');
-    const r = await api(WORKER, 'POST', '/api/projects/batch', { ops: [
-      { type: 'project', id: 'e2e-g', base: 0, set: { name: 'E2E-Ziel', goalId: goal.id } },
-      { type: 'item', id: 'e2e-g1', base: 0, set: { projectId: 'e2e-g', title: 'Gliederung', estimate: 30, sort: 1 } },
-      { type: 'item', id: 'e2e-g2', base: 0, set: { projectId: 'e2e-g', title: 'Einleitung', estimate: 45, sort: 2 } },
-      { type: 'item', id: 'e2e-g3', base: 0, set: { projectId: 'e2e-g', title: 'Hauptteil', estimate: 120, sort: 3 } },
-    ] }, TOKEN);
-    assert(r.status === 200 && r.json.results.every(x => x.ok), `Batch: ${JSON.stringify(r.json)}`);
-    await syncNow(B);
+    const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    const nowMin = () => { const p = new Date().toLocaleTimeString('sv-SE', { timeZone: 'Europe/Berlin' }).split(':'); return +p[0] * 60 + +p[1]; };
+    const sheet = B.locator('.msheet[aria-label="Fokuszeit"]');
+    await B.getByRole('button', { name: 'Fokus', exact: true }).click();
+    await sheet.waitFor({ timeout: 5000 });
+    // 1. Einstellungen: 6 Stunden pro Woche
+    await sheet.locator('nav.tabs button', { hasText: 'Einstellungen' }).click();
+    await sheet.getByLabel('Fokuszeit Stunden pro Woche').fill('6');
+    const fg = await waitFor(async () => (await localData(B)).goals.find(g => g.focusTime && g.target === 6), 'Fokuszeit 6 h pro Woche', 5000);
+    // 2. Feste Fokuszeit jetzt (einmalig, heute ab der laufenden Viertelstunde, 1 h)
+    const s0 = Math.floor(nowMin() / 15) * 15;
+    const e0 = Math.min(s0 + 60, 23 * 60 + 59);
+    const fx = sheet.locator('.focus-settings');
+    await fx.getByLabel('Wiederholung').selectOption('o');
+    await fx.getByLabel('Datum').fill(today0());
+    await fx.getByLabel('Von').fill(hm(s0));
+    await fx.getByLabel('Bis').fill(hm(e0));
+    await fx.getByRole('button', { name: 'Feste Fokuszeit hinzufügen' }).click();
+    const fev = await waitFor(async () => (await localData(B)).events.find(e => e.kind === 'focus' && e.date === today0() && e.start === s0), 'feste Fokuszeit angelegt', 5000);
+    // 3. Fokusblöcke der Wochenstunden im Kalender (ohne Aufgabe)
+    const fblocks = await waitFor(async () => { const bs = (await localData(B)).blocks.filter(b => b.source.type === 'goal' && b.source.id === fg.id && b.status === 'planned'); return bs.length && bs; }, 'Fokusblöcke geplant', 15000);
+    assert(fblocks.every(b => !b.projectTask), 'Fokusblock mit fester Aufgabe');
+    // 4. „Jetzt“: Fokuszeit läuft, Vorschlag; „Andere wählen“ → „Kartons packen“, 15 min, Start
+    await sheet.locator('nav.tabs button', { hasText: 'Fokus-Liste' }).click();
+    await sheet.locator('.focus-status', { hasText: 'Fokuszeit bis' }).waitFor({ timeout: 10000 });
+    await sheet.getByRole('button', { name: 'Andere wählen' }).click();
+    await sheet.getByRole('option', { name: /Kartons packen/ }).click();
+    await sheet.locator('.fr-title', { hasText: 'Kartons packen' }).waitFor({ timeout: 5000 });
+    await sheet.getByRole('radio', { name: '15', exact: true }).click();
+    await sheet.getByRole('button', { name: /^▶ Start/ }).click();
+    const run = await waitFor(async () => (await localData(B)).focusSessions?.find(s => s.end === undefined && /Kartons packen/.test(s.title)), 'Fokus-Einheit läuft', 5000);
+    assert(run.plan === 15 && run.eventId === fev.id, `Einheit: ${JSON.stringify(run)}`);
+    await sheet.getByRole('region', { name: 'Laufende Fokus-Einheit' }).waitFor({ timeout: 5000 });
+    await shot(B, 'f-mac-laeuft');
+    // im Kalender: Beschriftung in der festen Fokuszeit (Tagesansicht)
     await closeSheet(B);
-    const labelled = (d, id) => d.blocks.filter(b => b.projectTask === id && b.status === 'planned').sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
-    const p1 = await waitFor(async () => labelled(await localData(B), 'e2e-g1')[0], 'Zielblock mit „Gliederung“ (B)', 15000);
-    // Woche des Blocks anzeigen
-    await B.getByRole('button', { name: 'Woche', exact: true }).click();
+    await B.getByRole('button', { name: 'Tag', exact: true }).click().catch(() => {});
     await B.getByRole('button', { name: 'Heute', exact: true }).click();
-    const wsOf = x => { const t = new Date(`${x}T12:00:00Z`); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
-    if (p1.weekStart !== wsOf(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }))) await B.getByRole('button', { name: 'Nächste Woche' }).click();
-    // Äußerer Zielblock „Projekt“ mit innerem Block „Gliederung“
-    const inner1 = B.locator(`.goal-outer .inner[data-block="${p1.id}"]`);
-    await inner1.waitFor({ timeout: 10000 });
-    assert((await inner1.innerText()).includes('Gliederung'), 'innerer Block zeigt nicht „Gliederung“');
-    assert((await inner1.locator('xpath=ancestor::div[contains(@class,"goal-outer")]').locator('.goal-outer-label').innerText()).includes('Projekt'), 'äußerer Block zeigt nicht das Ziel');
-    await shot(B, 'g-mac-block-im-block');
-    // Popup des inneren Blocks: Aufgabe · Ziel · Projekt, „Aufgabe erledigt“
-    await inner1.click();
-    await B.getByText('Aufgabe · Ziel „Projekt“ · Projekt E2E-Ziel').waitFor({ timeout: 5000 });
-    await B.getByLabel('Aufgabe erledigt').click();
-    // Die nächste Aufgabe rückt in denselben Block nach (Zeit bleibt)
-    const p2 = await waitFor(async () => {
-      const d = await localData(B);
-      if (labelled(d, 'e2e-g1').length) return false;
-      return labelled(d, 'e2e-g2').find(b => b.date === p1.date && b.start >= p1.start && b.start < p1.end);
-    }, '„Einleitung“ rückt in den Block von „Gliederung“ nach', 15000);
-    await B.locator('.toast', { hasText: '„Einleitung“ rückt nach' }).waitFor({ timeout: 5000 });
-    const inner2 = B.locator(`.goal-outer .inner[data-block="${p2.id}"]`);
-    await inner2.waitFor({ timeout: 5000 });
-    assert((await inner2.innerText()).includes('Einleitung'), 'innerer Block zeigt nicht „Einleitung“');
-    // Inneren Block am unteren Rand verlängern (Maus): folgende Teile rücken nach hinten, alles fixiert
-    await inner2.scrollIntoViewIfNeeded();
-    const hb = await inner2.locator('.rs').boundingBox();
-    await B.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
-    await B.mouse.down();
-    await B.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 + 10, { steps: 3 });
-    await B.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 + 30, { steps: 6 });
-    await B.mouse.up();
-    const after = await waitFor(async () => {
-      const d = await localData(B);
-      const x = d.blocks.find(b => b.id === p2.id);
-      return x && x.end > p2.end && x.locked && d;
-    }, 'innerer Block verlängert und fixiert', 10000);
-    const x2 = after.blocks.find(b => b.id === p2.id);
-    const nextPart = after.blocks.find(b => b.source.type === 'goal' && b.source.id === goal.id && b.date === x2.date && b.start === x2.end);
-    assert(nextPart && nextPart.locked, `folgender Teil rückt nicht nach hinten: ${JSON.stringify(after.blocks.filter(b => b.source.id === goal.id && b.date === x2.date))}`);
-    await settled(B, 'Planer nach dem Ziehen hochgeladen');
-    // A (iPhone) übernimmt die Änderung
+    await B.locator('.focus-session.run', { hasText: 'Kartons packen' }).first().waitFor({ state: 'attached', timeout: 10000 });
+    await shot(B, 'f-mac-kalender');
+    // 5. Erledigt → Aufgabe im Projektmanager erledigt, nächster Vorschlag erscheint
+    await B.getByRole('button', { name: 'Fokus', exact: true }).click();
+    await sheet.getByRole('button', { name: '✓ Erledigt' }).click();
+    await waitFor(async () => { const d = await localData(B); return d.focusSessions.some(s => s.id === run.id && s.done && s.end !== undefined) && !runningSessionOf(d); }, 'Einheit erledigt', 5000);
+    await waitFor(async () => {
+      const d = await api(WORKER, 'GET', '/api/projects/changes?since=0', undefined, TOKEN);
+      return d.json.items.find(i => i.title === 'Kartons packen' && i.status === 'done');
+    }, '„Kartons packen“ im Projektmanager erledigt', 10000);
+    const nextTitle = await sheet.locator('.fr-title b').innerText({ timeout: 5000 }).catch(() => '');
+    assert(nextTitle && !nextTitle.includes('Kartons packen'), `nächster Vorschlag: „${nextTitle}“`);
+    assert(!(await sheet.locator('ol.focus-queue li', { hasText: 'Kartons packen' }).count()), '„Kartons packen“ noch in der Fokus-Liste');
+    await shot(B, 'f-mac-naechster');
+    await closeSheet(B);
+    await settled(B, 'Planer nach der Fokus-Einheit hochgeladen');
+    // A (iPhone) sieht die Einheit
     await syncNow(A);
+    await waitFor(async () => (await localData(A)).focusSessions?.some(s => s.id === run.id && s.done), 'Einheit auf A');
     await closeSheet(A);
-    await waitFor(async () => { const d = await localData(A); const y = d.blocks.find(b => b.id === p2.id); return y && y.end === x2.end && y.projectTask === 'e2e-g2'; }, 'Änderung auf A')
-      .catch(async e => {
-        const d = await localData(A);
-        const fmt = bs => bs.filter(b => b.source.id === goal.id && b.date === x2.date).map(b => `${b.id.slice(0, 6)} ${b.start}-${b.end} ${b.projectTask ?? '–'} ${b.status}${b.locked ? ' L' : ''}`).join('; ');
-        throw new Error(`${e.message}: A ${fmt(d.blocks)} | B ${fmt(after.blocks)} | A-Spiegel ${JSON.stringify((d.projectTasks ?? []).map(t => [t.id, t.done]))}`);
-      });
-    await shot(B, 'g-mac-verlaengert');
-    return `Gliederung ${p1.date} ${p1.start}-${p1.end} → Einleitung ab ${p2.start}, verlängert bis ${x2.end}`;
-    } catch (e) { await shot(B, 'g-fail-mac'); throw e; }
+    return `${fblocks.length} Fokusblöcke, feste Fokuszeit ${hm(s0)}–${hm(e0)}, erledigt „Kartons packen“ → nächster „${nextTitle}“`;
+    } catch (e) { await shot(B, 'f-fail-mac'); throw e; }
   });
 
-  await step('Zielblöcke zusammenlegen (Mac): Block auf einen Block desselben Ziels ziehen → ein Block, Gesamtzeit gleich', async () => {
+  await step('Verlängern und Teilen (Mac): Fokusblock vor festem Termin, „+30“ → Fortsetzung nach dem Termin (zusätzliche Fokuszeit); „Teilen“ → zwei Blöcke', async () => {
     try {
     await closeSheet(B);
-    const goal = (await localData(B)).goals.find(g => g.title === 'Projekt');
-    assert(goal, 'Ziel „Projekt“ fehlt');
-    const shown = async () => B.locator('.week-body .car-pane[data-off="0"] .day').evaluateAll(els => els.map(e => e.dataset.date));
     const nowMin = () => { const p = new Date().toLocaleTimeString('sv-SE', { timeZone: 'Europe/Berlin' }).split(':'); return +p[0] * 60 + +p[1]; };
-    const today = today0();
-    // Blöcke des Ziels, wie der Kalender sie zeigt: direkt aufeinanderfolgende Teile = ein Block
-    const units = (d, days) => {
-      const bs = d.blocks.filter(b => b.source.type === 'goal' && b.source.id === goal.id && b.status !== 'skipped' && days.includes(b.date) && b.weekStart === days[0])
-        .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
-      const out = [];
-      for (const b of bs) { const u = out[out.length - 1]; if (u && u[0].date === b.date && u[u.length - 1].end === b.start) u.push(b); else out.push([b]); }
-      return out;
-    };
-    const future = u => u.every(b => b.status === 'planned') && (u[0].date > today || (u[0].date === today && u[0].start > nowMin() + 30));
-    const sum = d => d.blocks.filter(b => b.source.type === 'goal' && b.source.id === goal.id && b.weekStart === wk[0] && (b.status === 'planned' || b.status === 'done')).reduce((s, b) => s + b.end - b.start, 0);
-    let wk = await shown();
-    let us = units(await localData(B), wk).filter(future);
-    if (us.length < 2) {
-      await B.getByRole('button', { name: 'Nächste Woche' }).click();
-      wk = await shown();
-      us = await waitFor(async () => { const x = units(await localData(B), wk).filter(future); return x.length >= 2 && x; }, 'zwei künftige Blöcke des Ziels „Projekt“', 10000);
-    }
-    const [dst, src] = [us[0], us[us.length - 1]];
-    const before = await localData(B);
-    const total0 = sum(before);
-    const nUnits0 = units(before, wk).length;
-    // Griff: äußerer Zielblock („Block im Block“) am Ziel-Streifen, sonst der Block selbst
-    const handle = u => (u.some(b => b.projectTask)
-      ? B.locator(`.week-body .car-pane[data-off="0"] .goal-outer:has(.inner[data-block="${u[0].id}"]) .goal-outer-label`)
-      : B.locator(`.week-body .car-pane[data-off="0"] .item.block[data-block="${u[0].id}"]`));
-    const target = u => (u.some(b => b.projectTask)
-      ? B.locator(`.week-body .car-pane[data-off="0"] .goal-outer:has(.inner[data-block="${u[0].id}"])`)
-      : handle(u));
-    // Raster so scrollen, dass beide Blöcke sichtbar sind (beide liegen meist morgens)
-    const top = Math.min(dst[0].start, src[0].start);
-    await B.evaluate(m => {
-      for (let p = document.querySelector('.week')?.parentElement; p && p !== document.body; p = p.parentElement) {
-        const o = getComputedStyle(p).overflowY;
-        if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) { p.scrollTop = Math.max(0, m / 60 * 44 - 60); return; }
-      }
-      window.scrollTo(0, Math.max(0, m / 60 * 44 - 60));
-    }, top);
-    await sleep(200);
-    const hb = await handle(src).boundingBox();
-    const tb = await target(dst).boundingBox();
-    assert(hb && tb, 'Blöcke nicht sichtbar');
-    // In die untere Hälfte des Ziel-Blocks ziehen: Vorschau „Zusammenlegen“, Ziel-Block markiert
-    const from = { x: hb.x + hb.width / 2, y: hb.y + Math.min(hb.height / 2, 10) };
-    const to = { x: tb.x + tb.width / 2, y: tb.y + tb.height * 0.75 };
-    await B.mouse.move(from.x, from.y);
-    await B.mouse.down();
-    await B.mouse.move(from.x + 6, from.y + 3, { steps: 2 });
-    await B.mouse.move(to.x, to.y, { steps: 12 });
-    const ghost = B.locator('.week-body .car-pane[data-off="0"] .item.ghost.merge');
-    await ghost.waitFor({ timeout: 5000 });
-    const gtext = await ghost.innerText();
-    assert(/Zusammenlegen/.test(gtext) && !(await ghost.evaluate(e => e.classList.contains('merge-bad'))), `Vorschau: ${gtext}`);
-    assert(await B.locator('.week-body .car-pane[data-off="0"] .merge-target').count() === 1, 'Ziel-Block nicht markiert');
-    await shot(B, 'm-mac-zusammenlegen');
-    await B.mouse.up();
-    const after = await waitFor(async () => {
-      const d = await localData(B);
-      return d.blocks.every(b => !src.some(x => x.id === b.id && b.date === x.date && b.start === x.start)) && units(d, wk).length === nUnits0 - 1 && d;
-    }, 'Blöcke zusammengelegt', 10000);
-    const merged = units(after, wk).find(u => u.some(b => b.id === dst[0].id));
-    const len = u => u.reduce((s, b) => s + b.end - b.start, 0);
-    assert(merged && len(merged) === len(dst) + len(src), `neuer Block: ${JSON.stringify(merged)}`);
-    assert(merged.every(b => b.locked), 'neuer Block nicht fixiert');
-    // hinten angefügt (untere Hälfte); nur wenn dort etwas Festes liegt, vorn
-    assert(merged[0].start === dst[0].start || merged[merged.length - 1].end === dst[dst.length - 1].end, `Ziel-Block nicht verlängert: ${JSON.stringify(merged)}`);
-    // Aufgaben-Reihenfolge: erst die des Ziel-Blocks, dann die des gezogenen
-    const tasks = u => u.map(b => b.projectTask).filter(Boolean);
-    const want = [...tasks(dst), ...tasks(src)].filter((t, i, a) => a[i - 1] !== t);
-    const got = tasks(merged).filter((t, i, a) => a[i - 1] !== t);
-    assert(JSON.stringify(got.slice(0, tasks(dst).length)) === JSON.stringify(want.slice(0, tasks(dst).length)), `Aufgaben: ${got} statt ${want}`);
-    assert(sum(after) === total0, `Gesamtzeit ${sum(after)} statt ${total0}`);
-    await settled(B, 'Planer nach dem Zusammenlegen hochgeladen');
-    await shot(B, 'm-mac-zusammengelegt');
-    return `${src[0].date} ${src[0].start}-${src[src.length - 1].end} → ${dst[0].date} ${merged[0].start}-${merged[merged.length - 1].end}, ${total0} min`;
-    } catch (e) { await shot(B, 'm-fail-mac'); throw e; }
-  });
-
-  await step('Verlängern und Teilen (Mac): Block vor festem Termin, „+30“ → Fortsetzung nach dem Termin; „Teilen“ → zwei Blöcke', async () => {
-    try {
-    await closeSheet(B);
-    const r = await api(WORKER, 'POST', '/api/projects/batch', { ops: [
-      { type: 'project', id: 'e2e-x', base: 0, set: { name: 'E2E-Länger' } },
-      { type: 'item', id: 'e2e-x1', base: 0, set: { projectId: 'e2e-x', title: 'Bericht', estimate: 60, sort: 1 } },
-    ] }, TOKEN);
-    assert(r.status === 200 && r.json.results.every(x => x.ok), `Batch: ${JSON.stringify(r.json)}`);
-    await syncNow(B);
-    await closeSheet(B);
-    const nowMin = () => { const p = new Date().toLocaleTimeString('sv-SE', { timeZone: 'Europe/Berlin' }).split(':'); return +p[0] * 60 + +p[1]; };
-    const mine = d => d.blocks.filter(b => b.source.type === 'project' && b.source.id === 'e2e-x1' && b.status === 'planned')
+    const fg = (await localData(B)).goals.find(g => g.focusTime);
+    assert(fg, 'Fokuszeit fehlt');
+    const mine = d => d.blocks.filter(b => b.source.type === 'goal' && b.source.id === fg.id && b.status === 'planned')
       .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
-    const b0 = await waitFor(async () => mine(await localData(B)).find(b => (b.date > today0() || b.start > nowMin() + 30) && b.end <= 20 * 60 + 30), 'Block „Bericht“ (B)', 15000);
+    const b0 = await waitFor(async () => mine(await localData(B)).find(b => (b.date > today0() || b.start > nowMin() + 30) && b.end <= 20 * 60 + 30 && b.end - b.start >= 60), 'Fokusblock (B)', 15000);
     const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
     const wsOf = x => { const t = new Date(`${x}T12:00:00Z`); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
     const showWeek = async () => {
@@ -1364,28 +1252,27 @@ const overlaps = (a, b) => a.date === b.date && a.start < b.end && b.start < a.e
     await waitFor(async () => (await localData(B)).events.some(e => e.title === 'E2E-Lunch'), 'Termin angelegt', 5000);
     await closeSheet(B);
     await showWeek();
-    // 2. Popup → „+30“: Block bleibt vor dem Termin, Fortsetzung direkt danach (fixiert), Meldung
+    // 2. Popup → „+30“: Block bleibt vor dem Termin, Fortsetzung direkt danach (fixiert, zusätzliche Fokuszeit), Meldung
     await openBlock(b0.id);
+    await B.locator('.pop-body .focus-run').waitFor({ timeout: 5000 });
     await shot(B, 'x-mac-popup-verlaengern');
     await B.getByRole('button', { name: 'Um 30 Minuten verlängern' }).click();
     const cont = await waitFor(async () => {
       const d = await localData(B);
       const a = d.blocks.find(b => b.id === b0.id);
       // direkt nach „E2E-Lunch“ – bzw. (liegt dort schon etwas Festes aus den Beispieldaten) nach dem nächsten Hindernis
-      const cs = mine(d).filter(b => b.id !== b0.id && b.date === b0.date && b.start >= b0.end + 60);
-      return a && a.end === b0.end && cs.length && cs.reduce((n, b) => n + b.end - b.start, 0) === 30 && cs.every(b => b.locked) && cs[0];
+      const cs = mine(d).filter(b => b.id !== b0.id && b.date === b0.date && b.start >= b0.end + 60 && b.locked);
+      return a && a.end === b0.end && cs.length && cs.reduce((n, b) => n + b.end - b.start, 0) === 30 && cs.every(b => b.extra) && cs[0];
     }, 'Fortsetzung nach „E2E-Lunch“', 10000).catch(async e => {
       const d = await localData(B);
       const toast = await B.locator('.toast').allInnerTexts();
-      throw new Error(`${e.message}: b0 ${b0.date} ${b0.start}-${b0.end}; Blöcke ${mine(d).map(b => `${b.date} ${b.start}-${b.end}${b.locked ? ' L' : ''}`).join('; ')}; Termin ${JSON.stringify(d.events.find(x => x.title === 'E2E-Lunch'))}; Meldung ${toast.join(' | ')}; Popup ${await B.locator('.pop-body .merge-msg').allInnerTexts()}`);
+      throw new Error(`${e.message}: b0 ${b0.date} ${b0.start}-${b0.end}; Blöcke ${mine(d).map(b => `${b.date} ${b.start}-${b.end}${b.locked ? ' L' : ''}${b.extra ? ' +' : ''}`).join('; ')}; Termin ${JSON.stringify(d.events.find(x => x.title === 'E2E-Lunch'))}; Meldung ${toast.join(' | ')}; Popup ${await B.locator('.pop-body .merge-msg').allInnerTexts()}`);
     });
     const toast = await B.locator('.toast', { hasText: '+30 Min.' }).innerText({ timeout: 5000 });
-    assert(toast.includes(`um ${hm(cont.start)} weiter`) && (cont.start !== b0.end + 60 || toast.includes('geht nach „E2E-Lunch“')), `Meldung: ${toast}`);
+    assert(toast.includes(`um ${hm(cont.start)} weiter`) && toast.includes('zusätzliche Fokuszeit') && (cont.start !== b0.end + 60 || toast.includes('geht nach „E2E-Lunch“')), `Meldung: ${toast}`);
     await blockEl(cont.id).waitFor({ timeout: 5000 });
-    // Schätzung der Projektaufgabe wächst (1 h → 1 h 30)
-    await waitFor(async () => (await localData(B)).projectTasks?.find(t => t.id === 'e2e-x1')?.minutes === 90, 'Schätzung 90 min', 10000);
     await shot(B, 'x-mac-fortsetzung');
-    // 3. „Teilen“ (Mitte): zwei fixierte Blöcke derselben Aufgabe
+    // 3. „Teilen“ (Mitte): zwei fixierte Blöcke derselben Fokuszeit
     await openBlock(b0.id);
     await B.getByRole('button', { name: '✂︎ Teilen' }).click();
     await B.locator('.pop-split').getByRole('button', { name: 'Teilen', exact: true }).click();

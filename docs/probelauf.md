@@ -4,25 +4,28 @@ Wiederholbar mit `cd server && npm run trial` (Skript `server/test/e2e/trial.cjs
 `server/test/e2e/trialScenario.cjs`). Läuft wie der e2e-Test gegen Worker, D1 und nachgebautes iCloud, im Browser
 als iPhone 15 (393×852, Touch) und Mac (1440×900). Die Uhr im Browser ist festgelegt (Montag 07:00 → Montag 15:00
 → Mittwoch 10:30 → Sonntag 21:00 der Woche mit dem nächsten Mittwoch), dadurch ist der Ablauf an jedem Wochentag
-gleich. Ergebnis: `server/trial-out/report.txt` und Screenshots (nicht eingecheckt). Stand: 51/51 Prüfungen ok.
+gleich. Ergebnis: `server/trial-out/report.txt` und Screenshots (nicht eingecheckt). Stand: 52/52 Prüfungen ok.
 
 **Szenario** (erfunden): Arbeit Mo–Fr 9–13 und Chor Mo (Serien, Chor mit Fahrtzeit), Zahnarzt Do mit Fahrtzeit,
 Elternabend und Teamessen am Di (überschneiden sich absichtlich), Physio per Schnelleingabe, Urlaub am Freitag,
 Orte „Uni“ (Zeitfenster-Serie Mo/Mi/Fr 14–18) und „Coworking“ (spontanes Fenster Do). Ziele: Thesis 4 h/Woche
 (Mindestblock 30 min, bevorzugt Uni), Spanisch 2 h (Uni ausgeschlossen), Sport 3× abends (nie zwei Tage
 hintereinander), Lesen 3×, Meditieren täglich. Aufgaben mit Deadlines, ein Projekt „Umzug“ mit geschätzten
-Aufgaben (App-API und per MCP `create_task`), ein Apple-Termin aus „Privat“, ein mehrtägiger Termin Sa–So.
+Aufgaben (App-API und per MCP `create_task`), ein Apple-Termin aus „Privat“, ein mehrtägiger Termin Sa–So. Das
+Szenario ist noch Datenversion 3: Die App migriert es beim Laden (Fokuszeit angelegt, Aufgaben ohne feste Blöcke).
 
 ## Was gut funktioniert
 
 - Keine automatisch geplanten Blöcke über festen Terminen (inkl. Fahrtzeit und Puffer), Apple-Terminen oder
-  anderen Blöcken – auch nach jedem Umplanen, nach dem Zeitsprung und mit Projektblöcken.
+  anderen Blöcken – auch nach jedem Umplanen, nach dem Zeitsprung und mit Fokusblöcken.
 - Urlaubstag bleibt frei, Serien entfallen dort; Wochenziele werden anteilig gekürzt (4 h × 6/7 → 3,5 h).
 - Zeitfenster: Ziele mit bevorzugtem Ort landen zuerst in dessen Fenstern, danach Einträge ohne Ort; ausgeschlossene
   Orte werden nie belegt; Fenster werden nur so weit gefüllt wie nötig.
-- Aufgaben und Projektaufgaben liegen vor ihrer Deadline bzw. Fälligkeit; Aufgaben ohne Schätzung und importierte
-  Erinnerungen ohne Dauer werden nicht eingeplant. Eine per MCP angelegte Aufgabe mit Schätzung erscheint nach dem
-  Abgleich im Kalender; „Erledigt“ am Block zeigt sich als Fortschritt der Projektaufgabe.
+- **Fokuszeit:** Aufgaben, Projektaufgaben (auch ohne Schätzung, auch per MCP angelegte) und importierte
+  Erinnerungen stehen in der Fokus-Liste statt als Blöcke im Kalender; Fristen bis morgen stehen oben. Fokusblöcke
+  (ohne Aufgabe) liegen in freier Zeit, nicht am Urlaubstag; vergangene ohne Fokus-Einheit sind „verpasst“. Eine
+  Einheit („Andere wählen“ → „Ummelden“, 30 min, Start, „✓ Erledigt“) speichert die Zeit, erledigt die Aufgabe im
+  Projekt und schlägt den nächsten Punkt vor.
 - Überschneidung zweier fester Termine (auch mit dem mehrtägigen Termin) meldet der Assistent als Fehler; ein auf
   einen Termin gezogener Block bleibt fixiert dort (Nutzerentscheidung) mit Warnung, „Lösen“ plant ihn heraus.
 - Neuer Apple-Termin über einem Block: Block weicht beim nächsten Abgleich aus; die Änderung (inkl. Notiz aus dem
@@ -122,22 +125,14 @@ Aufgaben (App-API und per MCP `create_task`), ein Apple-Termin aus „Privat“,
   laut; denkbar wäre, sie ab dem letzten Planungstag als Wochenbilanz zusammenzufassen.
 - Ein in die Vergangenheit gezogener Block wird „verpasst“, nicht „erledigt“ – wer nachträglich eintragen will, muss
   „✓ Erledigt“ im Popup wählen.
-- Überfällige Aufgaben werden ab sofort eingeplant, auch in die Folgewoche; der Assistent meldet sie zusätzlich als
-  Fehler. Eine Rückfrage „Deadline verschieben?“ gibt es nicht.
+- Überfällige Aufgaben stehen oben in der Fokus-Liste („Frist!“); der Assistent meldet sie zusätzlich als Fehler. Eine Rückfrage „Deadline verschieben?“ gibt es nicht.
 - Push und Erinnerungen-Kurzbefehl sind nur als Schnittstelle geprüft (ohne echtes Gerät).
-- **Aufgaben im Ziel** (Projektaufgabe → Wochenziel) sind noch nicht Teil des Probelaufs, nur der Unit-Tests
-  (`src/projects/goaltasks.test.ts`, `earlydone.test.ts`, `src/goalgroup.test.ts`) und eines E2E-Schritts („Projekte im
-  Ziel“: Block im Block, früher erledigt, inneren Block verlängern). Bewusst so: Ob eine Aufgabe bis zur Fälligkeit in spätere Wochen passt, schätzt
-  der Planer aus dem Wochenziel (gleichmäßig auf die erlaubten Tage verteilt), nicht aus einem echten Plan; Ziele mit
-  Einheiten („3×“, täglich) werden nicht geteilt (ein Block = eine Aufgabe, damit die Einheiten stimmen); mehrere
-  Aufgaben ohne Schätzung bekommen die übrige Zielzeit nacheinander (die erste nimmt alles, bis sie erledigt ist).
-- **Früher erledigt** teilt einen laufenden Zielblock bei „jetzt“ des Geräts, das die Erledigung zuerst sieht (es gibt
-  keinen Erledigt-Zeitpunkt der Aufgabe). Ein Gerät, das lange offline war, setzt den Schnitt also später; der Rest
-  hat eine feste id (`<id>-n`), so führen zwei Geräte ihre Stände ohne Doppel zusammen (Zeiten: Server gewinnt).
-- **Block im Block:** Ein über den Zielblock hinaus verlängerter innerer Block vergrößert den Zielblock (statt den
-  Überlauf in den nächsten Zielblock zu schieben) – sichtbar und vorhersehbar; die Woche gleicht der Planer an
-  anderen, nicht fixierten Blöcken aus (ein Rest unter dem Mindestblock wird wie immer aufgerundet). Kürzer ziehen
-  lässt die Zielzeit stehen; der Planer gibt sie der ersten offenen Aufgabe (nach Schätzung ggf. derselben). Nach
-  einer Handänderung sind alle Teile des Zielblocks fixiert; Beschriftungen freier Zeit vergibt der Planer weiter.
-  Ziehen per Touch (Gedrückthalten) nutzt dieselbe Gestensteuerung wie andere Blöcke, ist aber nicht automatisiert
-  geprüft (E2E zieht mit der Maus).
+- **Fokuszeit:** Die Fokus-Einheit selbst läuft im Probelauf nur am Mac (Fokus-Ansicht); das Starten im Popup eines
+  Fokusblocks bzw. einer festen Fokuszeit, „+30“/„Teilen“ an Fokusblöcken und die Notiz in Apple Kalender prüfen der
+  e2e-Test und die Unit-Tests. Die Warnung „Frist schafft die Fokuszeit nicht“ schätzt aus der geplanten Fokuszeit bis
+  zur Frist (inkl. fester Fokuszeiten) und der Reihenfolge der Liste, nicht aus echten Einheiten. Eine laufende
+  Einheit endet auf dem Gerät, das gerade offen ist (Ende = geplante Dauer); ein Gerät, das lange zu war, beendet sie
+  beim nächsten Öffnen zur geplanten Zeit.
+- **Abgelöst** (mit der Fokuszeit entfernt): Block im Block, Zielblöcke zusammenlegen, Aufgaben als Kalenderblöcke
+  (Teilen in Teile, „früher fertig“). Alte Blöcke dieser Art entfernt die Migration auf Datenversion 4 (erledigte
+  bleiben für den Verlauf).

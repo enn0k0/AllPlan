@@ -14,6 +14,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 
 - [Funktionen](#de-funktionen)
 - [Orte & Zeitfenster](#de-orte)
+- [Fokuszeit](#de-fokuszeit)
 - [Projekte](#de-projekte)
 - [Was du brauchst](#de-voraussetzungen)
 - [Teil A: App kopieren und online stellen](#de-teil-a)
@@ -35,6 +36,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 
 - [Features](#en-features)
 - [Places & time windows](#en-places)
+- [Focus time](#en-focus)
 - [Projects](#en-projects)
 - [What you need](#en-requirements)
 - [Part A: Copy the app and put it online](#en-part-a)
@@ -80,7 +82,8 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 - **Apple-Termine** antippen → **„In Apple Kalender öffnen“** (iPhone/iPad/Mac: öffnet die Kalender-App an dem Tag;
   andere Geräte: iCloud Kalender im Browser).
 - **Wochenziele** – „3× Sport à 60 min, abends“ oder „3 h Projekt in 90‑min‑Blöcken“.
-- **Aufgaben** mit Aufwand, Deadline und Priorität – werden vor der Deadline eingeplant.
+- **Aufgaben** mit Aufwand, Deadline und Priorität – stehen in der **Fokus-Liste** und werden in der **Fokuszeit**
+  erledigt ([unten](#de-fokuszeit)); der Assistent warnt, wenn die Fokuszeit bis zu einer Frist nicht reicht.
 - **Urlaub und Abwesenheiten** – an diesen Tagen plant der Assistent nichts ein, Wochenziele werden anteilig
   gekürzt, wöchentliche Termine können entfallen.
 - **Automatische Planung** ohne Überschneidungen, mit Puffer und Tageslimit; Sitzungen werden über die Woche verteilt.
@@ -88,7 +91,9 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
   gefährdeten Deadlines und verpassten Blöcken. Verpasstes wird automatisch neu eingeplant.
 - Ansichten **Tag, Woche, Monat, Jahr**; Einträge antippen öffnet ein Popup (Uhrzeit per Drehrad ändern),
   freie Stelle antippen oder aufziehen legt einen Eintrag an, Blöcke und Termine lassen sich ziehen.
-- Blöcke **abhaken**, **verschieben** (Assistent sucht neuen Platz) oder **fixieren**.
+- Blöcke **abhaken**, **verschieben** (Assistent sucht neuen Platz) oder **fixieren**; im Popup **verlängern**
+  („+15/+30/+60 Min.“ – liegt ein Termin im Weg, geht es als fixierte Fortsetzung danach weiter) und **„✂︎ Teilen“**
+  (optional mit Pause). Bei Stunden-Zielen und der Fokuszeit kommt die Verlängerung zur Wochenzeit dazu.
 - **Bedienung:** Das **Listen-Symbol** oben rechts öffnet **„Verwalten“** mit den Reitern „Assistent“, „Ziele“,
   „Aufgaben“, „Termine“, „Orte“ und „Urlaub“; das **Zahnrad** öffnet die **„Einstellungen“** (u. a. „Konto & Sync“).
 - **Erinnerungen** kommen automatisch auf dem passenden Weg: Ist der Apple-Abgleich eingeschaltet, über Apple
@@ -103,8 +108,8 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
   „Apple-Termine hervorheben“ zeigt Termine aus Apple Kalender gestrichelt mit 🍎.
 - Daten liegen lokal im Browser; Backup per JSON-Export/-Import (Zahnrad → „Backup exportieren“).
 - Optional: **Sync** zwischen Geräten und **Apple Kalender** in beide Richtungen (eigener Server, siehe Teil B/C).
-- **Projekte** ([unten](#de-projekte)) als Board, Liste oder Galerie – Aufgaben mit Dauer plant der Assistent
-  automatisch in den Kalender. Mit eigenem Server abgeglichen zwischen Geräten, bearbeitbar auch von **Claude**
+- **Projekte** ([unten](#de-projekte)) als Board, Liste oder Galerie – ihre offenen Aufgaben landen automatisch
+  in der Fokus-Liste. Mit eigenem Server abgeglichen zwischen Geräten, bearbeitbar auch von **Claude**
   ([MCP](#de-mcp)) und abgeglichen mit **Apple Erinnerungen** ([Kurzbefehl](#de-erinnerungen)).
 
 [↑ nach oben](#top)
@@ -138,86 +143,67 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 
 ---
 
+<a id="de-fokuszeit"></a>
+
+## Fokuszeit
+Aufgaben bekommen **keine festen Kalenderblöcke** mehr. Stattdessen gibt es **eine gemeinsame Fokuszeit** und
+**eine Fokus-Liste**: In der Fokuszeit arbeitest du die Liste von oben ab.
+
+- **Fokuszeit festlegen** (Fokus-Knopf ◎ oben, Abschnitt „Fokuszeit pro Woche“): **„X Stunden pro Woche“** – der
+  Planer legt dafür **Fokusblöcke** (ohne Aufgabe) in deine freie Zeit, wie bei einem Stunden-Ziel (Tageszeit, Tage,
+  Mindest-/Maximalblock). Zusätzlich oder stattdessen **feste Fokuszeiten**: wöchentlich
+  (z. B. Di + Do 9–12) oder einmalig, optional an einem Ort (Abschnitt „Feste Fokuszeiten“); auch über „＋“ im
+  Kalender (Art „Fokuszeit“). Beides
+  zusammen: feste Fokuszeiten zählen auf die Wochenstunden, der Rest wird als Fokusblöcke geplant.
+- **Fokus-Liste** (Fokus-Knopf oben): alle offenen **Projektaufgaben** (außer „nicht in Fokuszeit“ an der Aufgabe oder
+  das Projekt ist ausgeschlossen), die **Aufgaben** aus „Verwalten → Aufgaben“ und die Aufgaben von Zielen mit
+  **„Aufgaben in der Fokuszeit erledigen“** (solche Ziele haben keine eigenen Blöcke; die Zeit zählt fürs Ziel).
+  Vorgeschlagene Reihenfolge: **dringende Fristen** zuerst („Frist!“), dann Ausgleich zwischen Projekten/Zielen nach
+  ihrem Anteil (Wochenziel), Priorität, eigene Reihenfolge. **Selbst ordnen:** ziehen (am iPhone lange drücken) oder
+  ▲/▼, bei Frist-Gefahr „nach oben“; „Vorschlag übernehmen“ setzt zurück. Unter „Projekte in der Fokuszeit“ lassen
+  sich ganze Projekte ausschließen.
+- **In der Fokuszeit** (Popup eines Fokusblocks bzw. einer festen Fokuszeit, oder oben in der Fokus-Ansicht):
+  AllPlan schlägt den nächsten Punkt vor; **„Andere wählen“** zeigt alle Punkte, „Überspringen“ den nächsten.
+  **„Wie lange?“** (15/30/45/60/90 Minuten oder „bis“ zum Ende der Fokuszeit) → **„▶ Start“**. Während die Einheit läuft, zeigt der
+  Kopf einen grünen Punkt am Fokus-Knopf und der Kalender die Einheit im Block. **„✓ Erledigt“** hakt den Punkt ab
+  (Projektaufgaben wandern in die Erledigt-Spalte) und schlägt direkt den nächsten vor; **„■ Stopp“** speichert die
+  Zeit ohne abzuhaken; „+15 Min.“ verlängert. Ist die geplante Zeit um, meldet die App das und beendet die Einheit.
+- **Zeit zählt:** Jede Einheit wird gespeichert (Aufgabe, Beginn, Ende) und zählt für die **Aufgabe**, ihr **Projekt**
+  (Wochenziel) und ein zugeordnetes **Ziel**. Vergangene Fokusblöcke mit Einheit gelten als erledigt, ohne als
+  verpasst. Im Popup eines Fokusblocks steht, was darin erledigt wurde; in Apple Kalender steht es in der Notiz
+  („In der Fokuszeit: ✓ Kartons packen (45 min)“).
+- **Mehr Fokuszeit:** „+15/+30/+60 Min.“ im Popup eines Fokusblocks gibt dieser Woche zusätzliche Fokuszeit (auch
+  „✂︎ Teilen“ geht). Der **Assistent warnt**, wenn eine Frist mit der geplanten Fokuszeit nicht zu schaffen ist, mit
+  Knöpfen wie **„+2 h Fokuszeit bis Do“** (plant zusätzliche Fokusblöcke vor der Frist) und **„Fokuszeit auf 8 h pro
+  Woche“**.
+- **Claude (MCP):** `get_schedule_info` liefert einen Fokus-Bericht (Wochenstunden, feste Fokuszeiten, geplant,
+  diese Woche gearbeitet, laufende Einheit, Liste).
+
+[↑ nach oben](#top)
+
+---
+
 <a id="de-projekte"></a>
 
 ## Projekte
-Ein einfacher Projektmanager (wie Trello/Notion) – und er **füttert den Planer**: Projektaufgaben mit Dauer landen
-als Blöcke im Kalender.
+Ein einfacher Projektmanager (wie Trello/Notion) – und er **füttert die Fokuszeit**: offene Projektaufgaben stehen
+in der [Fokus-Liste](#de-fokuszeit).
 
 - **Öffnen:** Symbol mit den drei Spalten oben rechts (neben „Verwalten“). Projekt anlegen (Name eingeben →
   „Anlegen“), über **⚙︎** im Projekt: Name, Farbe, Spalten (umbenennen, ↑/↓, löschen, neue Spalte, genau eine
   „erledigt“-Spalte), **Wochenziel** in Stunden, **Erinnerungsliste** (Apple Erinnerungen), Archivieren/Löschen.
 - **Ansichten:** **Board** (Karten ziehen; am iPhone **lange drücken**, dann ziehen – normales Wischen scrollt),
   **Liste** (suchen, nach Spalte/Tag/Fälligkeit filtern, sortieren, nach Status oder Priorität gruppieren) und
-  **Galerie**. Karte antippen öffnet die Details: Status, Priorität, fällig (+ Uhrzeit), **Dauer**, „nicht einplanen“,
+  **Galerie**. Karte antippen öffnet die Details: Status, Priorität, fällig (+ Uhrzeit), **Dauer**, „nicht in Fokuszeit“,
   Tags, Notizen (Markdown: `**fett**`, `*kursiv*`, Listen, Links), Checkliste, Orte, Unteraufgaben, Verlauf.
-- **Kalender:** Jede offene Aufgabe mit **Dauer** wird wie eine Aufgabe eingeplant – bis zur Fälligkeit, in Blöcken
-  bis 2 h, mit ihren Orten; erledigte Blöcke zählen ab („1 h von 3 h erledigt“). Blöcke heißen „Projekt: Aufgabe“
-  (auch in Apple Kalender) und tragen die Projektfarbe; im Popup führt **„Aufgabe öffnen“** zur Karte. Ist die
-  geschätzte Zeit erledigt, schlägt der Assistent **„Erledigt“** vor. Ohne Dauer: Hinweis „Dauer schätzen, um
-  einzuplanen“. Hat eine Aufgabe Unteraufgaben mit Dauer, werden diese eingeplant und oben die Summe gezeigt.
-  Das **Wochenziel** eines Projekts zeigt, wie viel Zeit diese Woche in seinen Blöcken erledigt/geplant ist.
-- **Aufgaben einem Ziel zuordnen:** In den Details einer Aufgabe wählt **„Ziel“** eines deiner Wochenziele
-  („wie Projekt“ = das **Standard-Ziel** aus den Projekt-Einstellungen ⚙︎ bzw. das der Hauptaufgabe, „kein Ziel“ =
-  ausdrücklich keins). Solche Aufgaben bekommen **keine eigenen Blöcke**, sondern **verbrauchen die Zeit des Ziels**:
-  Der Planer plant das Ziel wie gewohnt und füllt seine Blöcke mit den offenen Aufgaben – früheste Fälligkeit zuerst
-  (dann Priorität, dann Reihenfolge), danach Aufgaben ohne Fälligkeit, zuletzt Aufgaben **ohne Dauer** (sie nehmen
-  Zielzeit, bis sie erledigt sind). Braucht eine Aufgabe weniger als einen Block, wird er geteilt (z. B. 30 min
-  „Kapitel 1“, direkt danach 30 min „Kapitel 2“, Rest unter dem Zielnamen; keine Reste unter 15 min). Der Kalender
-  (und Apple Kalender) zeigt den **Aufgabentitel** in der Farbe des Ziels mit kleinem Ziel-Label; das Popup nennt
-  Aufgabe, Ziel und Projekt und öffnet die Aufgabe. Erledigte Blöcke zählen **für das Ziel und für die Aufgabe**.
-  Reicht die Zielzeit bis zur Fälligkeit nicht, wird der fehlende Teil **zusätzlich** wie eine normale Projektaufgabe
-  eingeplant, und der Assistent sagt es („… braucht mehr Zeit als das Ziel … hergibt – zusätzlich eingeplant“).
-  Karten und Liste zeigen das Ziel als Chip, die Ziel-Liste die Zahl der zugeordneten offenen Aufgaben.
-  Zielblöcke an Ziele mit Einheiten („3× …“, täglich) werden nicht geteilt: ein Block gehört ganz einer Aufgabe.
-- **Block im Block:** Im Kalender (Tag/Woche) erscheint ein Zielblock mit Aufgaben als **äußerer Block** (Ziel,
-  Farbe, ganze Dauer; Zielname senkrecht am linken Streifen), die Aufgaben-Teile als **innere Blöcke** an ihrer Zeit;
-  freie Zielzeit bleibt leer (antippbar). Die Monatsansicht zeigt kompakt „Ziel: Aufgabe A, Aufgabe B“. Apple
-  Kalender bekommt weiter **einen Termin je Teil** (Titel = Aufgabe bzw. Ziel) – so steht dort, woran man gerade
-  arbeitet. Am Streifen verschiebt man den ganzen Zielblock. Innere Blöcke lassen sich ziehen und in der Länge ändern
-  (Maus und Touch, auch die Zeit im Popup): **länger** schiebt die folgenden Aufgaben (gleiche Länge) nach hinten,
-  passt es nicht mehr, **wächst der Zielblock** (Änderung der Zielzeit: andere, nicht fixierte Blöcke des Ziels
-  werden gekürzt); **kürzer** zieht die folgenden nach vorn, die frei gewordene Zeit am Ende bleibt Zielzeit
-  (bekommt die nächste offene Aufgabe); **verschieben** im Block ordnet die anderen Teile um ihn herum; **heraus
-  ziehen** (andere Zeit/anderer Tag) macht ihn zu einem eigenen Block des Ziels, weiter mit der Aufgabe, die übrigen
-  Teile rücken zusammen. Bearbeitete Teile sind fixiert (📌) wie jede Handänderung. Das Popup eines inneren Blocks
-  zeigt „Aufgabe · Ziel · Projekt“, „Dieser Teil erledigt“, „Aufgabe erledigt“ und „Aufgabe öffnen“.
-- **Zielblöcke zusammenlegen** (Stunden-Ziele, mit oder ohne Aufgaben): Einen Zielblock (am Streifen bzw. den
-  Block selbst) auf einen **anderen Block desselben Ziels** ziehen – die Vorschau zeigt „⇲ Zusammenlegen“ und den
-  neuen Block, der Ziel-Block ist umrandet. Untere Hälfte: die Zeit kommt **hinten** an, obere Hälfte: **vorn**; der
-  gezogene Block verschwindet, die **Gesamtzeit bleibt gleich**. Aufgaben-Teile behalten Reihenfolge und Länge
-  (erst die des Ziel-Blocks, dann die des gezogenen bzw. umgekehrt), freie Zielzeit an der Nahtstelle wird eins.
-  Alternativ im Popup: **„Mit nächstem Block zusammenlegen“** / **„Mit vorherigem Block zusammenlegen“** (nächster
-  bzw. vorheriger Block des Ziels in der Woche, gleicher Tag zuerst; seine Zeit kommt hinten bzw. vorn an diesen
-  Block). Erledigte Teile bleiben, wo sie sind. Der neue Block ist fixiert (📌); andere Ziele werden nicht neu
-  verteilt, nicht fixierte Blöcke im Weg weichen (Assistent meldet es). Liegt auf der gewünschten Seite ein fester
-  Termin, ein Apple-Termin, ein fixierter/erledigter Block, das Tagesende oder die Vergangenheit, wird die andere
-  Seite genommen, sonst abgelehnt (kurze Meldung). Über dem Block eines **anderen** Ziels bleibt Ziehen ein normales
-  Verschieben. Ziele mit Einheiten („3× …“, täglich) werden nicht zusammengelegt, weil dort jeder Block zählt.
-- **Verlängern und Teilen** (Popup eines geplanten Blocks – Ziel, Aufgabe, Projektaufgabe, innerer Aufgaben-Teil):
-  **„+15“, „+30“, „+60 Min.“** bzw. „Weitere …“ verlängern das Ende. Liegt ein fester Termin, Apple-Termin oder ein
-  fixierter/erledigter Block im Weg, wird er nicht überdeckt: Der Block wächst bis zu dessen Beginn, der Rest geht
-  als fixierte **Fortsetzung direkt danach** weiter (weitere Hindernisse und Lücken unter 15 min werden
-  übersprungen; am Ende des Planungsfensters am nächsten freien Platz der folgenden Tage, bei Zielen nur in
-  derselben Woche). Meldung z. B. „+30 Min. – geht nach „Lunch“ um 13:30 weiter“. Nicht fixierte Blöcke dort weichen
-  wie gewohnt. Dasselbe beim **Ende ziehen** über einen Termin: Die Vorschau zeigt die Teile davor und danach.
-  Innere Aufgaben-Teile: folgende Teile rücken hinter die Fortsetzung (was am Tag nicht mehr passt, plant der
-  Assistent neu). **„✂︎ Teilen“**: Block (bzw. ganzer Zielblock, Aufgaben-Teile werden geschnitten) um eine Uhrzeit
-  (Standard: Mitte) in zwei fixierte Blöcke teilen, wahlweise mit **Pause** dazwischen („Pause einfügen“: der zweite
-  Teil rückt um die Pause nach hinten). Abrechnung: Aufgaben/Projektaufgaben – würde die Schätzung überschritten,
-  wächst sie um den Überhang (Projektaufgaben im Projektmanager, Meldung). Stunden-Ziele mit Aufgaben – die
-  Verlängerung kommt zur Wochenzeit hinzu, spätere Zielblöcke bleiben, die folgenden Aufgaben rutschen der Reihe
-  nach nach hinten („„B“ und „C“ rutschen nach hinten“; was nicht mehr in die Woche passt, wie bisher). Stunden-Ziele
-  ohne Aufgaben – Wochenziel bleibt, spätere nicht fixierte Blöcke werden kürzer. Einheiten-Ziele: keine
-  Fortsetzung als zweiter Block und kein Teilen (jeder Block zählt als Einheit).
-- **Früher fertig:** Wird eine Aufgabe (oder Unteraufgabe) des Ziels erledigt, bevor ihre Zielzeit verbraucht ist –
-  im Projektmanager, per „Aufgabe erledigt“ im Popup oder „Als Erledigt markieren“ –, bekommen die **nächsten
-  Aufgaben** die Zeit sofort (gleiche Reihenfolge-Regeln): Läuft ihr Block gerade, wird bei „jetzt“ geteilt – die
-  verstrichene Zeit zählt als **erledigt für die Aufgabe**, der Rest (samt direkt folgender Teile) geht ab jetzt an
-  die nächste Aufgabe und wird bei Bedarf wieder geteilt. Spätere Teile werden nur neu beschriftet, **keine
-  Blockzeit verschiebt sich**, andere Ziele bleiben unberührt; ohne weitere Aufgabe zeigt die Zeit den Zielnamen.
-  Die Wochenzeit des Ziels bleibt gleich. Hinweis (Meldung und Assistent): „„X“ früher erledigt – „Y“ rückt nach
-  (heute 14:30)“.
+- **Fokuszeit statt Kalenderblöcke:** Jede offene Aufgabe steht in der Fokus-Liste – auch ohne Dauer; hat sie
+  offene Unteraufgaben, stehen diese dort. Die Zeit aus Fokus-Einheiten zählt ab („1 h von 3 h erledigt“); das Detail
+  zeigt die letzten Einheiten. Das **Wochenziel** eines Projekts zählt die Fokuszeit dieser Woche und steuert den
+  Ausgleich in der Liste. „Nicht in Fokuszeit“ nimmt eine Aufgabe heraus.
+- **Aufgaben einem Ziel zuordnen:** **„Zeit zählt für Ziel“** in den Details einer Aufgabe wählt eines deiner
+  Wochenziele („wie Projekt“ = das **Standard-Ziel** aus den Projekt-Einstellungen ⚙︎ bzw. das der Hauptaufgabe,
+  „kein Ziel“ = ausdrücklich keins). Die Zeit ihrer Fokus-Einheiten zählt dann auch fürs Ziel. Hat das Ziel
+  „Aufgaben in der Fokuszeit erledigen“, bekommt es keine eigenen Blöcke.
 - **Offline & Sync:** Projekte liegen auf dem Gerät (IndexedDB) und gehen auch ohne Anmeldung. Angemeldet werden
   Änderungen einzeln abgeglichen (gleichzeitige Änderungen auf mehreren Geräten oder durch Claude werden je Feld
   zusammengeführt); beim ersten Anmelden wird alles Lokale hochgeladen. Das Backup (Einstellungen → „Backup
@@ -591,7 +577,7 @@ Zwei Wege, je nachdem, welches Claude du benutzt:
 | --- | --- |
 | `list_projects`, `list_tasks`, `get_task`, `search` | Projekte, Spalten und Aufgaben lesen und durchsuchen |
 | `create_task`, `update_task`, `move_task`, `add_subtask` | Aufgaben anlegen, ändern (auch `goalId`: Wochenziel zuordnen), verschieben/abhaken, Unteraufgaben (nur mit „Projekte bearbeiten“) |
-| `get_schedule_info` | Planungsüberblick je Projekt: Wochen-Zeitbudget, offene Aufgaben, geschätzter Restaufwand, überfällig/bald fällig |
+| `get_schedule_info` | Planungsüberblick je Projekt: Wochen-Zeitbudget, offene Aufgaben, geschätzter Restaufwand, überfällig/bald fällig, dazu `focus`: Fokuszeit (Wochenstunden, feste Fokuszeiten, geplant, gearbeitet, laufende Einheit, Fokus-Liste) |
 
 Claude **löscht nichts** (es gibt kein Lösch-Werkzeug). Alle Änderungen sind in AllPlan sofort sichtbar und im
 Änderungsprotokoll mit der Quelle „Claude“ markiert. Grenze: 60 Aufrufe pro Minute und 2000 pro Tag je Zugang.
@@ -732,7 +718,8 @@ through the setup step by step – no terminal needed, everything happens in the
 - Tap an **Apple event** → **„In Apple Kalender öffnen“** (iPhone/iPad/Mac: opens the Calendar app at that day;
   other devices: iCloud Calendar in the browser).
 - **Weekly goals** – “3× workout, 60 min each, in the evening” or “3 h of project work in 90-min blocks”.
-- **Tasks** with effort, deadline and priority – scheduled before the deadline.
+- **Tasks** with effort, deadline and priority – they sit in the **focus list** and get done during **focus time**
+  ([below](#en-focus)); the assistant warns when focus time before a deadline is not enough.
 - **Vacation and absences** – on those days the assistant schedules nothing, weekly goals are reduced
   proportionally, and weekly appointments can be skipped.
 - **Automatic scheduling** without overlaps, with buffers and a daily limit; sessions are spread across the week.
@@ -740,7 +727,9 @@ through the setup step by step – no terminal needed, everything happens in the
   blocks. Anything missed is rescheduled automatically.
 - **Day, week, month and year** views; tapping an entry opens a popup (change the time with a scroll wheel),
   tapping or dragging across an empty spot creates an entry, blocks and appointments can be dragged.
-- **Check off**, **reschedule** (the assistant finds a new slot) or **pin** blocks.
+- **Check off**, **reschedule** (the assistant finds a new slot) or **pin** blocks; in the popup **extend** them
+  („+15/+30/+60 Min.“ – if an appointment is in the way, a pinned continuation follows after it) and **„✂︎ Teilen“**
+  (split, optionally with a break). For hour goals and focus time the extension is added to the week's time.
 - **Navigation:** the **list icon** at the top right opens **„Verwalten“** (Manage) with the tabs „Assistent“
   (Assistant), „Ziele“ (Goals), „Aufgaben“ (Tasks), „Termine“ (Appointments), „Orte“ (Places) and „Urlaub“ (Vacation); the **gear
   icon** opens **„Einstellungen“** (Settings), including „Konto & Sync“ (Account & sync).
@@ -756,8 +745,8 @@ through the setup step by step – no terminal needed, everything happens in the
   „Apple-Termine hervorheben“ (highlight Apple events) shows events from Apple Calendar dashed with 🍎.
 - Data is stored locally in the browser; backup via JSON export/import (gear icon → „Backup exportieren“).
 - Optional: **sync** between devices and two-way **Apple Calendar** integration (your own server, see Parts B/C).
-- **Projects** ([below](#en-projects)) as board, list or gallery – the assistant schedules tasks with a duration into
-  the calendar automatically. With your own server they sync between devices, can be edited by **Claude**
+- **Projects** ([below](#en-projects)) as board, list or gallery – their open tasks appear in the focus list
+  automatically. With your own server they sync between devices, can be edited by **Claude**
   ([MCP](#en-mcp)) and synced with **Apple Reminders** ([Shortcut](#en-reminders)).
 
 [↑ back to top](#top)
@@ -791,70 +780,64 @@ through the setup step by step – no terminal needed, everything happens in the
 
 ---
 
+<a id="en-focus"></a>
+
+## Focus time
+Tasks no longer get **fixed calendar blocks**. Instead there is **one shared focus time** and **one focus list**:
+during focus time you work through the list from the top.
+
+- **Set up focus time** (focus button ◎ at the top, section „Fokuszeit pro Woche“): **“X hours per week”** – the
+  planner places **focus blocks** (without a task) into your free time, like an hour goal (time of day, days,
+  min/max block). In addition or instead, **fixed focus times** („Feste Fokuszeiten“): weekly (e.g. Tue + Thu 9–12)
+  or one-off, optionally at a place; also via „＋“ in the calendar (type „Fokuszeit“). Both together: fixed focus
+  times count towards the weekly hours, the rest is planned as focus blocks.
+- **Focus list** (focus button): all open **project tasks** (unless the task is marked „nicht in Fokuszeit“ or the
+  project is excluded), the **tasks** from Manage → „Aufgaben“, and the tasks of goals with **„Aufgaben in der
+  Fokuszeit erledigen“** (such goals have no blocks of their own; the time counts for the goal). Suggested order:
+  **urgent deadlines** first („Frist!“), then balance between projects/goals by their share (weekly goal), priority,
+  your own order. **Reorder:** drag (long-press on the iPhone) or ▲/▼, „nach oben“ for deadline risks; „Vorschlag
+  übernehmen“ resets. „Projekte in der Fokuszeit“ excludes whole projects.
+- **During focus time** (popup of a focus block or a fixed focus time, or at the top of the focus view): AllPlan
+  suggests the next item; **„Andere wählen“** lists all items, „Überspringen“ skips. **„Wie lange?“** (15/30/45/60/90
+  minutes or until the end of the focus time) → **„▶ Start“**. While a session runs, a green dot marks the focus
+  button and the calendar shows the session inside the block. **„✓ Erledigt“** checks the item off (project tasks
+  move to the done column) and suggests the next one right away; **„■ Stopp“** saves the time without checking off;
+  „+15 Min.“ extends. When the planned time is up, the app says so and ends the session.
+- **Time counts:** every session is stored (item, start, end) and counts for the **task**, its **project** (weekly
+  goal) and an assigned **goal**. Past focus blocks with a session count as done, otherwise as missed. The popup of
+  a focus block lists what was done in it; in Apple Calendar it is in the notes („In der Fokuszeit: ✓ Kartons packen
+  (45 min)“).
+- **More focus time:** „+15/+30/+60 Min.“ in a focus block's popup adds focus time to this week („✂︎ Teilen“ works,
+  too). The **assistant warns** when a deadline cannot be met with the planned focus time, with buttons such as
+  **„+2 h Fokuszeit bis Do“** (adds focus blocks before the deadline) and **„Fokuszeit auf 8 h pro Woche“**.
+- **Claude (MCP):** `get_schedule_info` includes a focus report (weekly hours, fixed focus times, planned, worked
+  this week, running session, list).
+
+[↑ back to top](#top)
+
+---
+
 <a id="en-projects"></a>
 
 ## Projects
-A simple project manager (like Trello/Notion) – and it **feeds the planner**: project tasks with a duration end up
-as blocks in the calendar.
+A simple project manager (like Trello/Notion) – and it **feeds focus time**: open project tasks appear in the
+[focus list](#en-focus).
 
 - **Open:** the icon with three columns at the top right (next to „Verwalten“). Create a project (type a name →
   „Anlegen“); **⚙︎** inside a project: name, colour, columns (rename, ↑/↓, delete, add, exactly one „erledigt“ (done)
   column), **weekly goal** in hours, **„Erinnerungsliste“** (Apple Reminders list), archive/delete.
 - **Views:** **Board** (drag cards; on the iPhone **long-press**, then drag – a normal swipe scrolls), **List**
   („Liste“: search, filter by column/tag/due date, sort, group by status or priority) and **Gallery** („Galerie“).
-  Tapping a card opens its details: status, priority, due date (+ time), **duration** („Dauer“), „nicht einplanen“
-  (don't schedule), tags, notes (Markdown: `**bold**`, `*italic*`, lists, links), checklist, places, subtasks, history.
-- **Calendar:** every open task with a **duration** is scheduled like a task – before its due date, in blocks of up
-  to 2 h, honouring its places; done blocks are subtracted („1 h von 3 h erledigt“). Blocks are titled
-  “Project: Task” (in Apple Calendar too) and use the project colour; **„Aufgabe öffnen“** in the popup jumps to the
-  card. Once the estimated time is done, the assistant suggests **„Erledigt“** (done). Without a duration you see
-  „Dauer schätzen, um einzuplanen“ (estimate a duration to schedule). If a task has subtasks with durations, those
-  are scheduled and the parent shows the sum. A project's **weekly goal** shows the time done/planned in its blocks
-  this week.
-- **Assigning tasks to a goal:** in a task's details, **„Ziel“** picks one of your weekly goals („wie Projekt“ =
-  the project's **„Standard-Ziel“** (default goal, project settings ⚙︎) or the parent task's goal, „kein Ziel“ =
-  explicitly none). Such tasks get **no blocks of their own** but **use the goal's time**: the planner schedules the
-  goal as usual and fills its blocks with the open tasks – earliest due date first (then priority, then order), then
-  tasks without due date, last tasks **without duration** (they take goal time until they are done). If a task needs
-  less than a block, the block is split (e.g. 30 min “Chapter 1”, right after it 30 min “Chapter 2”, the rest under
-  the goal's name; no remnants below 15 min). The calendar (and Apple Calendar) shows the **task title** in the
-  goal's colour with a small goal label; the popup names task, goal and project and opens the task. Done blocks count
-  **for the goal and for the task**. If the goal's time before the due date is not enough, the missing part is
-  scheduled **additionally** like a normal project task and the assistant says so. Cards and the list show the goal as
-  a chip, the goal list shows the number of assigned open tasks. Blocks of goals counted in sessions (“3× …”, daily)
-  are not split: a block belongs to one task.
-- **Block within a block:** a goal block with tasks shows as an **outer block** (goal, colour, full duration) with the
-  task parts as **inner blocks**; free goal time stays empty; the month view shows “Goal: Task A, Task B”. Apple
-  Calendar keeps one event per part. Inner blocks can be dragged and resized: longer pushes the following tasks back
-  (the goal block grows if needed), shorter pulls them forward, moving re-flows the others, dragging out makes it a
-  goal block of its own (still linked to the task). Edited parts are pinned. The popup offers “part done”, “task
-  done” and “open task”.
-- **Merging goal blocks** (hour goals, with or without tasks): drag a goal block (its strip or the block itself) onto
-  **another block of the same goal** – the preview shows “⇲ Zusammenlegen” and the resulting block, the target is
-  outlined. Lower half: the time is appended **after** it, upper half: **before** it; the dragged block disappears,
-  the **total goal time stays the same**. Task parts keep order and length, free goal time at the seam merges. Or
-  use the popup buttons **„Mit nächstem Block zusammenlegen“ / „Mit vorherigem Block zusammenlegen“** (next/previous
-  block of the goal in that week, same day first). Done parts stay where they are. The merged block is pinned; other
-  goals are not redistributed, unpinned blocks in the way are relocated. If a fixed/Apple event, a pinned/done block,
-  the end of the day or the past is in the way, the other side is used, otherwise it is rejected with a short
-  message. Dropping onto a **different** goal's block is a normal move. Session/daily goals are not merged.
-- **Extend and split** (popup of a planned block – goal, task, project task, inner task part): **„+15“, „+30“,
-  „+60 Min.“** or „Weitere …“ extend the end. A fixed/Apple event or a pinned/done block in the way is never
-  overlapped: the block grows up to its start and the rest continues as a pinned **continuation right after it**
-  (further obstacles and gaps under 15 min are skipped; at the end of the planning window at the next free slot on
-  the following days, for goals within the same week). Message e.g. “+30 Min. – geht nach „Lunch“ um 13:30 weiter”.
-  Unpinned blocks there are relocated as usual. **Dragging the end** across an event does the same (the preview shows
-  the parts before and after). Inner task parts: following parts move behind the continuation (whatever no longer
-  fits that day is re-planned). **„✂︎ Teilen“** splits a block (or a whole goal block, cutting task parts) at a time
-  (default: middle) into two pinned blocks, optionally with a **break** in between (the second part moves later by
-  the break). Accounting: tasks/project tasks – if the estimate would be exceeded it grows by the overflow (project
-  tasks via the project manager, with a message). Hour goals with tasks – the extension is added to the week's goal
-  time, later goal blocks keep their times and the following tasks shift back in order; hour goals without tasks –
-  the weekly target stays, later unpinned blocks get shorter. Session/daily goals: no second block as continuation
-  and no split (every block counts as a session).
-- **Finished early:** when a goal-linked task is marked done before its goal time is used up, the next tasks get the
-  time immediately; a running block is split at “now” (elapsed time counts as done for the finished task), later
-  parts are relabelled, no block times move. Hint: “„X“ früher erledigt – „Y“ rückt nach (heute 14:30)”.
+  Tapping a card opens its details: status, priority, due date (+ time), **duration** („Dauer“), „nicht in Fokuszeit“
+  (not in focus time), tags, notes (Markdown: `**bold**`, `*italic*`, lists, links), checklist, places, subtasks, history.
+- **Focus time instead of calendar blocks:** every open task is in the focus list – also without a duration; if it
+  has open subtasks, those are listed instead. Time from focus sessions is subtracted („1 h von 3 h erledigt“); the
+  details show the latest sessions. A project's **weekly goal** counts this week's focus time and drives the balance
+  in the list. „Nicht in Fokuszeit“ takes a task out.
+- **Assigning tasks to a goal:** **„Zeit zählt für Ziel“** in a task's details picks one of your weekly goals („wie
+  Projekt“ = the project's **default goal** (settings ⚙︎) or the parent task's goal, „kein Ziel“ = explicitly none).
+  The time of its focus sessions then counts for the goal, too. If the goal has „Aufgaben in der Fokuszeit
+  erledigen“, it gets no blocks of its own.
 - **Offline & sync:** projects are stored on the device (IndexedDB) and work without signing in. When signed in,
   changes are synced one by one (simultaneous edits on several devices or by Claude are merged per field); on the
   first sign-in everything local is uploaded. The backup (settings → „Backup exportieren“) includes the projects.
@@ -1229,7 +1212,7 @@ Two ways, depending on which Claude you use:
 | --- | --- |
 | `list_projects`, `list_tasks`, `get_task`, `search` | Read and search projects, columns and tasks |
 | `create_task`, `update_task`, `move_task`, `add_subtask` | Create, change (also `goalId`: assign a weekly goal), move/complete tasks, subtasks (only with “edit projects”) |
-| `get_schedule_info` | Planning overview per project: weekly time budget, open tasks, estimated remaining effort, overdue/due soon |
+| `get_schedule_info` | Planning overview per project: weekly time budget, open tasks, estimated remaining effort, overdue/due soon, plus `focus`: focus time (weekly hours, fixed focus times, planned, worked, running session, focus list) |
 
 Claude **deletes nothing** (there is no delete tool). All changes appear in AllPlan immediately and are marked
 with the source “Claude” in the change log. Limit: 60 calls per minute and 2000 per day per access.

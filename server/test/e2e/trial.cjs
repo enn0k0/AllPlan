@@ -1,7 +1,7 @@
 /**
  * Probelauf: eine typische Woche im Browser (iPhone 15 und Mac) gegen Worker + nachgebautes iCloud.
  * Prüft, wie sinnvoll Planer und Assistent arbeiten (Überschneidungen, Verteilung von Zielen, Vergangenheit,
- * Ziehen/Länge ändern, Zeitfenster, Projektaufgaben, Apple-Termine, MCP/Push/Erinnerungen).
+ * Ziehen/Länge ändern, Zeitfenster, Fokuszeit mit Fokus-Liste, Projektaufgaben, Apple-Termine, MCP/Push/Erinnerungen).
  *
  * Aufruf (in server/): `npm run trial` (startet alles über run.mjs mit frischen Datenbanken).
  * Die Uhr im Browser ist festgelegt (Playwright clock): Montag 07:00 der Woche mit dem nächsten Mittwoch ab heute,
@@ -337,7 +337,12 @@ async function openBlock(page, b) {
     await settled(B);
     await closeSheet(A); await closeSheet(B);
     const d = await localData(B);
-    check('Grundlagen', 'Mac übernimmt den Stand vom iPhone', d.events.some(e => e.title === 'Physio') && d.goals.length === 5, `${d.events.length} Termine, ${d.goals.length} Ziele`);
+    check('Grundlagen', 'Mac übernimmt den Stand vom iPhone', d.events.some(e => e.title === 'Physio') && d.goals.length === 6, `${d.events.length} Termine, ${d.goals.length} Ziele (inkl. Fokuszeit)`);
+    const fg = d.goals.find(g => g.focusTime);
+    check('Fokuszeit', 'Migration (Datenversion 3 → 4): Fokuszeit angelegt, Aufgaben ohne feste Blöcke', d.version === 4 && fg && !d.blocks.some(b => b.source.type === 'task'),
+      fg ? `${fg.title} ${fg.target} h pro Woche` : 'keine Fokuszeit');
+    const fbs = fg ? counting(d, fg.id) : [];
+    check('Fokuszeit', 'Fokusblöcke (ohne Aufgabe) in freier Zeit, nicht am Urlaubstag', fbs.length > 0 && !fbs.some(b => b.date === day(4) || b.projectTask), fbs.map(fmtB).join(', '));
     dumpPlan(d, 'Montag früh');
     const cl = clashes(d);
     check('Überschneidungen', 'Keine Blöcke über festen Terminen (inkl. Fahrtzeit) oder anderen Blöcken', !cl.length, cl.join('; '));
@@ -352,8 +357,12 @@ async function openBlock(page, b) {
     const inUni = span.filter(b => windowsOn(d, b.date, S.places.uni).some(w => ov(b, w)));
     check('Orte', 'Spanisch (Uni ausgeschlossen) nie in einem Uni-Zeitfenster', !inUni.length, span.map(fmtB).join(', '));
     check('Ziele', 'Spanisch: 1,5 h als wenige lange Blöcke (kein 30-min-Rest)', sum(span) === 90 && span.every(b => b.end - b.start >= 60), span.map(fmtB).join(', '));
-    const st = counting(d, 't-steuer');
-    check('Aufgaben', 'Steuererklärung (180 min) vollständig vor/bis zur Deadline Do', sum(st) === 180 && st.every(b => b.date <= day(3)), st.map(fmtB).join(', '));
+    await closeSheet(B);
+    await B.getByRole('button', { name: 'Fokus', exact: true }).click();
+    const q1 = await B.locator('ol.focus-queue .fq-title').allInnerTexts().catch(() => []);
+    await shot(B, '1-mac-fokus-liste');
+    await closeSheet(B);
+    check('Fokuszeit', 'Fokus-Liste: Aufgaben statt fester Blöcke, Steuererklärung (Frist Do, hohe Priorität) zuerst', q1[0] === 'Steuererklärung' && q1.includes('Einkaufen'), q1.join(' › '));
     const sport = counting(d, 'g-sport');
     const consec = sport.some(a => sport.some(b => b.date === addDays(a.date, 1)));
     check('Ziele', 'Sport 3× abends, nie an zwei Tagen hintereinander', sport.length === 3 && !consec && sport.every(b => b.start >= h(17)), sport.map(fmtB).join(', '));
@@ -414,8 +423,10 @@ async function openBlock(page, b) {
     const done = sum(thesis.filter(b => b.status === 'done'));
     check('Ziele', 'Thesis: erledigt + geplant = 3,5 h, Rest ab heute', sum(thesis) === 210 && thesis.filter(b => b.status === 'planned').every(b => b.date >= now.date),
       `${done} min erledigt, geplant: ${thesis.filter(b => b.status === 'planned').map(fmtB).join(', ')}`);
-    const st = counting(d, 't-steuer');
-    check('Aufgaben', 'Steuererklärung nach Verpassen neu bis Do eingeplant', sum(st) === 180 && st.every(b => b.date <= day(3) && b.date >= now.date), st.map(fmtB).join(', '));
+    const fg = d.goals.find(g => g.focusTime);
+    const fpast = d.blocks.filter(b => b.source.id === fg?.id && b.weekStart === WS && (b.date < now.date || (b.date === now.date && b.end <= now.min)));
+    check('Fokuszeit', 'Vergangene Fokusblöcke ohne Fokus-Einheit sind „verpasst“, die übrigen liegen ab jetzt',
+      fpast.every(b => b.status === 'missed' || b.status === 'skipped') && planned(d, fg?.id).filter(b => b.weekStart === WS).every(b => b.date > now.date || b.end > now.min), fpast.map(b => `${fmtB(b)} ${b.status}`).join(', '));
     const cl = clashes(d);
     check('Überschneidungen', 'Weiterhin keine Überschneidungen', !cl.length, cl.join('; '));
     const iss = await assistantIssues(B);
@@ -553,7 +564,7 @@ async function openBlock(page, b) {
     await closeSheet(A);
   });
 
-  await section('7) Projekte: Aufgaben mit Schätzung (App-API + Claude/MCP) → Kalender, Fortschritt', async () => {
+  await section('7) Projekte in der Fokuszeit: Aufgaben (App-API + Claude/MCP) → Fokus-Liste, Fristen zuerst, Einheit, Erledigt → nächster', async () => {
     const b = await api('POST', '/api/projects/batch', { ops: [
       { type: 'project', id: 'tp-umzug', base: 0, set: { name: 'Umzug', remindersList: 'Umzug' } },
       { type: 'item', id: 'ti-kartons', base: 0, set: { projectId: 'tp-umzug', title: 'Kartons packen', estimate: 120, due: day(5) } },
@@ -575,40 +586,48 @@ async function openBlock(page, b) {
     const cr = await mcp('tools/call', { name: 'create_task', arguments: { project: 'Umzug', title: 'Angebote vergleichen', estimateMinutes: 45, due: day(6), priority: 'high' } });
     check('MCP', 'initialize / tools/list / create_task', init?.result?.protocolVersion && tools?.result?.tools?.length > 0 && cr?.result?.isError === false,
       `${tools?.result?.tools?.length} Werkzeuge`);
-    // App: Abgleich → Spiegel + Blöcke
+    // App: Abgleich → Spiegel (Fokus-Liste), keine Projektblöcke
     await syncNow(A);
-    const d = await waitFor(async () => { const x = await localData(A); return ['ti-kartons', 'ti-ummelden'].every(t => sum(planned(x, t)) > 0) && (x.projectTasks || []).some(t => t.title === 'Angebote vergleichen') && x; }, 'Projektaufgaben im Planer', 20000)
+    const d = await waitFor(async () => { const x = await localData(A); return ['ti-kartons', 'ti-ummelden', 'ti-ideen'].every(t => (x.projectTasks || []).some(p => p.id === t)) && (x.projectTasks || []).some(t => t.title === 'Angebote vergleichen') && x; }, 'Projektaufgaben im Planer', 20000)
       .catch(async () => localData(A));
-    const mcpTask = (d.projectTasks || []).find(t => t.title === 'Angebote vergleichen');
-    for (const [tid, due, est] of [['ti-kartons', day(5), 120], ['ti-ummelden', day(3), 30], [mcpTask?.id, day(6), 45]]) {
-      const bs = d.blocks.filter(x => x.source.id === tid && (x.status === 'planned' || x.status === 'done'));
-      const nm = (d.projectTasks || []).find(t => t.id === tid)?.title || tid;
-      check('Projekte', `„${nm}“ (${est} min, fällig ${dn(due)}) vor/bis Fälligkeit eingeplant`, sum(bs) === est && bs.every(x => x.date <= due && x.date >= day(2)), bs.map(fmtB).join(', ') || 'kein Block');
-    }
-    check('Projekte', 'Aufgabe ohne Schätzung wird nicht eingeplant', !(d.projectTasks || []).some(t => t.id === 'ti-ideen'));
-    const cl = clashes(d);
-    check('Überschneidungen', 'Projektblöcke ohne Überschneidung', !cl.length, cl.join('; '));
-    // Fortschritt: ersten Kartons-Block erledigt
-    const k = planned(d, 'ti-kartons').sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))[0];
-    if (k) {
-      await B.bringToFront();
-      await syncNow(B);
-      // Block so, wie der Mac ihn gerade zeigt (bis zum nächsten Abgleich kann er noch auf dem eigenen Plan stehen)
-      const kb = planned(await localData(B), 'ti-kartons').sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))[0] || k;
-      await openBlock(B, kb);
-      await B.getByRole('button', { name: '✓ Erledigt' }).click();
-      await settled(B);
-      await openBlock(B, kb);
-      await B.getByRole('button', { name: '▤ Aufgabe öffnen' }).click();
-      const prog = await B.locator('.pj-detail .pj-progress').innerText({ timeout: 5000 }).catch(() => '');
-      check('Projekte', 'Fortschritt der Aufgabe zeigt die erledigte Zeit aus dem Kalender', /erledigt/.test(prog) && !/^0 min/.test(prog), prog.replace(/\s+/g, ' '));
-      await shot(B, '7-mac-projekt-fortschritt');
-      await B.keyboard.press('Escape');
-      await closePopup(B);
-      await closeSheet(B);
-      const d2 = await localData(B);
-      check('Projekte', 'Nach „erledigt“: Rest bleibt geplant, nichts doppelt', sum(counting(d2, 'ti-kartons')) === 120, counting(d2, 'ti-kartons').map(x => `${fmtB(x)} ${x.status}`).join(', '));
-    }
+    check('Projekte', 'Projektaufgaben (auch ohne Schätzung) stehen in der Fokus-Liste, ohne feste Blöcke',
+      ['ti-kartons', 'ti-ummelden', 'ti-ideen'].every(t => (d.projectTasks || []).some(p => p.id === t && !p.done)) && !d.blocks.some(x => x.source.type === 'project'),
+      (d.projectTasks || []).map(t => t.title).join(', '));
+    // Mac: Fokus-Ansicht – dringende Fristen (Do) zuerst
+    await B.bringToFront();
+    await syncNow(B);
+    await B.getByRole('button', { name: 'Fokus', exact: true }).click();
+    const sheet = B.locator('.msheet[aria-label="Fokuszeit"]');
+    await sheet.locator('ol.focus-queue li', { hasText: 'Ummelden' }).waitFor({ timeout: 10000 });
+    const q = await sheet.locator('ol.focus-queue .fq-title').allInnerTexts();
+    check('Fokuszeit', 'Fokus-Liste: Fristen bis morgen zuerst (Steuererklärung, Ummelden), dann der Rest', q[0] === 'Steuererklärung' && q[1] === 'Ummelden' && q.includes('Kartons packen'), q.join(' › '));
+    await shot(B, '7-mac-fokus-liste');
+    // „Andere wählen“ → Ummelden, 30 min, Start; 20 min arbeiten; Erledigt
+    await sheet.getByRole('button', { name: 'Andere wählen' }).click();
+    await sheet.getByRole('option', { name: /Ummelden/ }).click();
+    await sheet.getByRole('radio', { name: '30', exact: true }).click();
+    await sheet.getByRole('button', { name: /^▶ Start/ }).click();
+    await sheet.getByRole('region', { name: 'Laufende Fokus-Einheit' }).waitFor({ timeout: 5000 });
+    await ctxB.clock.fastForward(20 * 60 * 1000);
+    await sleep(300);
+    await shot(B, '7-mac-einheit-laeuft');
+    await sheet.getByRole('button', { name: '✓ Erledigt' }).click();
+    const s = await waitFor(async () => (await localData(B)).focusSessions?.find(x => x.ref?.id === 'ti-ummelden' && x.done && x.end !== undefined), 'Einheit erledigt', 5000).catch(() => null);
+    check('Fokuszeit', 'Einheit „Ummelden“: Zeit gespeichert, als erledigt markiert', s && s.end - s.start >= 15, s ? `${hm(s.start)}–${hm(s.end)}` : 'keine Einheit');
+    const done = await waitFor(async () => (await api('GET', '/api/projects/changes?since=0', undefined, TOKEN)).json.items.find(i => i.id === 'ti-ummelden' && i.status === 'done'), 'Ummelden erledigt', 10000).catch(() => null);
+    const q2 = await sheet.locator('ol.focus-queue .fq-title').allInnerTexts();
+    const next = await sheet.locator('.fr-title b').innerText().catch(() => '');
+    check('Fokuszeit', 'Erledigt → Aufgabe im Projekt erledigt, nicht mehr in der Liste, der nächste Punkt erscheint', !!done && !q2.includes('Ummelden') && !!next && next !== 'Ummelden', `nächster: ${next}`);
+    await shot(B, '7-mac-naechster');
+    await closeSheet(B);
+    await settled(B);
+    // Fortschritt im Projekt: Zeit aus der Fokuszeit
+    const d2 = await localData(B);
+    check('Projekte', 'Zeit der Einheit zählt für die Aufgabe (Spiegel bleibt als erledigt erhalten)', (d2.projectTasks || []).some(t => t.id === 'ti-ummelden' && t.done), '');
+    const cl = clashes(d2);
+    check('Überschneidungen', 'Weiterhin keine Überschneidungen', !cl.length, cl.join('; '));
+    const iss = await assistantIssues(B);
+    log(`  Hinweise: ${iss.map(i => `[${i.level}] ${i.text}`).join('\n             ')}`);
   });
 
   await section('8) Server-Schnittstellen: Push-Test, Erinnerungen-Kurzbefehl, Konsistenz mit dem Planer', async () => {
@@ -619,7 +638,7 @@ async function openBlock(page, b) {
     check('Erinnerungen', 'Kurzbefehl-Abgleich importiert eine Erinnerung ins Projekt „Umzug“', s1.status === 200 && s1.json.counts.imported === 1, JSON.stringify(s1.json.counts));
     await syncNow(A);
     const d = await localData(A);
-    check('Erinnerungen', 'Erinnerung ohne Dauer erscheint nicht als Block (erst mit Schätzung einplanbar)', !(d.projectTasks || []).some(t => t.title === 'Schlüssel übergeben'));
+    check('Erinnerungen', 'Erinnerung (ohne Dauer) steht in der Fokus-Liste, ohne Block', (d.projectTasks || []).some(t => t.title === 'Schlüssel übergeben' && !t.done) && !d.blocks.some(b => b.source.type === 'project'));
     const doc = (await api('GET', '/api/docs/planner', undefined, TOKEN)).json;
     check('Sync', 'Server-Dokument = Stand auf dem iPhone (Blöcke)', doc.data.blocks.length === d.blocks.length, `Server ${doc.data.blocks.length}, iPhone ${d.blocks.length}`);
     await syncNow(B);

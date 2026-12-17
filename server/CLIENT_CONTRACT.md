@@ -90,7 +90,8 @@ Der Server ändert sonst nichts – insbesondere plant er nicht. Planen bleibt A
    größer als die lokal bekannte und gibt es keine ungespeicherten lokalen Änderungen, den Serverstand übernehmen.
 2. **Nach jeder lokalen Änderung** (entprellt, z. B. 1–2 s) `PUT` mit der zuletzt bekannten `version` als
    `baseVersion`.
-3. **Bei `409`** eine Drei-Wege-Zusammenführung je Eintrag (`id`) für `events`, `goals`, `tasks`, `blocks`
+3. **Bei `409`** eine Drei-Wege-Zusammenführung je Eintrag (`id`) für `events`, `goals`, `tasks`, `blocks` (und
+   die übrigen id-Listen wie `focusSessions`)
    machen, mit *Basis* = letzter gemeinsamer Stand, *lokal* und *Server* (aus der 409-Antwort):
    - nur lokal geändert → lokal; nur Server geändert → Server; beide geändert → **Server gewinnt** für die
      Felder `date`, `start`, `end`, `weekStart`, `locked`, `status`, `location`, `notes`, `url`, `alarms` von
@@ -319,6 +320,34 @@ LOCATION wird so bestimmt (Ort eines Orts = `address`, sonst `name`; ein `placeI
   `location` (Rückfall für ältere Versionen); gleiche Texte werden zu einem Ort mit stabiler ID `pl-<hash>`
   zusammengefasst.
 
+### Fokuszeit (ab Datenversion 4)
+
+Aufgaben (`data.tasks`, Projektaufgaben, Aufgaben von Zielen mit `inFocus`) bekommen **keine eigenen Blöcke** mehr;
+sie stehen in einer gemeinsamen **Fokus-Liste** und werden in der **Fokuszeit** erledigt.
+
+- **Fokuszeit pro Woche:** ein Ziel mit `focusTime: true` (Standard-ID `focus-time`, `kind: "hours"`, `target` =
+  Stunden pro Woche). Der Planer legt dafür Blöcke mit `source: { type: "goal", id: <Fokus-Ziel> }` an (Fokusblöcke,
+  ohne Aufgabe). Feste Fokuszeiten der Woche werden vom Ziel abgezogen.
+- **Feste Fokuszeit:** `FixedEvent` mit `kind: "focus"` (einmalig `date` oder wöchentlich `weekdays`, optional
+  `placeId`). Blockiert wie ein Termin; nach Apple wie ein fester Termin.
+- **`Goal.inFocus: true`** („Aufgaben in der Fokuszeit erledigen“): keine eigenen Blöcke; zugeordnete Aufgaben
+  (`goalId`) stehen in der Fokus-Liste, ihre Fokus-Einheiten zählen fürs Ziel.
+- **`Block.extra`** (Minuten): zusätzliche Fokus-/Zielzeit dieser Woche (Verlängern im Popup, „Fokuszeit
+  hinzufügen“ im Assistenten), zählt zusätzlich zum Wochenziel.
+- **`data.focusSessions`**: `[{ id, ref: { type: "task"|"project"|"goal", id }, title, goalId?, projectId?, date,
+  start, end?, plan?, done?, blockId?, eventId? }]` – Minuten ab Mitternacht; `end` fehlt = läuft gerade (höchstens
+  eine). Zusammengeführt je `id` wie die anderen Listen. Ein vergangener Fokusblock mit überlappender Einheit wird
+  `done`, sonst `missed`.
+- **`data.focus`**: `{ order?: string[] (eigene Reihenfolge, Schlüssel wie "project:<id>"), excludedProjects?:
+  string[] }`.
+- **Apple Kalender:** Beim Schreiben eines Fokusblocks bzw. einer festen Fokuszeit hängt der Server an die Notiz
+  einen Abschnitt `In der Fokuszeit:` mit den Einheiten darin (`✓ Titel (45 min)` erledigt, `• Titel (20 min)`
+  gestoppt, `▶ Titel (läuft)`). Beim Zurücklesen wird dieser Abschnitt entfernt (`stripFocusNotes`), damit er nicht
+  in `notes` landet; die Prüfsummen schließen ihn ein (geänderte Einheiten → Termin wird neu geschrieben).
+- **Migration 3 → 4** (Client, `src/store.ts`): Fokus-Ziel anlegen (Wochenstunden aus den bisherigen Aufgabenblöcken
+  geschätzt), Blöcke mit `source.type` `task`/`project` und `projectTask` an Zielblöcken entfernen. Ältere Server-
+  und Client-Stände ignorieren die neuen Felder.
+
 ### Zeitfenster an Orten (`FixedEvent.kind === "window"`)
 
 Ein fester Termin mit `kind: "window"` und `placeId` ist ein **Zeitfenster an einem Ort** (einmalig oder wöchentlich,
@@ -522,12 +551,12 @@ gleicht sie per **Delta** ab und schreibt per **Batch** mit **feldweisem Zusamme
 | `due` | Text \| null | `YYYY-MM-DD` |
 | `dueTime` | Zahl \| null | Minuten ab Mitternacht (0–1439, Server-Zeitzone); ohne `due` automatisch `null` |
 | `estimate` | Zahl \| null | geschätzte Dauer in Minuten (0–100000) |
-| `noSchedule` | bool | `true` = nicht automatisch einplanen |
+| `noSchedule` | bool | `true` = nicht in der Fokuszeit (steht nicht in der Fokus-Liste) |
 | `tags` | Text[] | ≤ 20 × 1–40 Zeichen, Doppelte entfernt |
 | `notes` | Text | Markdown, ≤ 20 000 Bytes (UTF-8), wird nicht getrimmt |
 | `checklist` | Liste | ≤ 100 × `{ id, text (1–300), done }`, IDs eindeutig |
 | `places` | Objekt | `{ preferred: Ort-ID[], excluded: Ort-ID[] }` je ≤ 20; Orte gehören dem Client (Server prüft nur das Format) |
-| `goalId` | Text \| null | Wochenziel (`planner.goals[].id`, ≤ 64 Zeichen, ab Migration 0008), dessen Zeit die Aufgabe verbraucht. `null` (Standard, auch bei älteren Zeilen) = wie Hauptaufgabe bzw. `project.goalId`; `""` = ausdrücklich kein Ziel. Existenz wird nicht geprüft (die App ignoriert unbekannte IDs) |
+| `goalId` | Text \| null | Wochenziel (`planner.goals[].id`, ≤ 64 Zeichen, ab Migration 0008), für das die Fokus-Einheiten der Aufgabe zählen. `null` (Standard, auch bei älteren Zeilen) = wie Hauptaufgabe bzw. `project.goalId`; `""` = ausdrücklich kein Ziel. Existenz wird nicht geprüft (die App ignoriert unbekannte IDs) |
 | `sort` | Zahl | Reihenfolge innerhalb von Projekt/Spalte bzw. unter Geschwistern |
 | `reminder` | `{ id, list }` \| null | **nur lesen**: verknüpfte Apple-Erinnerung (setzt nur der Erinnerungen-Abgleich) |
 
@@ -626,31 +655,26 @@ Zeilen mit `restore`). Die App macht es so über ihren gemeinsamen Rückgängig-
 `ProjectStore.undo` in `src/projects/store.ts`): jede Nutzeränderung merkt sich den Stand der geänderten Zeilen
 vorher.
 
-### Projektaufgaben im Planer (`data.projectTasks`, Blöcke mit `source.type: "project"`)
+### Projektaufgaben im Planer (`data.projectTasks`)
 
-Der Server liest für Apple Kalender und Push nur das Planer-Dokument. Damit eingeplante Projektaufgaben dort einen
-Titel haben, pflegt die App einen **Spiegel** der einplanbaren Projektaufgaben im Planer-Dokument:
+Der Server liest für Apple Kalender, Push und `get_schedule_info` nur das Planer-Dokument. Damit Fokus-Einheiten an
+Projektaufgaben dort einen Titel haben, pflegt die App einen **Spiegel** der Projektaufgaben in der Fokus-Liste:
 
 ```json
 "projectTasks": [ { "id": "<Aufgaben-ID>", "projectId": "p1", "project": "Umzug", "title": "Kartons packen",
                     "minutes": 90, "priority": 2, "done": false, "deadline": "2026-12-20", "color": "#3366ff",
-                    "preferredPlaces": ["…"], "excludedPlaces": ["…"], "goalId": "<Ziel-ID>", "order": 3 } ]
+                    "preferredPlaces": ["…"], "excludedPlaces": ["…"], "goalId": "<Ziel-ID>", "order": 3,
+                    "weekly": 240 } ]
 ```
 
-Blöcke verweisen mit `source: { "type": "project", "id": "<Aufgaben-ID>" }` darauf. Titel in Apple Kalender und
-Push: `„<project>: <title>“` (`sourceTitle()` in `src/ics/generate.ts`); fehlt der Eintrag → „(gelöscht)“.
 Der Spiegel wird nur von der App geschrieben (abgeleitet aus Projekten/Aufgaben, siehe `src/projects/adapter.ts`):
-einplanbar = Schätzung > 0, nicht in der Erledigt-Spalte, nicht `noSchedule`, Projekt nicht archiviert; nicht mehr
-einplanbare Aufgaben bleiben mit `done: true` drin, solange Blöcke auf sie verweisen. Er wird wie alle id-Listen
-je id zusammengeführt.
-
-**Aufgaben mit Ziel:** `goalId` im Spiegel ist das aufgelöste Ziel (Aufgabe → Hauptaufgabe → Projekt), nur wenn es
-das Ziel gibt; solche Aufgaben sind auch ohne Schätzung im Spiegel (`minutes: 0`). Sie bekommen keine eigenen
-Blöcke, sondern arbeiten in den Blöcken des Ziels: Zielblöcke tragen dann `"projectTask": "<Aufgaben-ID>"`
-(`source` bleibt `{ "type": "goal", "id": … }`, der Block zählt weiter für das Ziel). Titel in Apple Kalender und
-Push: der **Titel der Aufgabe** (ohne Projektnamen); fehlt die Aufgabe im Spiegel → Titel des Ziels. Reicht die
-Zielzeit bis zur Fälligkeit nicht, plant die App den Rest zusätzlich als normale Blöcke mit `source.type: "project"`.
-`order` = `sort` der Aufgabe (Reihenfolge im Ziel).
+alle offenen Aufgaben (auch ohne Schätzung, `minutes: 0`), nicht in der Erledigt-Spalte, nicht `noSchedule`, Projekt
+nicht archiviert; eine Aufgabe mit offenen Unteraufgaben wird durch diese ersetzt. Nicht mehr offene Aufgaben
+bleiben mit `done: true` drin, solange Blöcke oder Fokus-Einheiten auf sie verweisen. `goalId` = aufgelöstes Ziel
+(Aufgabe → Hauptaufgabe → Projekt), nur wenn es das Ziel gibt; `weekly` = `project.weeklyMinutes` (Ausgleich in der
+Liste); `order` = `sort`. Er wird wie alle id-Listen je id zusammengeführt. Blöcke mit `source.type: "project"` bzw.
+`projectTask` an Zielblöcken (bis Datenversion 3) legt die App nicht mehr an; der Server kann sie weiterhin schreiben
+(Titel `„<project>: <title>“`).
 
 ## API-Tokens (Claude, Kurzbefehle)
 
@@ -684,8 +708,10 @@ Werkzeuge: `list_projects` (inkl. Standard-Ziel `goalId`), `list_tasks` (Filter 
 `includeSubtasks`, `limit`), `get_task`, `create_task`, `add_subtask`, `update_task` (inkl. `appendNotes`; alle drei
 mit `goalId`: Text ≤ 64 Zeichen, `null` = erben, `""` = kein Ziel; Aufgaben liefern ihr eigenes `goalId` mit),
 `move_task` (`status` | `done`, `project`, `parentId`, `position`), `search`, `get_schedule_info`
-(Wochenziel, offene Aufgaben, Summe der Schätzungen, Aufgaben ohne Schätzung, überfällig, fällig in 7 Tagen –
-Zeitblöcke kennt der Server nicht). Projekte/Spalten dürfen per ID oder Name angegeben werden. Änderungen
+(Wochenziel, offene Aufgaben, Summe der Schätzungen, Aufgaben ohne Schätzung, überfällig, fällig in 7 Tagen,
+`focusQueueMinutes`; dazu `focus` aus dem Planer-Dokument: `weeklyHours`, `fixedFocusTimes`,
+`plannedNext7DaysMinutes`, `workedThisWeekMinutes`, `running`, `manualOrder`, `queue` (die ersten 20) und
+`queueLength`). `noSchedule` heißt in den Werkzeugen „nicht in der Fokuszeit“. Projekte/Spalten dürfen per ID oder Name angegeben werden. Änderungen
 laufen über dieselbe Zusammenführung wie die App und stehen im Protokoll mit `source: "claude"`.
 
 ## OAuth 2.1 (claude.ai „Custom Connector“)
