@@ -41,15 +41,16 @@ describe('migrate', () => {
     unbekannt: { bleibt: true },
   };
 
-  it('v1 → v3 verlustfrei', () => {
+  it('v1 → v4 verlustfrei (v4: offene Aufgaben bekommen eine Fokuszeit)', () => {
     const d = migrate(JSON.parse(JSON.stringify(v1)));
-    expect(CURRENT_VERSION).toBe(3);
-    expect(d.version).toBe(3);
+    expect(CURRENT_VERSION).toBe(4);
+    expect(d.version).toBe(4);
     expect(d.places).toEqual([]);
     expect(d.history).toEqual([]);
     expect(d.external).toEqual([]);
     expect(d.events).toEqual(v1.events);
-    expect(d.goals).toEqual(v1.goals);
+    expect(d.goals.filter(g => !g.focusTime)).toEqual(v1.goals);
+    expect(d.goals.filter(g => g.focusTime)).toHaveLength(1);
     expect(d.tasks).toEqual(v1.tasks);
     expect(d.blocks).toEqual(v1.blocks);
     // remindMin geht in die gemeinsame Standard-Erinnerung über
@@ -60,7 +61,7 @@ describe('migrate', () => {
 
   it('ohne version gilt v1; aktuelle Version bleibt unverändert; Müll ergibt leere Daten', () => {
     const { version: _, ...noVersion } = v1;
-    expect(migrate(noVersion).version).toBe(3);
+    expect(migrate(noVersion).version).toBe(4);
     const v2 = migrate(v1);
     expect(migrate(JSON.parse(JSON.stringify(v2)))).toEqual(v2);
     expect(migrate(null)).toEqual(emptyData());
@@ -150,13 +151,13 @@ describe('archiveOld', () => {
     expect(effectiveTarget(a, g, cutoff)).toBe(effectiveTarget(d, g, cutoff));
   });
 
-  it('replan nach dem Archivieren plant erledigte Aufgaben-Minuten nicht erneut', () => {
+  it('archivierte Aufgaben-Minuten zählen weiter für die Restzeit (Fokus-Liste); Aufgaben bekommen keine Blöcke', () => {
     const t = task({ minutes: 120 });
     const d = data({ tasks: [t], blocks: [blk({ weekStart: old1, source: { type: 'task', id: 't' }, start: 600, end: 660 })] });
     const a = archiveOld(d, today);
+    expect(a.history[0].tasks.t).toBe(60);
     const now = { date: today, min: 0 };
-    const planned = replan(a, ['2026-12-07'], now).blocks.filter(b => b.status === 'planned');
-    expect(planned.reduce((s, b) => s + b.end - b.start, 0)).toBe(60);
+    expect(replan(a, ['2026-12-07'], now).blocks.filter(b => b.status === 'planned')).toHaveLength(0);
   });
 });
 
@@ -357,17 +358,17 @@ describe('stabile Block-IDs', () => {
   });
 
   it('keine Übernahme zwischen verschiedenen Quellen; Block-Felder wandern mit', () => {
-    const d = data({ goals: [goal({ target: 1 })], tasks: [task({ minutes: 60 })], settings: st });
+    const d = data({ goals: [goal({ target: 1 }), goal({ id: 'h', title: 'Lesen', target: 1 })], settings: st });
     const first = planWeek(d, WS, NOW);
-    const gb = first.find(b => b.source.type === 'goal')!;
-    const tb = first.find(b => b.source.type === 'task')!;
+    const gb = first.find(b => b.source.id === 'g')!;
+    const tb = first.find(b => b.source.id === 'h')!;
     const withExtras = first.map(b => (b.id === gb.id ? { ...b, location: '', alarms: [5] } : b));
     const d2 = { ...d, blocks: withExtras, events: [{ id: 'e', title: 'Termin', date: gb.date, start: gb.start, end: gb.end + 60 }] };
     const second = planWeek(d2, WS, NOW);
-    const g2 = second.find(b => b.source.type === 'goal')!;
+    const g2 = second.find(b => b.source.id === 'g')!;
     expect(g2.id).toBe(gb.id);
     expect(g2).toMatchObject({ location: '', alarms: [5] });
-    expect(second.find(b => b.source.type === 'task')!.id).toBe(tb.id);
+    expect(second.find(b => b.source.id === 'h')!.id).toBe(tb.id);
   });
 
   it('fixierte und erledigte Blöcke werden nicht wiederverwendet', () => {

@@ -46,13 +46,13 @@ describe('Migration v2 → v3: freie Ortstexte werden zu Orten', () => {
 
   it('gleiche Texte (trim, Groß/klein, Leerraum) → ein Ort; Einträge verknüpft, Text bleibt', () => {
     const d = migrate(JSON.parse(JSON.stringify(v2)));
-    expect(d.version).toBe(3);
+    expect(d.version).toBe(4);
     expect(d.places.map(p => p.name)).toEqual(['Uni', 'Fitness Studio']);
     const uni = d.places[0].id, fit = d.places[1].id;
     expect(uni).toBe(placeIdFor('uni'));
     expect(d.events[0]).toMatchObject({ placeId: uni, location: '  Uni ' });
     expect(d.events[1].placeId).toBeUndefined();
-    expect(d.goals.map(g => g.placeId)).toEqual([uni, fit]);
+    expect(d.goals.filter(g => !g.focusTime).map(g => g.placeId)).toEqual([uni, fit]);
     expect(d.tasks.map(t => t.placeId)).toEqual([uni, fit, undefined]);
     // Blöcke behalten ihren Text (Überschreibung „nur dieser Termin“)
     expect(d.blocks[0].placeId).toBeUndefined();
@@ -128,13 +128,11 @@ describe('Zeitfenster blockieren nicht', () => {
 
 describe('Planer füllt Zeitfenster', () => {
   it('Reihenfolge: erst Bevorzugte, dann Ortlose; Ausgeschlossene nie im Fenster', () => {
-    // Fenster Mo 9–13 (4 h): bevorzugtes Ziel 2 h, ortlose Aufgabe 3 h (passt nur noch teilweise), ausgeschlossene Aufgabe
+    // Fenster Mo 9–13 (4 h): bevorzugtes Ziel 2 h, ortloses Ziel 2 h, ausgeschlossenes Ziel
     const w = { start: 9 * 60, end: 13 * 60 };
     const d = data({
       events: [win({ placeId: 'co', date: MO, ...w })],
-      // Aufgaben kommen sonst vor Zielen dran – die bevorzugte Einheit bekommt trotzdem zuerst das Fenster
-      tasks: [task({ id: 'frei', minutes: 120, deadline: MO, spread: false }), task({ id: 'nie', minutes: 120, deadline: MO, excludedPlaces: ['co'] })],
-      goals: [goal({ preferredPlaces: ['co'], days: [0] })],
+      goals: [goal({ id: 'frei', days: [0] }), goal({ id: 'nie', days: [0], excludedPlaces: ['co'] }), goal({ preferredPlaces: ['co'], days: [0] })],
     });
     const out = planWeek(d, WS, NOW);
     const [g] = of(out, 'g');
@@ -161,7 +159,7 @@ describe('Planer füllt Zeitfenster', () => {
   it('Bevorzugung ist weich: Fenster voll → anderswo, mit Hinweis', () => {
     const d = data({
       events: [win({ placeId: 'co', date: MO, start: 9 * 60, end: 10 * 60 })],
-      tasks: [task({ minutes: 180, chunkMinutes: 60, preferredPlaces: ['co'], deadline: MO })],
+      goals: [goal({ id: 't', title: 'Bericht', kind: 'hours', target: 3, sessionMinutes: 60, maxBlock: 60, preferredPlaces: ['co'], days: [0] })],
     });
     const out = planWeek(d, WS, NOW);
     const ts = of(out, 't');
@@ -195,7 +193,7 @@ describe('Planer füllt Zeitfenster', () => {
   });
 
   it('Ortlose Einträge nutzen innerhalb eines Tages zuerst das Fenster; ohne Fenster bleibt alles wie bisher', () => {
-    const base = data({ tasks: [task({ deadline: MO })] });
+    const base = data({ goals: [goal({ id: 't', days: [0] })] });
     const plain = of(planWeek(base, WS, NOW), 't');
     expect(plain[0]).toMatchObject({ date: MO, start: 7 * 60 });
     const withWin = of(planWeek({ ...base, events: [win({ placeId: 'uni', date: MO, start: 14 * 60, end: 18 * 60 })] }, WS, NOW), 't');

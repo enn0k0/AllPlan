@@ -7,7 +7,7 @@ import type { Data } from '../types';
 import { fmtDay, fmtDuration, hmToMin, minToHm } from '../time';
 import { PlacePrefsField } from '../PlacesUI';
 import { CloseIcon } from '../icons';
-import { effectiveGoal, goalSchedulable, itemProgress, plannedViaSubtasks, schedulable, subtaskEstimate } from './adapter';
+import { effectiveGoal, inFocus, itemProgress, subtaskEstimate } from './adapter';
 import { Markdown } from './markdown';
 import { bySort, defaultColumn, doneColumn, isDone, Item, PRIORITY_LABEL, Project } from './model';
 import { LogEntry, ProjectStore } from './store';
@@ -40,9 +40,7 @@ export function ProgressLine({ item, items, data, project, onDone }: { item: Ite
   const p = itemProgress(item, items, data);
   if (!p.estimate) {
     if (isDone(project, item)) return null;
-    if (goalSchedulable(item, project, items, new Set(data.goals.map(g => g.id))))
-      return <p className="pj-hint">⏱ Ohne Schätzung: nimmt die Zeit des Ziels, bis die Aufgabe erledigt ist{p.done ? ` (bisher ${fmtDuration(p.done)})` : ''}.</p>;
-    return <p className="pj-hint">⏱ Dauer schätzen, um einzuplanen.</p>;
+    return <p className="pj-hint">⏱ Ohne Schätzung{p.done ? ` · bisher ${fmtDuration(p.done)} in der Fokuszeit` : ''} – eine Dauer hilft beim Vorschlag und bei Fristen.</p>;
   }
   const pct = (m: number) => `${Math.min(100, (m / p.estimate) * 100)}%`;
   const done = isDone(project, item);
@@ -55,7 +53,7 @@ export function ProgressLine({ item, items, data, project, onDone }: { item: Ite
       <span className="muted small">
         {fmtDuration(p.done)} von {fmtDuration(p.estimate)} erledigt
         {p.planned ? ` · ${fmtDuration(p.planned)} geplant` : ''}
-        {!done && p.unplanned && !item.noSchedule ? ` · ${fmtDuration(p.unplanned)} noch nicht im Kalender` : ''}
+        {!done && p.unplanned && !item.noSchedule ? ` · noch ${fmtDuration(p.unplanned)}` : ''}
       </span>
       {p.complete && !done && onDone && (
         <div className="pj-suggest">Die eingeplante Zeit ist erledigt. <button className="primary" onClick={onDone}>✓ Als „Erledigt“ markieren</button></div>
@@ -66,7 +64,7 @@ export function ProgressLine({ item, items, data, project, onDone }: { item: Ite
 
 const SOURCE: Record<string, string> = { app: 'App', claude: 'Claude', shortcut: 'Kurzbefehl' };
 const FIELD_LABEL: Record<string, string> = {
-  title: 'Titel', status: 'Status', priority: 'Priorität', due: 'Fällig', dueTime: 'Uhrzeit', estimate: 'Dauer', noSchedule: 'nicht einplanen',
+  title: 'Titel', status: 'Status', priority: 'Priorität', due: 'Fällig', dueTime: 'Uhrzeit', estimate: 'Dauer', noSchedule: 'nicht in Fokuszeit',
   tags: 'Tags', goalId: 'Ziel', notes: 'Notizen', checklist: 'Checkliste', places: 'Orte', sort: 'Reihenfolge', projectId: 'Projekt', parentId: 'Übergeordnet',
 };
 const short = (v: unknown) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > 40 ? `${s.slice(0, 40)}…` : s; };
@@ -113,11 +111,10 @@ export function ItemDetail({ store, items, projects, item, data, loggedIn, onOpe
     panel.current?.focus({ preventScroll: true });
     return () => window.removeEventListener('keydown', key);
   }, [onClose]);
-  // eigene Blöcke und Zielblöcke, die an der Aufgabe (bzw. ihren Unteraufgaben) arbeiten
-  const taskOf = (b: Data['blocks'][number]) => (b.source.type === 'project' ? b.source.id : b.source.type === 'goal' ? b.projectTask : undefined);
-  const upcoming = data.blocks
-    .filter(b => { const id = taskOf(b); return !!id && (id === item.id || subs.some(s => s.id === id)) && b.status === 'planned'; })
-    .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start).slice(0, 5);
+  // letzte Fokus-Einheiten an der Aufgabe (bzw. ihren Unteraufgaben)
+  const recent = (data.focusSessions ?? [])
+    .filter(s => s.ref.type === 'project' && (s.ref.id === item.id || subs.some(x => x.id === s.ref.id)))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.start - a.start).slice(0, 5);
   const goalOf = (id: string | null | undefined) => (id ? data.goals.find(g => g.id === id) : undefined);
   const goal = goalOf(effectiveGoal(item, items, project));
   // „wie Projekt“ (null) zeigt, was geerbt würde
@@ -127,8 +124,10 @@ export function ItemDetail({ store, items, projects, item, data, loggedIn, onOpe
     if (t && !item.tags.includes(t) && item.tags.length < 20) set({ tags: [...item.tags, t.slice(0, 40)] });
     setTag('');
   };
-  const reason = !project ? '' : project.archived ? 'Projekt ist archiviert.' : item.noSchedule ? '„nicht einplanen“ ist an.'
-    : plannedViaSubtasks(item, items) ? `Wird über die Unteraufgaben eingeplant (zusammen ${fmtDuration(subtaskEstimate(item, items))}).` : '';
+  const excluded = !!project && (data.focus?.excludedProjects ?? []).includes(project.id);
+  const reason = !project ? '' : project.archived ? 'Projekt ist archiviert.' : item.noSchedule ? '„nicht in Fokuszeit“ ist an.'
+    : excluded ? 'Projekt ist nicht in der Fokuszeit (Fokus → Einstellungen).'
+    : !inFocus(item, project, items) ? `Steht über die Unteraufgaben in der Fokus-Liste${subtaskEstimate(item, items) ? ` (zusammen ${fmtDuration(subtaskEstimate(item, items))})` : ''}.` : '';
 
   return (
     <div className="overlay pj-detail-overlay" onClick={onClose}>
@@ -167,12 +166,12 @@ export function ItemDetail({ store, items, projects, item, data, loggedIn, onOpe
             <input type="number" min={0} step={15} inputMode="numeric" value={item.estimate ?? ''} placeholder="z. B. 90"
               onChange={e => { const n = Math.round(Number(e.target.value)); set({ estimate: e.target.value === '' || !Number.isFinite(n) || n <= 0 ? null : Math.min(n, 100_000) }); }} />
           </Field>
-          <Field label="Ziel">
+          <Field label="Zeit zählt für Ziel">
             <select value={item.goalId == null ? '~' : item.goalId} aria-label="Ziel"
               onChange={e => set({ goalId: e.target.value === '~' ? null : e.target.value })}>
               <option value="~">{parent ? 'wie Hauptaufgabe' : 'wie Projekt'}{inherited ? ` (${inherited.title})` : ' (kein Ziel)'}</option>
               <option value="">kein Ziel</option>
-              {data.goals.map(g => <option key={g.id} value={g.id}>🎯 {g.title}</option>)}
+              {data.goals.filter(g => !g.focusTime).map(g => <option key={g.id} value={g.id}>🎯 {g.title}</option>)}
               {item.goalId && !goalOf(item.goalId) && <option value={item.goalId}>(unbekanntes Ziel)</option>}
             </select>
           </Field>
@@ -182,14 +181,12 @@ export function ItemDetail({ store, items, projects, item, data, loggedIn, onOpe
             </select>
           </Field>
         </div>
-        <label className="abs-check"><input type="checkbox" checked={item.noSchedule} onChange={e => set({ noSchedule: e.target.checked })} />nicht einplanen</label>
-        {goal && !done && !reason
-          ? <p className="muted small">🎯 Nutzt die Zeit des Ziels „{goal.title}“ (früheste Fälligkeit zuerst){item.due ? `; reicht sie bis ${fmtDay(item.due)} nicht, wird der Rest zusätzlich eingeplant` : ''}.</p>
-          : item.estimate ? <p className="muted small">{schedulable(item, project, items) ? '📅 Wird automatisch im Kalender eingeplant' + (item.due ? ` (bis ${fmtDay(item.due)}).` : '.') : reason}</p> : null}
+        <label className="abs-check"><input type="checkbox" checked={item.noSchedule} onChange={e => set({ noSchedule: e.target.checked })} />nicht in Fokuszeit</label>
+        {!done && <p className="muted small">{reason || `◎ Steht in der Fokus-Liste${item.due ? ` (fällig ${fmtDay(item.due)})` : ''}${goal ? `; die Zeit zählt für das Ziel „${goal.title}“` : ''}.`}</p>}
         <ProgressLine item={item} items={items} data={data} project={project} onDone={() => setDone(true)} />
-        {upcoming.length > 0 && (
+        {recent.length > 0 && (
           <ul className="pj-blocks">
-            {upcoming.map(b => <li key={b.id}>📅 {fmtDay(b.date)} {minToHm(b.start)}–{minToHm(b.end)}{taskOf(b) !== item.id ? ` · ${items.find(i => i.id === taskOf(b))?.title ?? ''}` : ''}{b.source.type === 'goal' ? ` · 🎯 ${goalOf(b.source.id)?.title ?? ''}` : ''}</li>)}
+            {recent.map(s => <li key={s.id}>◎ {fmtDay(s.date)} {minToHm(s.start)}–{s.end != null ? minToHm(s.end) : 'läuft'}{s.ref.id !== item.id ? ` · ${items.find(i => i.id === s.ref.id)?.title ?? ''}` : ''}{s.done ? ' ✓' : ''}</li>)}
           </ul>
         )}
 

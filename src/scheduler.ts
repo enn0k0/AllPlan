@@ -12,8 +12,8 @@ export const PREFERRED_MIN = 60;
 export const weekDays = (ws: string) => Array.from({ length: 7 }, (_, i) => addDays(ws, i));
 const minutes = (b: Block) => b.end - b.start;
 /**
- * Minuten, die für das Wochenziel zählen: ohne `extra` (Verlängerung per „+30“ usw. bei Zielen mit Aufgaben, siehe
- * extend.ts) – die kommt zum Wochenziel hinzu, statt andere Blöcke des Ziels zu kürzen.
+ * Minuten, die für das Wochenziel zählen: ohne `extra` (zusätzliche Fokuszeit, siehe Block.extra) – die kommt zum
+ * Wochenziel hinzu, statt andere Blöcke des Ziels zu kürzen.
  */
 const goalMinutes = (b: Block) => minutes(b) - Math.min(Math.max(0, b.extra ?? 0), minutes(b));
 const counts = (b: Block) => b.status === 'done' || b.status === 'planned';
@@ -21,50 +21,33 @@ type SrcType = Block['source']['type'];
 const isOf = (b: Block, type: SrcType, id: string) => b.source.type === type && b.source.id === id;
 
 /**
- * Alles, was wie eine Aufgabe eingeplant wird: eigene Aufgaben (`data.tasks`) und der Spiegel einplanbarer
- * Projektaufgaben (`data.projectTasks`, siehe src/projects/adapter.ts). Blöcke verweisen mit `source.type`
- * 'task' bzw. 'project' darauf; die Regeln sind dieselben.
+ * Ziele, die der Planer einplant: alle außer Zielen „in der Fokuszeit“ (Goal.inFocus – ihre Zeit entsteht in der
+ * Fokuszeit, siehe focus.ts). Reihenfolge: tägliche Routinen, andere Ziele, zuletzt die Fokuszeit (sie füllt, was
+ * übrig bleibt).
  */
-export function plannable(d: Pick<Data, 'tasks' | 'projectTasks'>): { t: Task; type: 'task' | 'project' }[] {
-  return [
-    ...d.tasks.map(t => ({ t, type: 'task' as const })),
-    ...(Array.isArray(d.projectTasks) ? d.projectTasks : []).map(t => ({ t: t as Task, type: 'project' as const })),
-  ];
+export function plannedGoals(d: Pick<Data, 'goals'>): Goal[] {
+  const gs = d.goals.filter(g => !g.inFocus);
+  return [...gs.filter(g => g.kind === 'daily' && !g.focusTime), ...gs.filter(g => g.kind !== 'daily' && !g.focusTime), ...gs.filter(g => g.focusTime)];
 }
 
-/**
- * Ziel, dessen Zeit eine Projektaufgabe verbraucht (nur wenn es das Ziel gibt; unbekannte IDs werden ignoriert).
- * Eigene Aufgaben (`data.tasks`) haben kein Ziel.
- */
-export function linkedGoal(d: Pick<Data, 'goals'>, t: Task): Goal | undefined {
-  const id = (t as ProjectTask).goalId;
-  return id ? d.goals.find(g => g.id === id) : undefined;
+/** Feste Fokuszeit (FixedEvent mit kind 'focus'). */
+export const isFocusEvent = (e: Pick<FixedEvent, 'kind'>) => e.kind === 'focus';
+
+/** Ist das ein Block der Fokuszeit (Ziel mit focusTime)? */
+export const isFocusBlock = (d: Pick<Data, 'goals'>, b: Block) => b.source.type === 'goal' && !!d.goals.find(g => g.id === b.source.id)?.focusTime;
+
+/** Minuten fester Fokuszeiten (kind 'focus') in Woche ws (wöchentliche entfallen im Urlaub wie andere Termine). */
+export function fixedFocusMinutes(data: Pick<Data, 'events' | 'absences'>, ws: string): number {
+  let n = 0;
+  for (const d of weekDays(ws)) for (const e of activeEvents({ ...data, external: [] }, d, { external: false })) if (isFocusEvent(e)) n += e.end - e.start;
+  return n;
 }
 
-/**
- * Offene Projektaufgaben eines Ziels in der Reihenfolge, in der sie seine Zeit bekommen: mit Schätzung und
- * Fälligkeit (früheste zuerst, dann Priorität, dann Reihenfolge im Projekt), mit Schätzung ohne Fälligkeit, zuletzt
- * Aufgaben ohne Schätzung (sie nehmen die übrige Zielzeit, bis sie erledigt sind).
- */
-export function goalTasks(d: Pick<Data, 'goals' | 'projectTasks'>, goalId: ID): ProjectTask[] {
-  if (!d.goals.some(g => g.id === goalId)) return [];
-  const grp = (t: ProjectTask) => (t.minutes > 0 ? (t.deadline ? 0 : 1) : 2);
-  return (Array.isArray(d.projectTasks) ? d.projectTasks : [])
-    .filter(t => !t.done && t.goalId === goalId)
-    .sort((a, b) => grp(a) - grp(b) || (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999') || a.priority - b.priority
-      || (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id));
-}
+/** Gab es in [start, end) an diesem Tag eine Fokus-Einheit (siehe focus.ts)? */
+export const sessionIn = (d: Pick<Data, 'focusSessions'>, date: string, start: number, end: number) =>
+  (d.focusSessions ?? []).some(s => s.date === date && s.start < end && (s.end ?? s.start + 1) > start);
 
-/** Zählt Block b für die Aufgabe (type, id)? Projektaufgaben auch über Zielblöcke, die an ihr arbeiten. */
-export const countsFor = (b: Block, type: SrcType, id: ID) =>
-  isOf(b, type, id) || (type === 'project' && b.source.type === 'goal' && b.projectTask === id);
-
-/** Projektaufgabe, an der in einem Zielblock gearbeitet wird (undefined: kein Zielblock bzw. ohne Aufgabe). */
-export function blockTask(d: Pick<Data, 'projectTasks'>, b: Block): ProjectTask | undefined {
-  return b.source.type === 'goal' && b.projectTask ? d.projectTasks?.find(t => t.id === b.projectTask) : undefined;
-}
-
-/** Quelle eines Blocks (Ziel, Aufgabe oder Projektaufgabe). */
+/** Quelle eines Blocks (Ziel; bei alten Blöcken auch Aufgabe oder Projektaufgabe). */
 export function blockSource(d: Data, b: Block): Goal | Task | ProjectTask | undefined {
   if (b.source.type === 'goal') return d.goals.find(g => g.id === b.source.id);
   if (b.source.type === 'project') return d.projectTasks?.find(t => t.id === b.source.id);
@@ -185,6 +168,8 @@ function weekBase(data: Data, g: Goal, ws: string) {
  * Eine Abwesenheitswoche ohne Blöcke erzeugt keinen Übertrag für die Woche danach.
  */
 export function effectiveTarget(data: Data, g: Goal, ws: string): number {
+  // Fokuszeit: feste Fokuszeiten der Woche zählen mit, der Planer legt nur den Rest (auf 15 min genau)
+  if (g.focusTime) return Math.max(0, Math.round((weekBase(data, g, ws) * 60 - fixedFocusMinutes(data, ws)) / 15) / 4);
   const base = weekBase(data, g, ws);
   if (!g.carryOver || g.kind === 'daily') return base;
   const free = data.settings.freeDays ?? [];
@@ -231,13 +216,10 @@ export function goalSig(g: Goal): string {
   return h.toString(36);
 }
 
-/** Titel eines Blocks; Projektaufgaben als „Projekt: Aufgabe“ (wie in Apple Kalender, siehe server/src/ics/generate.ts). */
+/** Titel eines Blocks; (alte) Projektaufgaben als „Projekt: Aufgabe“ (wie in Apple Kalender, siehe server/src/ics/generate.ts). */
 export function titleOf(d: Data, b: Block) {
   const src = blockSource(d, b);
   if (!src) return '(gelöscht)';
-  // Zielblock, der an einer Projektaufgabe arbeitet: Titel der Aufgabe (Ziel als kleines Label, siehe DayColumn)
-  const pt = blockTask(d, b);
-  if (pt) return pt.title;
   return b.source.type === 'project' && (src as ProjectTask).project ? `${(src as ProjectTask).project}: ${src.title}` : src.title;
 }
 
@@ -257,18 +239,20 @@ type Carry = 'all' | 'today' | 'none';
 
 /**
  * Plant eine Woche neu. Erledigte, verschobene, fixierte und bereits begonnene Blöcke bleiben erhalten,
- * vergangene geplante Blöcke werden als „verpasst“ markiert, alles andere wird in freie Zeit gelegt.
+ * vergangene geplante Blöcke werden als „verpasst“ markiert (Fokusblöcke mit Fokus-Einheiten darin als erledigt),
+ * alles andere wird in freie Zeit gelegt. Geplant werden nur Ziele (inkl. der Fokuszeit, siehe plannedGoals);
+ * Aufgaben und Projektaufgaben stehen in der Fokus-Liste (focus.ts) und bekommen keine eigenen Blöcke mehr.
  *
  * Stabilität: Der bisherige Plan bleibt so weit wie möglich liegen (kein Umräumen ohne Grund):
- *  - Ziele/Aufgaben, deren Blöcke noch gültig sind und genau den Bedarf decken, bleiben unverändert.
+ *  - Ziele, deren Blöcke noch gültig sind und genau den Bedarf decken, bleiben unverändert.
  *  - Kollidiert ein Block (neuer/verschobener Termin, Apple-Termin, darüber gezogener Block, Urlaub …), wird nur er
- *    neu eingeplant; die übrigen Blöcke dieses Eintrags bleiben.
+ *    neu eingeplant; die übrigen Blöcke dieses Ziels bleiben.
  *  - Ändert sich der Bedarf (Block gekürzt/verlängert/hinzugefügt/entfernt/verpasst, Ziel geändert) oder passt die
- *    Verteilung nicht mehr (Regeln, Tageszeit, Ort), wird dieser Eintrag neu verteilt – außer heute: Liegt heute
+ *    Verteilung nicht mehr (Regeln, Tageszeit, Ort), wird dieses Ziel neu verteilt – außer heute: Liegt heute
  *    schon ein Block des Ziels (geplant, fixiert oder erledigt), bleibt der heutige Tag, wie er ist, und neu verteilt
  *    wird auf die folgenden Tage.
- * Bleibt so etwas ungeplant, was ein Neuplanen von Grund auf unterbrächte (z. B. eine dringende Aufgabe), wird das
- * genommen ('today', dann 'none'); bei Gleichstand gewinnt der stabilere Plan.
+ * Bleibt so etwas ungeplant, was ein Neuplanen von Grund auf unterbrächte, wird das genommen ('today', dann 'none');
+ * bei Gleichstand gewinnt der stabilere Plan.
  */
 export function planWeek(data: Data, ws: string, now: Now): Block[] {
   let best: { blocks: Block[]; short: number } | null = null;
@@ -281,14 +265,16 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
 }
 
 function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Block[]; short: number } {
-  const { goals, settings: st } = data;
+  const { settings: st } = data;
+  const goals = plannedGoals(data);
+  const planned = new Set(goals.map(g => g.id));
   const freeDays = st.freeDays ?? [];
   const days = weekDays(ws);
   const buf = st.buffer;
   const past = (date: string, m: number) => date < now.date || (date === now.date && m <= now.min);
 
   const kept: Block[] = [];
-  // Verworfene geplante Blöcke: ihre ids werden für neue Blöcke derselben Quelle wiederverwendet (siehe assignIds).
+  // Verworfene geplante Blöcke: ihre ids werden für neue Blöcke desselben Ziels wiederverwendet (siehe assignIds).
   const discarded: Block[] = [];
   // Doppelte automatisch geplante Blöcke (gleiche Quelle, gleiche Zeit, nicht fixiert) – entstehen, wenn zwei Geräte
   // gleichzeitig neu planen und ihre Stände zusammengeführt werden: Ein Block, der „jetzt“ beginnt, gilt auf beiden
@@ -300,47 +286,14 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     const k = `${b.source.type}|${b.source.id}|${b.date}|${b.start}|${b.end}`;
     if (seenAt.has(k)) twin.add(b.id); else seenAt.set(k, b.id);
   }
-  // Behaltene Zielblöcke, deren Zeit fillGoals (neu) an Aufgaben vergibt, obwohl sie laufen bzw. fixiert sind: Rest
-  // eines laufenden Blocks, dessen Aufgabe gerade erledigt wurde, und fixierte Blöcke ohne (offene) Aufgabe.
-  const freed = new Set<Block>();
-  // In einen solchen Rest aufgenommene Folgeteile (ihre ids bleiben für neue Teile verfügbar, siehe assignIds).
-  const absorbed: Block[] = [];
-  const running: Block[] = [];
   for (const b of data.blocks) {
     if (b.weekStart !== ws || !sourceExists(data, b) || twin.has(b.id)) continue;
     if (b.status !== 'planned') kept.push(b);
-    else if (past(b.date, b.end)) kept.push({ ...b, status: 'missed' });
-    else if (b.source.type === 'goal' && !!b.projectTask && !!data.projectTasks?.find(t => t.id === b.projectTask)?.done
-      && past(b.date, b.start)) {
-      // Aufgabe früher erledigt, während ihr Block läuft: Die verstrichene Zeit zählt als erledigt für sie, der Rest
-      // (ab jetzt) geht an die nächsten Aufgaben des Ziels – gleiche Zeit, neue Beschriftung (siehe fillGoals).
-      const cut = now.min;
-      const rest: Block = { ...b, id: cut > b.start ? `${b.id}-n` : b.id, start: cut };
-      delete rest.projectTask;
-      if (cut > b.start) delete rest.extra; // bleibt am erledigten Teil
-      if (cut > b.start) kept.push({ ...b, end: cut, status: 'done' });
-      kept.push(rest);
-      freed.add(rest);
-      running.push(rest);
-    } else if (b.locked || past(b.date, b.start)) {
-      // Fixierter künftiger Zielblock ohne offene Aufgabe: Zeit bleibt, Beschriftung vergibt fillGoals neu
-      if (b.source.type === 'goal' && b.locked && !past(b.date, b.start) && (!b.projectTask || finishedLabel(data, b))) {
-        const c = { ...b };
-        delete c.projectTask;
-        kept.push(c);
-        freed.add(c);
-      } else kept.push(b);
-    } else discarded.push(b);
-  }
-  // Direkt folgende, noch nicht begonnene Teile desselben Zielblocks gehören zum freigewordenen Rest (ein Block,
-  // den fillGoals neu aufteilt) – so rückt die nächste Aufgabe in denselben Block nach.
-  for (const r of running) {
-    for (;;) {
-      const i = discarded.findIndex(c => isOf(c, 'goal', r.source.id) && c.date === r.date && c.start === r.end);
-      if (i < 0) break;
-      r.end = discarded[i].end;
-      absorbed.push(...discarded.splice(i, 1));
-    }
+    // Vorbei: verpasst – ein Fokusblock, in dem gearbeitet wurde (Fokus-Einheiten), gilt als erledigt
+    else if (past(b.date, b.end)) kept.push({ ...b, status: isFocusBlock(data, b) && sessionIn(data, b.date, b.start, b.end) ? 'done' : 'missed' });
+    else if (b.locked || past(b.date, b.start)) kept.push(b);
+    // Nicht fixierte künftige Blöcke von Aufgaben (bis v3) bzw. von Zielen „in der Fokuszeit“ entfallen
+    else if (b.source.type === 'goal' && planned.has(b.source.id)) discarded.push(b);
   }
   const out = [...kept];
 
@@ -348,25 +301,22 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   const load: Record<string, number> = {};
   for (const d of days) {
     const lo = d === now.date ? Math.max(st.dayStart, ceil15(now.min)) : st.dayStart;
-    // Freie Tage und Abwesenheiten: keine neuen Ziele/Aufgaben (behaltene Blöcke und Termine bleiben unberührt).
+    // Freie Tage und Abwesenheiten: keine neuen Ziele (behaltene Blöcke und Termine bleiben unberührt).
     const off = freeDays.includes(weekdayOf(d)) || !!absenceOn(data, d);
     let iv: Iv[] = d < now.date || lo >= st.dayEnd || off ? [] : [[lo, st.dayEnd]];
     for (const e of activeEvents(data, d)) {
       const sp = eventSpan(e); // Fahrtzeit gilt als belegt, Puffer kommt hinzu
       iv = subtract(iv, sp.start - buf, sp.end + buf);
     }
-    // Kein Puffer zwischen einem behaltenen Zielblock und dem direkt anschließenden Rest desselben Ziels (aufgeteilter
-    // Zielblock, siehe fillGoals: z. B. Teil „Aufgabe A“ läuft schon, Teil „Aufgabe B“ folgt direkt danach).
-    const contAfter = (k: Block) => k.source.type === 'goal' && discarded.some(c => c.date === k.date && c.start === k.end && isOf(c, 'goal', k.source.id));
-    for (const b of kept) if (b.date === d && b.status !== 'missed') iv = subtract(iv, b.start - buf, b.end + (contAfter(b) ? 0 : buf));
+    for (const b of kept) if (b.date === d && b.status !== 'missed') iv = subtract(iv, b.start - buf, b.end + buf);
     free[d] = iv;
     load[d] = kept.filter(b => b.date === d && counts(b)).reduce((s, b) => s + minutes(b), 0);
   }
 
   // --- Orte & Zeitfenster ---
   // Zeitfenster (FixedEvents mit kind 'window') belegen keine Zeit; sie steuern nur, WO in der freien Zeit geplant wird.
-  // `zone` gilt für das gerade eingeplante Ziel bzw. die Aufgabe (siehe placeAll unten):
-  //  - avoid: Fenster ausgeschlossener Orte sind für diesen Eintrag tabu (hart, nur innerhalb dieser Fenster),
+  // `zone` gilt für das gerade eingeplante Ziel (siehe die Durchgänge unten):
+  //  - avoid: Fenster ausgeschlossener Orte sind für dieses Ziel tabu (hart, nur innerhalb dieser Fenster),
   //  - only: nur innerhalb der Fenster dieser Orte (1. Durchgang für bevorzugte Orte),
   //  - prefer: innerhalb eines Tages zuerst in (nicht ausgeschlossenen) Fenstern, dann außerhalb (weich).
   const winOn: Record<string, { start: number; end: number; place: ID }[]> = {};
@@ -388,7 +338,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     return [ivs];
   };
 
-  // Bisherige Anfangszeiten des gerade eingeplanten Eintrags je Tag: Passt ein Block dort noch, bleibt er auf seiner
+  // Bisherige Anfangszeiten des gerade eingeplanten Ziels je Tag: Passt ein Block dort noch, bleibt er auf seiner
   // Uhrzeit, statt auf die früheste freie Zeit zu rutschen (weniger Umräumen, gleiche Wahl auf allen Geräten).
   let prevStarts = new Map<string, number[]>();
   /** Frühester Start für dur Minuten an Tag d innerhalb von win (weich) und hard (hart), Orte nach `zone`. */
@@ -406,25 +356,19 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     }
     return null;
   };
-  /**
-   * Größte Länge in [lo, hi] (Schritte von 15 min abwärts ab hi), die an Tag d in win/hard passt; null, wenn keine.
-   */
+  /** Größte Länge in [lo, hi] (Schritte von 15 min abwärts ab hi), die an Tag d in win/hard passt; null, wenn keine. */
   const fitLen = (d: string, lo: number, hi: number, win: Iv | null, hard: Iv | null = null): number | null => {
     for (let L = hi; L >= lo; L = L % 15 ? L - (L % 15) : L - 15) if (slot(d, L, win, hard) !== null) return L;
     return null;
   };
-  /** In diesem Lauf neu gelegte Minuten je Aufgabe (für den zweiten Durchgang, siehe placeAll). */
-  const placedNew: Record<string, number> = {};
   const put = (d: string, start: number, dur: number, source: Block['source']) => {
     free[d] = subtract(free[d], start - buf, start + dur + buf);
     load[d] += dur;
-    if (source.type !== 'goal') placedNew[source.id] = (placedNew[source.id] ?? 0) + dur;
     out.push({ id: '', weekStart: ws, date: d, start, end: start + dur, source, status: 'planned' }); // id: siehe assignIds
   };
   const idx = (d: string) => days.indexOf(d);
-  const weekEnd = days[6];
 
-  // --- Regeln je Ziel bzw. Aufgabe (für das Einplanen und für die Prüfung bisheriger Blöcke) ---
+  // --- Regeln je Ziel (für das Einplanen und für die Prüfung bisheriger Blöcke) ---
   const goalRules = (g: Goal) => {
     const win = WINDOWS[g.window];
     const hard: Iv | null = g.earliest != null || g.latest != null ? [g.earliest ?? 0, g.latest ?? 24 * 60] : null;
@@ -442,45 +386,14 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     const outside = data.blocks.filter(b => b.weekStart !== ws && isOf(b, 'goal', g.id) && counts(b)).map(b => b.date);
     return { win, hard, wins, minB, maxB, perDay, allowed, outside };
   };
-  const chunkOf = (t: Task) => (t.chunkMinutes && t.chunkMinutes > 0 ? Math.max(15, Math.round(t.chunkMinutes)) : 120);
-  /**
-   * Schon verbrauchte bzw. sicher geplante Minuten einer Aufgabe (ohne die neu zu planenden Blöcke dieser Woche).
-   * Projektaufgaben zählen auch Zielblöcke, die an ihnen arbeiten (projectTask); übernommene Zielblöcke tragen bis
-   * fillGoals kein projectTask (siehe mergeSplits), zählen hier also nur behaltene (laufende, fixierte, erledigte).
-   */
-  const usedOf = (t: Task, type: SrcType) => {
-    let used = 0;
-    for (const b of data.blocks) {
-      if (!countsFor(b, type, t.id)) continue;
-      if (b.status === 'done') used += minutes(b);
-      else if (b.status === 'planned' && b.weekStart < ws && !past(b.date, b.end)) used += minutes(b);
-    }
-    for (const b of out) if (countsFor(b, type, t.id) && b.status === 'planned') used += minutes(b);
-    for (const w of data.history ?? []) used += w.tasks[t.id] ?? 0; // archivierte Wochen
-    return used;
-  };
   const sum = (bs: Block[]) => bs.reduce((s, b) => s + minutes(b), 0);
   const goalHave = (g: Goal) => out.filter(b => isOf(b, 'goal', g.id) && counts(b));
   /** Tägliche Routine: Tage ab heute, an denen eine Einheit fehlt. */
   const dailyOpen = (g: Goal, allowed: string[]) => allowed.filter(d => d >= now.date && free[d].length > 0
     && !out.some(b => b.date === d && isOf(b, 'goal', g.id) && counts(b))).length;
 
-  // Einträge in Planungsreihenfolge: dringende Aufgaben, tägliche Routinen (an feste Tage gebunden und kurz), andere
-  // Ziele, übrige Aufgaben.
-  // Projektaufgaben mit Ziel bekommen keine eigenen Blöcke: Sie verbrauchen die Zeit des Ziels (siehe fillGoals).
-  const open = plannable(data).filter(({ t, type }) => !t.done && !(type === 'project' && linkedGoal(data, t)));
-  const urgentT = open.filter(({ t }) => t.deadline && t.deadline <= weekEnd);
-  const laterT = open.filter(({ t }) => !(t.deadline && t.deadline <= weekEnd));
-  type Item = { kind: 'goal'; g: Goal } | { kind: 'task'; t: Task; type: 'task' | 'project' };
-  const items: Item[] = [
-    ...urgentT.map(({ t, type }) => ({ kind: 'task' as const, t, type })),
-    ...[...goals.filter(g => g.kind === 'daily'), ...goals.filter(g => g.kind !== 'daily')].map(g => ({ kind: 'goal' as const, g })),
-    ...laterT.map(({ t, type }) => ({ kind: 'task' as const, t, type })),
-  ];
-  const keyOf = (s: Block['source']) => `${s.type}|${s.id}`;
-  const itemKey = (it: Item) => (it.kind === 'goal' ? `goal|${it.g.id}` : `${it.type}|${it.t.id}`);
-  const prevOf = new Map<string, Block[]>();
-  for (const b of mergeSplits(discarded)) prevOf.set(keyOf(b.source), [...(prevOf.get(keyOf(b.source)) ?? []), b]);
+  const prevOf = new Map<ID, Block[]>();
+  for (const b of discarded) prevOf.set(b.source.id, [...(prevOf.get(b.source.id) ?? []), b]);
 
   // --- Stabilität: bisherige Blöcke übernehmen (siehe planWeek) ---
   const fitsFree = (b: Block) => (free[b.date] ?? []).some(([a, z]) => a <= b.start && b.end <= z) && load[b.date] + minutes(b) <= st.maxPerDay;
@@ -504,89 +417,68 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   };
 
   /**
-   * Prüft die bisherigen Blöcke eines Eintrags und übernimmt sie, soweit möglich:
+   * Prüft die bisherigen Blöcke eines Ziels und übernimmt sie, soweit möglich:
    *  'stable' alle, 'repair' alle ohne Kollision (kollidierte werden neu eingeplant), sonst nur die heutigen.
    */
-  const noPrev = new Set<string>();
-  const carry = (it: Item) => {
-    const cs = prevOf.get(itemKey(it)) ?? [];
+  const noPrev = new Set<ID>();
+  const carry = (g: Goal) => {
+    const cs = prevOf.get(g.id) ?? [];
     if (!cs.length) return;
     const snapF = { ...free }, snapL = { ...load }, n0 = out.length;
     const restore = () => { Object.assign(free, snapF); Object.assign(load, snapL); out.length = n0; };
     let rule = false, soft = false;
-    /** Harte Regeln je Block (ohne Kollision); `taken` = bereits übernommene/behaltene Blöcke dieses Eintrags. */
-    let hardOk: (b: Block, taken: Block[]) => boolean;
-    let softOk: (b: Block, taken: Block[]) => boolean;
+    const R = goalRules(g);
+    const target = effectiveTarget(data, g, ws);
+    const have = goalHave(g);
+    const dates = (taken: Block[]) => new Set([...have, ...taken].map(b => b.date).concat(R.outside));
+    // Rest eines Stunden-Zielblocks, dessen erster Teil schon läuft bzw. erledigt ist (z. B. geteilt): gehört zu diesem
+    // Block (darf kürzer als der Mindestblock sein und zählt nicht als weiterer Block am Tag).
+    const cont = (b: Block) => g.kind === 'hours' && have.some(x => x.date === b.date && x.end === b.start);
+    /** Harte Regeln je Block (ohne Kollision); `taken` = bereits übernommene/behaltene Blöcke dieses Ziels. */
+    const hardOk = (b: Block, taken: Block[]) => {
+      const len = minutes(b);
+      const sameDay = [...have, ...taken].filter(x => x.date === b.date).length;
+      const ds = dates(taken);
+      const c = cont(b);
+      return R.allowed.includes(b.date) && inIv(b, R.hard) && !hitsExcluded(b, g)
+        && (g.kind === 'hours' ? (c || len >= R.minB) && len <= R.maxB : len === g.sessionMinutes)
+        && (c || sameDay < R.perDay)
+        && !(g.noConsecutive && (ds.has(addDays(b.date, -1)) || ds.has(addDays(b.date, 1))));
+    };
+    // Stunden-Ziel ohne „Blöcke pro Tag“: zwei Blöcke an einem Tag nur, wenn der Planer es so wollte
+    const softOk = (b: Block, taken: Block[]) => inIv(b, R.wins[0])
+      && !(g.kind === 'hours' && g.maxPerDay == null && !cont(b) && [...have, ...taken].some(x => x.date === b.date))
+      && !missesPreferred(b, g, R.allowed, R.minB, d => [...have, ...taken, ...cs].some(x => x.date === d));
     let need: number;
-    /** Übernimmt einen Block im Rahmen des Bedarfs (ggf. gekürzt); false = passt nicht mehr in den Bedarf. */
+    /** Übernimmt einen Block im Rahmen des Bedarfs (ggf. gekürzt); null = passt nicht mehr in den Bedarf. */
     let take: (b: Block) => Block | null;
     let totalsOk: (taken: Block[]) => boolean;
-
-    if (it.kind === 'goal') {
-      const g = it.g;
-      const R = goalRules(g);
-      const target = effectiveTarget(data, g, ws);
-      const have = goalHave(g);
-      const dates = (taken: Block[]) => new Set([...have, ...taken].map(b => b.date).concat(R.outside));
-      // Rest eines aufgeteilten Stunden-Zielblocks, dessen erster Teil schon läuft bzw. erledigt ist: gehört zu diesem
-      // Block (darf kürzer als der Mindestblock sein und zählt nicht als weiterer Block am Tag).
-      const cont = (b: Block) => g.kind === 'hours' && have.some(x => x.date === b.date && x.end === b.start);
-      hardOk = (b, taken) => {
-        const len = minutes(b);
-        const sameDay = [...have, ...taken].filter(x => x.date === b.date).length;
-        const ds = dates(taken);
-        const c = cont(b);
-        return R.allowed.includes(b.date) && inIv(b, R.hard) && !hitsExcluded(b, g)
-          && (g.kind === 'hours' ? (c || len >= R.minB) && len <= R.maxB : len === g.sessionMinutes)
-          && (c || sameDay < R.perDay)
-          // Stunden-Ziel ohne „Blöcke pro Tag“: zwei Blöcke an einem Tag nur, wenn der Planer es so wollte (s. u.)
-          && !(g.noConsecutive && (ds.has(addDays(b.date, -1)) || ds.has(addDays(b.date, 1))));
-      };
-      softOk = (b, taken) => inIv(b, R.wins[0])
-        && !(g.kind === 'hours' && g.maxPerDay == null && !cont(b) && [...have, ...taken].some(x => x.date === b.date))
-        && !missesPreferred(b, g, R.allowed, R.minB, d => [...have, ...taken, ...cs].some(x => x.date === d));
-      if (g.kind === 'hours') {
-        need = Math.round(target * 60) - have.reduce((s, b) => s + goalMinutes(b), 0);
-        const n0 = need;
-        totalsOk = taken => { const tot = sum(taken); return tot === n0 || (n0 > 0 && n0 < R.minB && taken.length === 1 && tot === R.minB); };
-        take = b => {
-          if (need <= 0) return null;
-          const len = minutes(b);
-          if (len > need) { if (need < R.minB) return null; b = { ...b, end: b.start + need }; }
-          need -= minutes(b);
-          return b;
-        };
-      } else {
-        need = g.kind === 'sessions' ? target - have.length : dailyOpen(g, R.allowed);
-        const n0 = need;
-        totalsOk = taken => taken.length === n0;
-        take = b => (need-- > 0 ? b : null);
-      }
-    } else {
-      const { t, type } = it;
-      const c = chunkOf(t);
-      const overdue = !!t.deadline && t.deadline < now.date;
-      need = t.minutes - usedOf(t, type);
+    if (g.kind === 'hours') {
+      need = Math.round(target * 60) - have.reduce((s, b) => s + goalMinutes(b), 0);
       const n0 = need;
-      hardOk = b => !overdue && (!t.deadline || b.date <= t.deadline) && minutes(b) <= c && !hitsExcluded(b, t);
-      softOk = b => inIv(b, WINDOWS[t.window ?? 'any'])
-        && !missesPreferred(b, t, days.filter(d => !t.deadline || d <= t.deadline), Math.min(minutes(b), 30), () => false);
-      totalsOk = taken => sum(taken) === n0;
+      totalsOk = taken => { const tot = sum(taken); return tot === n0 || (n0 > 0 && n0 < R.minB && taken.length === 1 && tot === R.minB); };
       take = b => {
         if (need <= 0) return null;
-        if (minutes(b) > need) { if (need < 30) return null; b = { ...b, end: b.start + need }; }
+        const len = minutes(b);
+        if (len > need) { if (need < R.minB) return null; b = { ...b, end: b.start + need }; }
         need -= minutes(b);
         return b;
       };
+    } else {
+      need = g.kind === 'sessions' ? target - have.length : dailyOpen(g, R.allowed);
+      const n0 = need;
+      totalsOk = taken => taken.length === n0;
+      take = b => (need-- > 0 ? b : null);
     }
 
     // Einstellungen des Ziels geändert (Fingerabdruck an den Blöcken weicht ab, siehe goalSig): sofort neu verteilen,
     // auch wenn die Blöcke noch alle Regeln erfüllen (z. B. andere bevorzugte Tage). Blöcke ohne Fingerabdruck (vor
     // dessen Einführung geplant) gelten als passend.
-    if (it.kind === 'goal') { const sg = goalSig(it.g); if (cs.some(b => b.sig !== undefined && b.sig !== sg)) rule = true; }
+    const sg = goalSig(g);
+    if (cs.some(b => b.sig !== undefined && b.sig !== sg)) rule = true;
     // Mehr geplant als nötig (z. B. zwei Geräte haben unabhängig geplant und die Stände wurden zusammengeführt):
     // ohne Vorliebe für bisherige Uhrzeiten neu verteilen – so kommen alle Geräte zum selben Plan wie das erste.
-    if (it.kind === 'goal' && it.g.kind !== 'hours' ? cs.length > need : sum(cs) > need) noPrev.add(itemKey(it));
+    if (g.kind !== 'hours' ? cs.length > need : sum(cs) > need) noPrev.add(g.id);
     if (mode === 'all' && !rule) {
       const taken: Block[] = [];
       for (const b of cs) {
@@ -609,7 +501,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
       reserve(b);
     }
   };
-  if (mode !== 'none') for (const it of items) carry(it);
+  if (mode !== 'none') for (const g of goals) carry(g);
 
   // Heute schon ein Block des Ziels (geplant, fixiert, erledigt)? Dann bleibt heute, wie es ist: Neu verteilt wird auf
   // die folgenden Tage (heute nur, wenn sonst kein Tag mehr bleibt).
@@ -618,103 +510,6 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     if (!goalHave(g).some(b => b.date === now.date)) continue;
     if (goalRules(g).allowed.some(d => d > now.date && free[d].length > 0)) noToday.add(g.id);
   }
-
-  // --- Aufgaben ---
-  const jobs = open
-    .map(({ t, type }) => ({ t, type, rest: Math.max(0, t.minutes - usedOf(t, type)) }))
-    .filter(j => j.rest > 0)
-    .sort((a, b) => (a.t.deadline ?? '9999').localeCompare(b.t.deadline ?? '9999') || a.t.priority - b.t.priority);
-
-  // Regeln für Aufgaben (placeTask):
-  //  - Blöcke von chunkMinutes (Standard 120, mind. 15); ein kleinerer Rest bzw. eine kleine Aufgabe bleibt ein Block.
-  //  - Überfällige Aufgaben: sofort, so früh wie möglich und am Stück (Verteilung und Tageszeit werden ignoriert).
-  //  - Kandidatentage: ab heute bis zur Deadline; ohne Deadline oder bei Deadline nach dieser Woche bis Sonntag.
-  //  - Der Deadline-Tag wird nur genutzt, wenn sonst nicht alles davor passt (Probelauf ohne ihn, sonst mit ihm).
-  //  - spread (Standard): höchstens ein Block pro Tag, solange genug Tage frei sind, sonst mehrere.
-  //    Block i von n zielt auf Tag ⌊i·D/n⌋ der D verfügbaren Tage (gleichmäßig ab heute);
-  //    bei Gleichstand: geringere Tageslast, dann früherer Tag.
-  //  - spread=false: so früh wie möglich, auch mehrere Blöcke am selben Tag.
-  //  - window ist weich: erst im Fenster, dann außerhalb (wie bei Zielen).
-  //  - Passt ein Stück nirgends mehr ganz, wird es geteilt: die größte freie Lücke (mind. 30 min bzw. das ganze
-  //    Stück, wenn es kürzer ist) bekommt einen Teil, der Rest kommt wieder in die Reihe.
-  //  - Harte Regeln (freie Tage, maxPerDay, Puffer, gesperrte/behaltene Blöcke) stecken in free/load und slot().
-  const taskChunks = (t: Task, rest: number) => {
-    const c = chunkOf(t);
-    const sizes: number[] = [];
-    while (rest > 0) { const dur = Math.min(c, rest); sizes.push(dur); rest -= dur; }
-    return sizes;
-  };
-
-  const placeTask = ({ t, type, rest: total }: { t: Task; type: 'task' | 'project'; rest: number }) => {
-    const rest = total - (placedNew[t.id] ?? 0);
-    if (rest <= 0) return;
-    const src: Block['source'] = { type, id: t.id };
-    const sizes = taskChunks(t, rest);
-    const overdue = !!t.deadline && t.deadline < now.date;
-    if (overdue) {
-      for (const dur of sizes) {
-        const d = days.find(c => slot(c, dur, null) !== null);
-        if (!d) break;
-        put(d, slot(d, dur, null)!, dur, src);
-      }
-      return;
-    }
-    const last = t.deadline && t.deadline < weekEnd ? t.deadline : weekEnd;
-    const cand = days.filter(d => d >= now.date && d <= last);
-    const win = WINDOWS[t.window ?? 'any'];
-    const wins = win ? [win, null] : [null];
-    const spread = t.spread !== false;
-    const cnt = (d: string) => out.filter(b => b.date === d && isOf(b, type, t.id) && counts(b)).length;
-
-    /** Plant alle Blöcke auf den Tagen cs; liefert die gelegten Minuten. */
-    const run = (cs: string[]) => {
-      const queue = [...sizes];
-      const avail = cs.filter(d => slot(d, queue[0], null) !== null);
-      const D = Math.max(1, avail.length);
-      const pos = (d: string) => (avail.includes(d) ? avail.indexOf(d) : D);
-      let placed = 0;
-      for (let i = 0; i < queue.length; i++) {
-        const dur = queue[i];
-        const ideal = Math.floor((i * D) / queue.length);
-        const order = spread
-          ? [...cs].sort((a, b) => cnt(a) - cnt(b) || Math.abs(pos(a) - ideal) - Math.abs(pos(b) - ideal) || load[a] - load[b] || idx(a) - idx(b))
-          : cs;
-        let got = 0;
-        for (const w of wins) {
-          const d = order.find(c => slot(c, dur, w) !== null);
-          if (d) { put(d, slot(d, dur, w)!, dur, src); got = dur; break; }
-        }
-        if (!got) {
-          // Größte freie Lücke (Fenster nur bei Gleichstand bevorzugt), Rest wieder einreihen.
-          let best: { d: string; L: number; w: Iv | null } | null = null;
-          for (const w of wins)
-            for (const d of order) {
-              // kein Rest unter 30 min (z. B. nicht 105 + 15, sondern 90 + 30)
-              const L = fitLen(d, Math.min(30, dur), dur >= 60 ? dur - 30 : dur - 15, w);
-              if (L !== null && (!best || L > best.L)) best = { d, L, w };
-            }
-          if (!best) break;
-          put(best.d, slot(best.d, best.L, best.w)!, best.L, src);
-          got = best.L;
-          queue.splice(i + 1, 0, dur - got);
-        }
-        placed += got;
-      }
-      return placed;
-    };
-
-    const dl = t.deadline && cand.includes(t.deadline) ? t.deadline : null;
-    if (dl) {
-      // Probelauf ohne den Deadline-Tag; passt nicht alles, wird zurückgesetzt und mit ihm geplant.
-      const snapFree = { ...free }, snapLoad = { ...load }, len = out.length, snapNew = placedNew[t.id];
-      if (run(cand.filter(d => d !== dl)) === rest) return;
-      Object.assign(free, snapFree);
-      Object.assign(load, snapLoad);
-      out.length = len;
-      placedNew[t.id] = snapNew;
-    }
-    run(cand);
-  };
 
   // --- Ziele ---
   // Reihenfolge der Kandidatentage (für 'hours' und 'sessions'):
@@ -786,8 +581,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
       // viele kurze Blöcke, auch kein kurzer Rest-Block –, höchstens maxBlock bzw. die Tagesgrenze. Die Länge wird
       // nach jedem Block neu berechnet. Kürzere Blöcke (≥ Mindestblock) nur, wenn nirgends eine passende Lücke frei ist.
       const { minB, maxB } = R;
-      // Ein Rest unter dem Mindestblock wird auf den Mindestblock aufgerundet (nie kürzere Blöcke, z. B. kein
-      // 15-min-Block, wenn 3 h 45 von 4 h erledigt sind und der Mindestblock 30 min ist).
+      // Ein Rest unter dem Mindestblock wird auf den Mindestblock aufgerundet (nie kürzere Blöcke).
       const lo = minB;
       const prefLen = Math.min(maxB, Math.max(minB, PREFERRED_MIN));
       let rest = Math.round(target * 60) - have.reduce((s, b) => s + goalMinutes(b), 0);
@@ -859,95 +653,20 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     }
   };
 
-  // Zwei Durchgänge (generisch für alles mit PlacePrefs):
-  //  1. Alles mit bevorzugten Orten zuerst NUR in die Zeitfenster dieser Orte – so viel, wie es braucht.
-  //  2. Alles (der Rest der Bevorzugten wie Einträge ohne Ort) wie bisher in die freie Zeit; innerhalb eines Tages
+  // Zwei Durchgänge:
+  //  1. Ziele mit bevorzugten Orten zuerst NUR in die Zeitfenster dieser Orte – so viel, wie sie brauchen.
+  //  2. Alle (der Rest der Bevorzugten wie Ziele ohne Ort) wie bisher in die freie Zeit; innerhalb eines Tages
   //     zuerst in Zeitfenster (nicht ausgeschlossener Orte), Fenster ausgeschlossener Orte nie.
   // Mehr als nötig wird nicht geplant – der Rest eines Fensters bleibt frei.
-  const jobOf = new Map(jobs.map(j => [`${j.type}|${j.t.id}`, j]));
   for (const phase of anyWindow ? (['only', 'rest'] as const) : (['rest'] as const))
-    for (const it of items) {
-      const prefs: PlacePrefs = it.kind === 'goal' ? it.g : it.t;
-      const { preferred, excluded } = prefsOf(data, prefs);
+    for (const g of goals) {
+      const { preferred, excluded } = prefsOf(data, g);
       if (phase === 'only' && !preferred.length) continue;
-      const job = it.kind === 'task' ? jobOf.get(itemKey(it)) : undefined;
-      if (it.kind === 'task' && !job) continue;
       zone = { avoid: new Set(excluded), only: phase === 'only' ? new Set(preferred) : undefined, prefer: phase === 'rest' };
       prevStarts = new Map();
-      if (!noPrev.has(itemKey(it))) for (const b of prevOf.get(itemKey(it)) ?? []) prevStarts.set(b.date, [...(prevStarts.get(b.date) ?? []), b.start]);
-      if (it.kind === 'goal') placeGoal(it.g); else placeTask(job!);
+      if (!noPrev.has(g.id)) for (const b of prevOf.get(g.id) ?? []) prevStarts.set(b.date, [...(prevStarts.get(b.date) ?? []), b.start]);
+      placeGoal(g);
     }
-  zone = {};
-  prevStarts = new Map();
-
-  // --- Ziele mit verknüpften Projektaufgaben ---
-  // Die Zielzeit ist geplant wie immer; jetzt bekommen die (noch nicht begonnenen, nicht fixierten) Zielblöcke ihre
-  // Aufgaben (goalTasks-Reihenfolge, der Reihe nach durch die Blöcke der Woche). Stunden-Ziele: Braucht eine Aufgabe
-  // weniger als den Block, wird er in direkt aufeinanderfolgende Blöcke geteilt (Aufgabe A, Aufgabe B bzw. der Rest
-  // als Ziel); Teile sind Vielfache von 15 min, ein Rest unter MIN_PIECE kommt zur Aufgabe davor. Einheiten-Ziele
-  // ('sessions', 'daily') werden nicht geteilt (jeder Block zählt als eine Einheit): Ein Block gehört ganz einer Aufgabe.
-  // Aufgaben mit Fälligkeit nehmen nur Blöcke bis zur Fälligkeit (spätere Wochen: geschätzte Zielzeit je Tag, siehe
-  // futureGoalCapacity); passt ihre Restzeit dort nicht hinein, wird der fehlende Teil zusätzlich wie eine normale
-  // Projektaufgabe vor der Fälligkeit eingeplant (Hinweis im Assistenten, siehe analyze). Überfällige Aufgaben kommen
-  // zuerst dran, aber ohne Zusatzblöcke.
-  const extras: { t: Task; rest: number }[] = [];
-  for (const g of goals) {
-    const tasks = goalTasks(data, g.id);
-    if (!tasks.length) continue;
-    const split = g.kind === 'hours';
-    const pieces = out.map((b, i) => ({ b, i }))
-      .filter(({ b }) => isOf(b, 'goal', g.id) && b.status === 'planned' && (freed.has(b) || (!b.locked && !past(b.date, b.start))))
-      .sort((x, y) => byTime(x.b, y.b));
-    const cap = pieces.map(p => minutes(p.b));
-    const segs: { task: ID; len: number }[][] = pieces.map(() => []);
-    const lastDl = tasks.reduce((m, t) => (t.minutes > 0 && t.deadline && t.deadline > m ? t.deadline : m), '');
-    const future: { date: string; cap: number }[] = [];
-    for (let w = addDays(ws, 7), n = 0; w <= lastDl && n < 26; w = addDays(w, 7), n++) future.push(...futureGoalCapacity(data, g, w));
-    for (const t of tasks) {
-      let rest = t.minutes > 0 ? t.minutes - usedOf(t, 'project') : Infinity;
-      if (rest <= 0) continue;
-      const overdue = !!t.deadline && t.deadline < now.date;
-      const limit = t.minutes > 0 && t.deadline && !overdue ? t.deadline : null;
-      for (let k = 0; k < pieces.length && rest > 0; k++) {
-        if (limit && pieces[k].b.date > limit) break;
-        if (cap[k] <= 0 || (!split && segs[k].length)) continue;
-        let take = split ? Math.min(cap[k], rest === Infinity ? cap[k] : ceil15(rest)) : cap[k];
-        if (cap[k] - take < MIN_PIECE) take = cap[k];
-        segs[k].push({ task: t.id, len: take });
-        cap[k] -= take;
-        rest -= take;
-      }
-      if (!limit || rest <= 0) continue;
-      for (const f of future) {
-        if (f.date > limit || rest <= 0) break;
-        const take = Math.min(f.cap, rest);
-        f.cap -= take;
-        rest -= take;
-      }
-      // geschätzte Zielzeit späterer Wochen ist nicht ganzzahlig: runden, Zusatzblöcke in Vielfachen von 15 min
-      if (Math.round(rest) > 0) extras.push({ t, rest: ceil15(Math.round(rest)) });
-    }
-    // Blöcke beschriften bzw. teilen (gleiche Zeit; der erste Teil behält die id des Blocks)
-    pieces.forEach(({ b, i }, k) => {
-      if (!segs[k].length) return;
-      const parts: { task?: ID; len: number }[] = [...segs[k], ...(cap[k] > 0 ? [{ len: cap[k] }] : [])];
-      let s0 = b.start;
-      parts.forEach((p, j) => {
-        const nb: Block = { ...b, id: j === 0 ? b.id : '', start: s0, end: s0 + p.len };
-        if (p.task) nb.projectTask = p.task; else delete nb.projectTask;
-        if (j > 0) delete nb.extra;
-        s0 += p.len;
-        if (j === 0) out[i] = nb; else out.push(nb);
-      });
-    });
-  }
-  // Zusatzblöcke für Aufgaben, deren Restzeit nicht mehr in die Zielzeit vor der Fälligkeit passt
-  for (const { t, rest } of extras) {
-    zone = { avoid: new Set(prefsOf(data, t).excluded), prefer: true };
-    prevStarts = new Map();
-    for (const b of prevOf.get(`project|${t.id}`) ?? []) prevStarts.set(b.date, [...(prevStarts.get(b.date) ?? []), b.start]);
-    placeTask({ t, type: 'project', rest });
-  }
   zone = {};
   prevStarts = new Map();
 
@@ -959,12 +678,10 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     else if (g.kind === 'sessions') short += Math.max(0, effectiveTarget(data, g, ws) - have.length) * g.sessionMinutes;
     else short += dailyOpen(g, goalRules(g).allowed) * g.sessionMinutes;
   }
-  for (const j of [...jobs, ...extras]) short += Math.max(0, j.rest - (placedNew[j.t.id] ?? 0));
 
   // ids übernommener Blöcke sind vergeben (ein gekürzter heutiger Block behält seine id)
   const carriedIds = new Set(out.filter(b => b.id).map(b => b.id));
-  assignIds(out, [...discarded, ...absorbed].filter(b => !carriedIds.has(b.id)));
-  // Geplante Blöcke, die ganz in einem Zeitfenster liegen, bekommen dessen Ort (Anzeige und LOCATION in Apple).
+  assignIds(out, discarded.filter(b => !carriedIds.has(b.id)));
   // Geplante Zielblöcke bekommen den Fingerabdruck der Einstellungen ihres Ziels (siehe goalSig).
   const sigs = new Map(goals.map(g => [g.id, goalSig(g)]));
   for (let i = 0; i < out.length; i++) {
@@ -973,6 +690,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     const sg = b.source.type === 'goal' ? sigs.get(b.source.id) : undefined;
     if (sg && b.sig !== sg) out[i] = { ...b, sig: sg };
   }
+  // Geplante Blöcke, die ganz in einem Zeitfenster liegen, bekommen dessen Ort (Anzeige und LOCATION in Apple).
   for (let i = 0; i < out.length; i++) {
     const b = out[i];
     if (b.status !== 'planned') continue;
@@ -985,58 +703,6 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     }
   }
   return { blocks: out.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start), short };
-}
-
-/**
- * Trägt der (fixierte) Zielblock eine Aufgabe, die nicht mehr an diesem Ziel arbeitet (erledigt oder einem anderen
- * Ziel zugeordnet)? Dann vergibt der Planer seine Zeit neu (siehe planCore). Unbekannte Aufgaben (gelöscht bzw. auf
- * diesem Gerät noch nicht abgeglichen) behalten ihre Beschriftung – sonst löschte ein Gerät mit altem Projektstand
- * die von Hand gesetzte Zuordnung.
- */
-function finishedLabel(d: Pick<Data, 'projectTasks'>, b: Block): boolean {
-  const t = d.projectTasks?.find(x => x.id === b.projectTask);
-  return !!t && (t.done || t.goalId !== b.source.id);
-}
-
-/** Kleinster Teil eines aufgeteilten Zielblocks (min); kleinere Reste bekommt die Aufgabe davor. */
-export const MIN_PIECE = 15;
-
-/**
- * Geschätzte Zielzeit (min) je Tag einer späteren Woche ws (für die Frage, ob eine verknüpfte Aufgabe bis zu ihrer
- * Fälligkeit in die Zielzeit passt): Wochenziel (ohne Übertrag, Abwesenheiten anteilig) gleichmäßig auf die
- * erlaubten Tage ohne Abwesenheit verteilt.
- */
-export function futureGoalCapacity(data: Data, g: Goal, ws: string): { date: string; cap: number }[] {
-  const free = data.settings.freeDays ?? [];
-  const avail = weekDays(ws).filter(d => goalDays(g, free).includes(weekdayOf(d)) && !absenceOn(data, d));
-  if (!avail.length) return [];
-  const base = weekBase(data, g, ws);
-  const total = g.kind === 'hours' ? base * 60 : g.kind === 'sessions' ? base * g.sessionMinutes : avail.length * g.sessionMinutes;
-  return avail.map(date => ({ date, cap: total / avail.length }));
-}
-
-/**
- * Bisherige Blöcke für die Stabilität (siehe carry in planCore): Teile eines aufgeteilten Zielblocks (direkt
- * aufeinanderfolgend, mindestens einer mit projectTask) werden wieder zu einem Block (id des ersten Teils); Zielblöcke
- * verlieren ihr projectTask – das vergibt fillGoals neu.
- */
-function mergeSplits(bs: Block[]): Block[] {
-  const out: Block[] = [];
-  const last = new Map<ID, { b: Block; labelled: boolean }>();
-  for (const b of [...bs].sort(byTime)) {
-    if (b.source.type !== 'goal') { out.push(b); continue; }
-    const p = last.get(b.source.id);
-    if (p && p.b.date === b.date && p.b.end === b.start && (p.labelled || b.projectTask)) {
-      p.b.end = b.end;
-      p.labelled = true;
-      continue;
-    }
-    const c = { ...b };
-    delete c.projectTask;
-    out.push(c);
-    last.set(b.source.id, { b: c, labelled: !!b.projectTask });
-  }
-  return out;
 }
 
 /** Schnittmenge freier Intervalle mit (ggf. überlappenden) Fenstern. */
@@ -1129,48 +795,10 @@ export function goalProgress(g: Goal, weekBlocks: Block[], target?: number) {
   return { done, planned, target: target ?? baseTarget(g) };
 }
 
-export interface Issue { level: 'error' | 'warn' | 'info'; text: string }
+/** Knopf an einem Hinweis (z. B. „Fokuszeit hinzufügen“): ändert die Daten (als Nutzeränderung). */
+export interface IssueAction { label: string; apply: (d: Data, now: Now) => Data }
 
-/** „heute 14:30“, „morgen 9:00“ bzw. „Mi 3.12. 9:00“. */
-function whenText(date: string, min: number, now: Now) {
-  const day = date === now.date ? 'heute' : date === addDays(now.date, 1) ? 'morgen' : fmtDay(date);
-  return `${day} ${minToHm(min)}`;
-}
-
-/**
- * Hinweis, wenn eine Aufgabe eines Ziels erledigt ist: wer ihre Zielzeit bekommt („„X“ früher erledigt – „Y“ rückt
- * nach (heute 14:30)“) bzw. dass die Zeit beim Ziel bleibt. „früher“ nur, wenn die Schätzung noch nicht verbraucht
- * war. `done` = erledigte Minuten der Aufgabe (Blöcke und Archiv).
- */
-export function earlyDoneText(data: Data, t: Pick<ProjectTask, 'title' | 'minutes'>, g: Goal, done: number, now: Now): string {
-  const next = data.blocks
-    .filter(b => isOf(b, 'goal', g.id) && b.status === 'planned' && (b.date > now.date || (b.date === now.date && b.end > now.min)))
-    .sort(byTime)[0];
-  const head = `„${t.title}“ ${t.minutes > 0 && done < t.minutes ? 'früher ' : ''}erledigt`;
-  if (!next) return `${head}.`;
-  const y = blockTask(data, next);
-  const at = whenText(next.date, Math.max(next.start, next.date === now.date ? now.min : 0), now);
-  return y ? `${head} – „${y.title}“ rückt nach (${at}).` : `${head} – die Zeit bleibt für „${g.title}“ (${at}).`;
-}
-
-/**
- * Hinweise für Aufgaben mit Ziel, die zwischen `before` und `after` erledigt wurden (bzw. aus dem Spiegel fielen),
- * nach dem Neuplanen (`after`). Für eine kurze Meldung direkt beim Erledigen (beide Geräte, siehe App.tsx).
- */
-export function earlyDoneNotes(before: Data, after: Data, now: Now): string[] {
-  const out: string[] = [];
-  for (const t of before.projectTasks ?? []) {
-    if (t.done || !t.goalId) continue;
-    const n = after.projectTasks?.find(x => x.id === t.id);
-    if (n && !n.done) continue;
-    const g = after.goals.find(x => x.id === t.goalId);
-    if (!g) continue;
-    const done = after.blocks.filter(b => countsFor(b, 'project', t.id) && b.status === 'done').reduce((s, b) => s + minutes(b), 0)
-      + (after.history ?? []).reduce((s, w) => s + (w.tasks[t.id] ?? 0), 0);
-    out.push(earlyDoneText(after, t, g, done, now));
-  }
-  return out;
-}
+export interface Issue { level: 'error' | 'warn' | 'info'; text: string; actions?: IssueAction[] }
 
 /** Der „Assistent“: findet Überschneidungen, Lücken bei Zielen, gefährdete Deadlines und verpasste Blöcke. */
 export function analyze(data: Data, ws: string, now: Now): Issue[] {
@@ -1233,7 +861,7 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
   const current = ws >= weekStartOf(now.date);
   const missingOf = (g: Goal) => goalMissing(data, g, ws, wb, now);
   if (current) {
-    for (const g of data.goals) {
+    for (const g of plannedGoals(data)) {
       const missing = missingOf(g);
       if (missing > 0.01)
         issues.push({
@@ -1242,38 +870,6 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
         });
     }
   }
-
-  for (const { t, type } of plannable(data)) {
-    if (t.done || !t.deadline) continue;
-    const got = data.blocks
-      .filter(b => countsFor(b, type, t.id) && counts(b) && b.date <= t.deadline!)
-      .reduce((s, b) => s + minutes(b), 0)
-      + (data.history ?? []).filter(w => w.weekStart <= t.deadline!).reduce((s, w) => s + (w.tasks[t.id] ?? 0), 0);
-    if (got >= t.minutes) continue;
-    const name = type === 'project' ? `Projektaufgabe „${(t as ProjectTask).project}: ${t.title}“` : `Aufgabe „${t.title}“`;
-    if (t.deadline < now.date) issues.push({ level: 'error', text: `${name} ist überfällig (Deadline ${fmtDay(t.deadline)}).` });
-    else if (t.deadline <= addDays(ws, 6))
-      issues.push({ level: 'error', text: `${name} passt nicht vollständig vor die Deadline (${fmtDay(t.deadline)}).` });
-  }
-
-  // Projektaufgaben mit Ziel, die zusätzlich eigene Blöcke bekommen haben (Zielzeit bis zur Fälligkeit reicht nicht)
-  for (const t of data.projectTasks ?? []) {
-    const g = !t.done ? linkedGoal(data, t) : undefined;
-    if (!g || !wb.some(b => isOf(b, 'project', t.id) && b.status === 'planned' && !b.locked)) continue;
-    issues.push({ level: 'info', text: `Aufgabe „${t.title}“ braucht mehr Zeit als das Ziel „${g.title}“ bis zur Fälligkeit hergibt – zusätzlich eingeplant.` });
-  }
-
-  // Heute erledigte Aufgaben mit Ziel: wer ihre Zielzeit bekommt (siehe earlyDoneText)
-  if (ws === weekStartOf(now.date))
-    for (const t of data.projectTasks ?? []) {
-      const g = t.done && t.goalId ? data.goals.find(x => x.id === t.goalId) : undefined;
-      if (!g) continue;
-      const mine = data.blocks.filter(b => isOf(b, 'goal', g.id) && b.projectTask === t.id);
-      if (!mine.some(b => b.status === 'done' && b.date === now.date) || mine.some(b => b.status === 'planned')) continue;
-      const done = data.blocks.filter(b => countsFor(b, 'project', t.id) && b.status === 'done').reduce((s, b) => s + minutes(b), 0)
-        + (data.history ?? []).reduce((s, w) => s + (w.tasks[t.id] ?? 0), 0);
-      issues.push({ level: 'info', text: earlyDoneText(data, t, g, done, now) });
-    }
 
   if (ws >= weekStartOf(now.date)) issues.push(...placeHints(data, ws, now));
 
@@ -1292,10 +888,9 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
       result = !g ? '' : lost ? ' – tägliche Routine, vergangene Tage werden nicht nachgeholt.'
         : missingOf(g) > 0.01 ? ' – nicht mehr alles passt in diese Woche.' : ' – neu eingeplant.';
     } else {
+      // alte Aufgaben-Blöcke (bis v3): Aufgaben stehen jetzt in der Fokus-Liste
       const t = src as Task | undefined;
-      const got = t ? data.blocks.filter(b => countsFor(b, b0.source.type, t.id) && counts(b)).reduce((n, b) => n + minutes(b), 0)
-        + (data.history ?? []).reduce((n, w) => n + (w.tasks[t.id] ?? 0), 0) : 0;
-      result = !t ? '' : t.done ? ' – Aufgabe ist erledigt.' : got >= t.minutes ? ' – neu eingeplant.' : ' – nicht vollständig neu eingeplant.';
+      result = !t ? '' : t.done ? ' – Aufgabe ist erledigt.' : ' – steht in der Fokus-Liste.';
     }
     issues.push({ level: 'info', text: `Verpasst: „${titleOf(data, b0)}“ ${when}${result}` });
   }
@@ -1357,11 +952,8 @@ export function placeHints(data: Data, ws: string, now: Now): Issue[] {
         : `📍 ${p.name}: diese Woche noch ${fmtDuration(week)} frei in Zeitfenstern.`;
     out.push({ level: 'info', text });
   }
-  const items: { kind: SrcType; x: Goal | Task }[] = [
-    ...data.goals.map(x => ({ kind: 'goal' as const, x })),
-    ...plannable(data).filter(({ t }) => !t.done).map(({ t, type }) => ({ kind: type, x: t })),
-  ];
-  for (const { kind, x } of items) {
+  for (const x of plannedGoals(data)) {
+    const kind = 'goal' as const;
     const { preferred } = prefsOf(data, x);
     if (!preferred.length) continue;
     const outside = data.blocks.filter(b => b.weekStart === ws && isOf(b, kind, x.id) && b.status === 'planned' && b.date >= now.date

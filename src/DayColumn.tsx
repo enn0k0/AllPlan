@@ -1,10 +1,9 @@
 import { useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
-import { absenceOn, activeEvents, blockTask, externalOn, titleOf, windowsOn } from './scheduler';
+import { absenceOn, activeEvents, externalOn, isFocusBlock, isFocusEvent, titleOf, windowsOn } from './scheduler';
 import { blockLocation } from './extras';
 import { eventTitle, itemPlace, placeById } from './places';
 import { reschedulable } from './blockMove';
-import { goalGroups } from './goalgroup';
-import type { MergeWhere } from './goalmerge';
+import { focusGoal, FOCUS_DEFAULTS, sessionsIn } from './focus';
 import { minToHm, Now, weekdayOf, WEEKDAYS } from './time';
 import { DayRange, isMultiDay, rangeSegment, segmentEdges } from './multiday';
 import { displayColor } from './theme';
@@ -17,7 +16,7 @@ export type Selection = { kind: 'block'; id: string } | { kind: 'event'; id: str
 
 export type Item = { key: string; start: number; end: number; lane: number; lanes: number } & (
   | { kind: 'event'; ev: FixedEvent }
-  | { kind: 'block'; b: Block; /** äußerer Zielblock mit Aufgaben-Teilen („Block im Block“, siehe goalgroup.ts) */ group?: Block[] }
+  | { kind: 'block'; b: Block }
   | { kind: 'external'; x: ExternalEvent }
 );
 
@@ -39,13 +38,6 @@ export interface Drag {
   end: number;
   /** Mehrtägiger Termin: letzter Tag (end gilt dort); Vorschau erscheint als Abschnitt je Tag */
   endDate?: string;
-  /** Ganzer äußerer Zielblock („Block im Block“): ids aller Teile */
-  group?: string[];
-  /**
-   * Über einem Block desselben Ziels: Zusammenlegen statt Verschieben (siehe goalmerge.ts). into = Teile des
-   * Ziel-Blocks; ok = möglich (Vorschau zeigt den neuen Block), sonst text = Grund.
-   */
-  merge?: { into: string[]; where: MergeWhere; ok: boolean; text: string };
   /** Geplanten Block länger gezogen: verlängern wie „+30“ (extend.ts) statt einfach die Zeit zu setzen */
   extend?: boolean;
   /** Vorschau in Teilen (Verlängern über einen Termin hinweg: Teil davor, Fortsetzung danach, nachrückende Teile) */
@@ -116,12 +108,15 @@ export const colorOf = (data: Data, b: Block) => {
 /** Farbe eines Apple-Termins (Kalenderfarbe; nur echte Hex-Farben gelangen in CSS). */
 export const externalColor = (_data: Data, x: ExternalEvent) => safeHex(x.color) ?? 'var(--event)';
 
+/** Farbe der Fokuszeit (Farbe des Fokus-Ziels bzw. Standard). */
+export const focusColor = (data: Data) => displayColor(data.settings, safeHex(focusGoal(data)?.color) ?? FOCUS_DEFAULTS.color);
+
 /** Endgültige Farbe eines Eintrags – die einzige Stelle, an der Einträge ihre Farbe bekommen. */
 export const itemColor = (data: Data, it: Item | { kind: 'event'; ev: FixedEvent } | { kind: 'block'; b: Block } | { kind: 'external'; x: ExternalEvent }) =>
   // Zugewiesener Apple-Kalender (Ziel/Aufgabe bzw. Termin) gibt die Farbe vor – wie in Apple Kalender
   it.kind === 'block' ? blockCalendarColor(data, it.b) ?? colorOf(data, it.b)
     : it.kind === 'external' ? externalColor(data, it.x)
-    : eventCalendarColor(data, it.ev) ?? 'var(--event)';
+    : eventCalendarColor(data, it.ev) ?? (isFocusEvent(it.ev) ? focusColor(data) : 'var(--event)');
 
 interface Props {
   data: Data;
@@ -157,16 +152,28 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
   const tap = useTap();
   const iconsOf = (it: Item) => <EntryIcon icons={entryIcons(it, { highlightApple, recurringExternal: recurring })} />;
   const dayBlocks = data.blocks.filter(b => b.date === d && b.weekStart === ws);
-  const groups = goalGroups(dayBlocks);
-  const inGroup = new Set(groups.flat().map(b => b.id));
   const items: Item[] = [
     ...activeEvents(data, d, { external: false }).map(ev => ({ key: ev.id, kind: 'event' as const, ev, start: ev.start, end: ev.end, lane: 0, lanes: 1 })),
     // Apple-Termine: immer sichtbar (auch an Abwesenheitstagen), ganztägige stehen im Tageskopf
     ...externalOn(data, d, false).map(x => ({ key: `ext:${x.id}`, kind: 'external' as const, x, start: x.start, end: Math.max(x.end, x.start + 15), lane: 0, lanes: 1 })),
-    ...dayBlocks.filter(b => !inGroup.has(b.id)).map(b => ({ key: b.id, kind: 'block' as const, b, start: b.start, end: b.end, lane: 0, lanes: 1 })),
-    // Zielblock mit Aufgaben: ein äußerer Block, die Teile darin (siehe unten)
-    ...groups.map(g => ({ key: `grp:${g[0].id}`, kind: 'block' as const, b: g[0], group: g, start: g[0].start, end: g[g.length - 1].end, lane: 0, lanes: 1 })),
+    ...dayBlocks.map(b => ({ key: b.id, kind: 'block' as const, b, start: b.start, end: b.end, lane: 0, lanes: 1 })),
   ];
+  /**
+   * Fokus-Einheiten in einer Fokuszeit (Fokusblock bzw. feste Fokuszeit): als innere Beschriftung nach ihrer Zeit
+   * („▶ Aufgabe“ läuft, „✓“ erledigt). Nicht vorab geplant – sie entstehen erst beim Arbeiten (siehe focus.ts).
+   */
+  const sessionLabels = (start: number, end: number) => sessionsIn(data, d, start, end).map(s => {
+    const run = s.end === undefined;
+    const se = Math.min(end, run ? (d === now.date ? Math.max(now.min, s.start + 5) : s.start + (s.plan ?? 15)) : s.end!);
+    const top = y(Math.max(s.start, start)) - y(start);
+    const h = Math.max(12, y(se) - y(Math.max(s.start, start)) - 1);
+    return (
+      <span key={s.id} className={'focus-session' + (run ? ' run' : '') + (s.done ? ' done' : '')} style={{ top, height: h }} data-session={s.id}
+        title={`${s.title} ${minToHm(s.start)}–${run ? 'jetzt' : minToHm(s.end!)}`}>
+        {run ? '▶ ' : s.done ? '✓ ' : ''}{s.title}
+      </span>
+    );
+  });
 
   // Zeitfenster an Orten: farbiger Hintergrundstreifen mit Namen (blockieren nichts, liegen unter den Einträgen)
   const wins = windowsOn(data, d);
@@ -211,8 +218,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         const short = it.end - it.start < 45;
         // Ort nur, wenn genug Platz ist (ab 60 min)
         const loc = (l?: string) => (l && it.end - it.start >= 60 ? <span className="loc">📍 {l}</span> : null);
-        const dragging = (drag?.key === it.key ? ' dragging' : '')
-          + (it.kind === 'block' && drag?.merge && (it.group ?? [it.b]).some(x => drag.merge!.into.includes(x.id)) ? ' merge-target' : '');
+        const dragging = drag?.key === it.key ? ' dragging' : '';
         const handle = (
           <i className="rs" aria-hidden onPointerDown={e => { e.stopPropagation(); onItemDown(e, it, d, 'resize'); }} />
         );
@@ -238,65 +244,28 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
           const multi = isMultiDay(full);
           const edge = segmentEdges(full, d);
           const span = multi ? rangeText({ date: full.date!, start: full.start, endDate: full.endDate, end: full.end }) : time;
+          const focus = isFocusEvent(it.ev);
           return (
-            <button key={it.key} className={'item event draggable' + (edge.first ? '' : ' cont-before') + (edge.last ? '' : ' cont-after') + dragging}
+            <button key={it.key} className={'item event draggable' + (focus ? ' focus-time' : '') + (edge.first ? '' : ' cont-before') + (edge.last ? '' : ' cont-after') + dragging}
               style={{ ...style, ['--c' as string]: itemColor(data, it) }} title={`${it.ev.title} ${span}`}
               onPointerDown={e => onItemDown(e, it, d, 'move')}
               {...tap(it.key, a => onItemClick({ kind: 'event', id: it.ev.id, date: d }, a))}>
-              <b>{iconsOf(it)}{!edge.first && '… '}{eventTitle(data, it.ev)}</b>{!short && <span>{span}</span>}{loc((x => x.place?.name ?? x.location)(itemPlace(data, it.ev)))}
+              <b>{iconsOf(it)}{!edge.first && '… '}{focus ? '◎ ' : ''}{eventTitle(data, it.ev)}</b>{!short && <span>{span}</span>}{loc((x => x.place?.name ?? x.location)(itemPlace(data, it.ev)))}
+              {focus && sessionLabels(it.start, it.end)}
               {edge.last && handle}
             </button>
           );
         }
         const b = it.b;
-        if (it.group) {
-          // „Block im Block“: äußerer Zielblock (Ziel, Farbe, ganze Dauer), innen die Aufgaben-Teile nach ihrer Zeit;
-          // freie Zielzeit bleibt leer. Am Ziel-Streifen links wird der ganze Block verschoben.
-          const g = it.group;
-          const goal = data.goals.find(x => x.id === b.source.id);
-          const all = g.every(x => reschedulable(x));
-          const done = g.every(x => x.status === 'done');
-          const tasks = g.map(x => blockTask(data, x)?.title).filter(Boolean);
-          return (
-            <div key={it.key} className={'item block goal-outer' + (done ? ' done' : '') + (g.some(x => x.locked) ? ' locked' : '') + dragging}
-              style={{ ...style, ['--c' as string]: itemColor(data, { kind: 'block', b: { ...b, projectTask: undefined } }) }}
-              data-goal-block={b.source.id} title={`🎯 ${goal?.title ?? ''} ${time}${tasks.length ? ` · ${tasks.join(', ')}` : ''}`}>
-              <button type="button" className={'goal-outer-label' + (all ? ' draggable' : '')} aria-label={`Ziel ${goal?.title ?? ''} ${time}`}
-                onPointerDown={all ? e => onItemDown(e, it, d, 'move') : undefined}
-                {...tap(it.key, a => onItemClick({ kind: 'block', id: (g.find(x => !x.projectTask) ?? g[0]).id }, a))}>
-                <span>{done ? '✓ ' : ''}{goal?.title}</span>
-              </button>
-              {g.map(x => {
-                const pt = blockTask(data, x);
-                const top = y(x.start) - y(it.start);
-                const h = Math.max(10, y(x.end) - y(x.start) - 1);
-                const part: Item = { key: x.id, kind: 'block', b: x, start: x.start, end: x.end, lane: 0, lanes: 1 };
-                const mv = reschedulable(x);
-                const t = `${minToHm(x.start)}–${minToHm(x.end)}`;
-                const label = pt ? pt.title : `${goal?.title ?? ''} (frei)`;
-                return (
-                  <button key={x.id} type="button" className={'inner ' + x.status + (pt ? '' : ' free') + (mv ? ' draggable' : '') + (drag?.key === x.id ? ' dragging' : '')}
-                    style={{ top, height: h }} data-block={x.id} title={`${label} ${t}`} aria-label={`${label} ${t}`}
-                    onPointerDown={mv ? e => { e.stopPropagation(); onItemDown(e, part, d, 'move'); } : undefined}
-                    {...tap(x.id, a => onItemClick({ kind: 'block', id: x.id }, a))}>
-                    {pt && <b>{x.status === 'done' ? '✓ ' : ''}{x.locked ? '📌 ' : ''}{pt.title}</b>}
-                    {pt && h >= 30 && <span>{t}</span>}
-                    {mv && <i className="rs" aria-hidden onPointerDown={e => { e.stopPropagation(); onItemDown(e, part, d, 'resize'); }} />}
-                  </button>
-                );
-              })}
-            </div>
-          );
-        }
         const movable = reschedulable(b);
-        // Zielblock, der an einer Projektaufgabe arbeitet: Titel der Aufgabe, Farbe des Ziels, kleines Ziel-Label
-        const goalOf = blockTask(data, b) ? data.goals.find(g => g.id === b.source.id) : undefined;
+        const focus = isFocusBlock(data, b);
         return (
-          <button key={it.key} data-block={b.id} className={`item block ${b.status}` + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)}${goalOf ? ` · 🎯 ${goalOf.title}` : ''} ${time}`}
+          <button key={it.key} data-block={b.id} className={`item block ${b.status}` + (focus ? ' focus-time' : '') + (movable ? ' draggable' : '') + dragging} title={`${titleOf(data, b)} ${time}`}
             style={{ ...style, ['--c' as string]: itemColor(data, it) }}
             onPointerDown={movable ? e => onItemDown(e, it, d, 'move') : undefined}
             {...tap(it.key, a => onItemClick({ kind: 'block', id: b.id }, a))}>
-            <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{goalOf && !short && <span className="goal-tag">🎯 {goalOf.title}</span>}{!short && <span>{time}</span>}{loc((x => x.place?.name ?? x.location)(blockLocation(data, b)))}
+            <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{focus ? '◎ ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc((x => x.place?.name ?? x.location)(blockLocation(data, b)))}
+            {focus && sessionLabels(b.start, b.end)}
             {movable && handle}
           </button>
         );
@@ -307,12 +276,9 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
         </div>
       ))}
       {dragSeg && drag && !drag.pieces && (
-        <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '') + (drag.merge ? ' merge' + (drag.merge.ok ? '' : ' merge-bad') : '') + (drag.key.startsWith('win:') ? ' window' : '') + (dragSeg.first ? '' : ' cont-before') + (dragSeg.last ? '' : ' cont-after')}
+        <div className={'item ghost' + (drag.kind === 'event' ? ' event' : '') + (drag.key.startsWith('win:') ? ' window' : '') + (dragSeg.first ? '' : ' cont-before') + (dragSeg.last ? '' : ' cont-after')}
           style={{ top: y(dragSeg.start), height: Math.max(16, y(dragSeg.end) - y(dragSeg.start) - 2), ['--c' as string]: drag.color }}>
-          {drag.merge
-            // Zusammenlegen: Vorschau des neuen Blocks bzw. Grund, warum es nicht geht
-            ? <><b>{drag.merge.ok ? `⇲ ${drag.merge.text}` : drag.merge.text}</b>{drag.merge.ok && <span className="ghost-time">{drag.title} · {rangeText(drag)}</span>}</>
-            : <><b>{drag.title}</b><span className="ghost-time">{rangeText(drag)}{drag.series ? ' · wöchentlich' : ''}</span></>}
+          <b>{drag.title}</b><span className="ghost-time">{rangeText(drag)}{drag.series ? ' · wöchentlich' : ''}</span>
         </div>
       )}
       {createSeg && creating && (

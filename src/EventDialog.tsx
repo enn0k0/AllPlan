@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { eventsOn } from './scheduler';
+import { eventsOn, isFocusEvent } from './scheduler';
+import { FocusRunner } from './FocusPanel';
+import { slotOf } from './focus';
 import { hasException, moveOccurrence, resetOccurrence, skipOccurrence } from './exceptions';
 import { fmtDay, minToHm, WEEKDAYS } from './time';
-import { Data, FixedEvent } from './types';
+import { Data, FixedEvent, FocusRef } from './types';
 import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons } from './entryIcon';
 import { itemColor } from './DayColumn';
@@ -22,6 +24,8 @@ interface Props {
   onClose: () => void;
   /** Zum Reiter „Termine“ wechseln */
   onEdit: () => void;
+  /** Feste Fokuszeit: Punkt in der Fokuszeit erledigt (siehe FocusRunner) */
+  onFocusDone?: (ref: FocusRef) => void;
 }
 
 /** „Jede Woche Mo, Mi“ */
@@ -31,7 +35,7 @@ export const repeatText = (ev: FixedEvent) => `Jede Woche ${[...(ev.weekdays ?? 
  * Inhalt des Popups beim Antippen eines Termins. Einmalige Termine: Datum und Uhrzeit direkt mit Drehrädern ändern;
  * wöchentliche Termine: nur dieses Vorkommen absagen oder verschieben (Drehräder), Serie unter „Termine“.
  */
-export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) {
+export function EventDialog({ data, ev, date, update, onClose, onEdit, onFocusDone }: Props) {
   const weekly = !ev.date;
   // Uhrzeit dieses Vorkommens (ggf. mit Override); einmalige Termine: der ganze (ggf. mehrtägige) Zeitraum
   const occ = weekly ? eventsOn(date, data.events).find(e => e.id === ev.id) ?? ev : ev;
@@ -73,6 +77,7 @@ export function EventDialog({ data, ev, date, update, onClose, onEdit }: Props) 
         {cal && <CalendarRow name={cal.name} color={safeHex(cal.color)} />}
         <ExtrasRows x={{ ...ev, location: itemPlace(data, ev).location }} />
       </Meta>
+      {isFocusEvent(ev) && !editing && <FocusRunner data={data} update={update} slot={slotOf(data, { eventId: ev.id, date })} onDone={onFocusDone} />}
       {editing && !weekly && (
         <RangeEditor value={range} onChange={setRange} allDay={allDay}>
           {!win && <AllDayToggle value={allDay} onChange={toggleAllDay} />}

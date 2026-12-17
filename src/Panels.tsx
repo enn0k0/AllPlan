@@ -16,7 +16,6 @@ import { cleanPrefs, eventTitle, isWindow, placeById, windowColor } from './plac
 import { PlacePrefsField, PlaceSelect } from './PlacesUI';
 import { isAllDay, setAllDay } from './allday';
 import { AllDayToggle } from './PopupParts';
-import { goalTasks } from './scheduler';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -62,6 +61,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
       preferredDays: g.preferredDays?.length ? g.preferredDays : undefined,
       carryOver: !daily && g.carryOver ? true : undefined,
       noConsecutive: g.noConsecutive || undefined,
+      inFocus: !daily && g.inFocus ? true : undefined,
     };
     update(d => ({ ...d, goals: upsert(d.goals, clean) }));
     setG(blank());
@@ -77,11 +77,11 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
   return (
     <div className="panel">
       <ul className="list">
-        {data.goals.map(x => (
+        {data.goals.filter(x => !x.focusTime).map(x => (
           <li key={x.id} onClick={() => setG(x)} className={x.id === g.id ? 'sel' : ''}>
             <i style={{ background: displayColor(data.settings, x.color) }} />
             <span>{x.title}</span>
-            <span className="muted">{x.kind === 'daily' ? `täglich ${x.sessionMinutes} min` : x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {WINDOW_LABEL[x.window]}{(n => (n ? ` · ${n} ${n === 1 ? 'Aufgabe' : 'Aufgaben'}` : ''))(goalTasks(data, x.id).length)}</span>
+            <span className="muted">{x.kind === 'daily' ? `täglich ${x.sessionMinutes} min` : x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {x.inFocus ? 'in der Fokuszeit' : WINDOW_LABEL[x.window]}{(n => (n ? ` · ${n} ${n === 1 ? 'Aufgabe' : 'Aufgaben'}` : ''))((data.projectTasks ?? []).filter(t => !t.done && t.goalId === x.id).length)}</span>
           </li>
         ))}
       </ul>
@@ -130,6 +130,15 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
         </Field>
         <AppleCalendarField calendars={appleCals} value={g.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
         <DetailsSection key={g.id} value={g} onChange={set} places={data.places ?? []} />
+        {/* Fokuszeit (bewusst eigener Abschnitt) */}
+        {!daily && (
+          <fieldset className="focus-opt">
+            <legend>Fokuszeit</legend>
+            {check('Aufgaben in der Fokuszeit erledigen', g.inFocus, inFocus => set({ inFocus }))}
+            <p className="muted small">An (z. B. Thesis): keine eigenen Blöcke – das Ziel und seine Aufgaben stehen in der Fokus-Liste, die Zeit in
+              der Fokuszeit zählt für das Wochenziel. Aus (z. B. Sport, Lesen): eigene Blöcke im Kalender.</p>
+          </fieldset>
+        )}
         <div className="row">
           <button className="primary" type="submit">{editing ? 'Speichern' : 'Hinzufügen'}</button>
           {editing && <>
@@ -278,9 +287,6 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
       ...cleanPrefs(cleanExtras(t)),
       title: t.title.trim(),
       deadline: t.deadline || undefined,
-      chunkMinutes: t.chunkMinutes && t.chunkMinutes !== 120 ? Math.max(15, Math.round(t.chunkMinutes)) : undefined,
-      spread: t.spread === false ? false : undefined,
-      window: t.window && t.window !== 'any' ? t.window : undefined,
     };
     update(d => ({ ...d, tasks: upsert(d.tasks, clean) }));
     setT(blank());
@@ -296,7 +302,7 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
             <input type="checkbox" checked={x.done} onClick={e => e.stopPropagation()}
               onChange={() => update(d => ({ ...d, tasks: d.tasks.map(y => (y.id === x.id ? { ...y, done: !y.done } : y)) }))} />
             <span>{x.priority === 1 ? '❗ ' : ''}{x.title}</span>
-            <span className="muted">{fmtDuration(x.minutes)}{x.deadline ? ` · bis ${fmtDay(x.deadline)}` : ''}{x.window && x.window !== 'any' ? ` · ${WINDOW_LABEL[x.window]}` : ''}</span>
+            <span className="muted">{fmtDuration(x.minutes)}{x.deadline ? ` · bis ${fmtDay(x.deadline)}` : ''}</span>
           </li>
         ))}
       </ul>
@@ -314,16 +320,9 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
               <option value={1}>hoch</option><option value={2}>normal</option><option value={3}>niedrig</option>
             </select>
           </Field>
-          <Field label="Blocklänge (min)"><input type="number" min={15} step={15} value={t.chunkMinutes ?? 120} onChange={e => set({ chunkMinutes: Number(e.target.value) || undefined })} /></Field>
-          <Field label="Tageszeit">
-            <select value={t.window ?? 'any'} onChange={e => set({ window: e.target.value as TimeWindow })}>
-              {Object.entries(WINDOW_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </Field>
         </div>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-          <input type="checkbox" checked={t.spread !== false} onChange={e => set({ spread: e.target.checked })} />Verteilen über mehrere Tage
-        </label>
+        <p className="muted small">Aufgaben werden nicht fest eingeplant: Sie stehen in der Fokus-Liste und werden in der Fokuszeit erledigt
+          (Frist und Dauer bestimmen, wann sie drankommen).</p>
         <PlacePrefsField places={data.places ?? []} value={t} onChange={set} />
         <AppleCalendarField calendars={appleCals} value={t.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
         <DetailsSection key={t.id} value={t} onChange={set} places={data.places ?? []} suggest={idx} />

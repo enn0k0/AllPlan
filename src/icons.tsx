@@ -56,3 +56,12 @@ export const ProjectsIcon = () => (
     <path d="M5.6 7.5h1.6M11.2 7.5h1.6M16.8 7.5h1.6M5.6 10.5h1.6M11.2 10.5h1.6" />
   </Svg>
 );
+
+/** Fokuszeit: Zielscheibe */
+export const FocusIcon = () => (
+  <Svg>
+    <circle cx="12" cy="12" r="8.5" />
+    <circle cx="12" cy="12" r="4.5" />
+    <circle cx="12" cy="12" r="1" />
+  </Svg>
+);

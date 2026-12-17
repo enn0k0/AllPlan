@@ -205,17 +205,6 @@ describe('Blöcke bearbeiten: Rest des Ziels wird neu verteilt', () => {
     expect(total(planned(d2.blocks, 'g'))).toBe(360);
     expect(planned(d2.blocks, 'g').every(b => b.date >= DI)).toBe(true);
   });
-
-  it('dringende Aufgabe hat Vorrang vor stabilen Blöcken (sonst Neuplanung von Grund auf)', () => {
-    // Nur Montag erlaubt und fast voll mit dem Ziel; neue Aufgabe mit Deadline heute muss trotzdem hinein
-    const st = { ...emptyData().settings, dayStart: h(8), dayEnd: h(12), buffer: 0 };
-    const d0 = run(data({ settings: st, goals: [goal({ target: 3, days: [0], sessionMinutes: 60 })] }), at(MO));
-    expect(total(planned(d0.blocks, 'g'))).toBe(180);
-    const task: Task = { id: 't', title: 'Abgabe', minutes: 60, deadline: MO, priority: 1, done: false };
-    const d1 = run({ ...d0, tasks: [task] }, at(MO));
-    expect(total(planned(d1.blocks, 't'))).toBe(60);
-    noOverlap(d1);
-  });
 });
 
 describe('Überschneidungen: ungefixte Blöcke weichen automatisch aus', () => {
@@ -304,20 +293,6 @@ describe('Überschneidungen: ungefixte Blöcke weichen automatisch aus', () => {
     const unchanged = (id: string) => pos(planned(d0.blocks, id).filter(b => b.id !== sp.id)).filter(p => pos(planned(d1.blocks, id)).includes(p));
     expect(unchanged('lesen')).toEqual(pos(planned(d0.blocks, 'lesen')));
     expect(unchanged('sport')).toHaveLength(2);
-  });
-
-  it('Aufgaben: nur der überdeckte Teil weicht aus; erledigte Aufgabe verliert ihre geplanten Blöcke', () => {
-    const task: Task = { id: 't', title: 'Bericht', minutes: 240, priority: 2, done: false };
-    const N0 = at(MO, h(6)); // vor Tagesbeginn: noch nichts begonnen
-    const d0 = run(data({ tasks: [task] }), N0);
-    const [a, b] = planned(d0.blocks, 't');
-    expect(total([a, b])).toBe(240);
-    const d1 = run({ ...d0, events: [{ id: 'e', title: 'Arzt', date: b.date, start: b.start, end: b.start + 60 }] }, N0);
-    expect(total(planned(d1.blocks, 't'))).toBe(240);
-    expect(d1.blocks.find(x => x.id === a.id)).toMatchObject({ date: a.date, start: a.start, end: a.end });
-    noOverlap(d1);
-    const d2 = run({ ...d1, tasks: [{ ...task, done: true }] }, N0);
-    expect(planned(d2.blocks, 't')).toHaveLength(0);
   });
 
   it('zwei Geräte haben unabhängig geplant: nach dem Zusammenführen derselbe Plan wie auf dem ersten Gerät', () => {

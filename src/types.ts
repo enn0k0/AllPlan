@@ -47,9 +47,11 @@ export interface FixedEvent extends CalendarExtras, AppleTarget {
   id: ID;
   /**
    * 'window' = „Zeitfenster an einem Ort“ (placeId Pflicht): blockiert nichts, der Planer füllt es bevorzugt mit
-   * Zielen/Aufgaben, die diesen Ort bevorzugen (siehe planWeek). Fehlt = normaler fester Termin.
+   * Zielen, die diesen Ort bevorzugen (siehe planWeek).
+   * 'focus' = feste Fokuszeit (siehe focus.ts): belegt die Zeit wie ein Termin, optional an einem Ort (placeId);
+   * darin wird die Fokus-Liste abgearbeitet. Zählt für die Fokuszeit der Woche. Fehlt = normaler fester Termin.
    */
-  kind?: 'window';
+  kind?: 'window' | 'focus';
   /** Bei Zeitfenstern ohne Bedeutung (angezeigt wird der Name des Orts). */
   title: string;
   start: number;
@@ -126,8 +128,23 @@ export interface Goal extends CalendarExtras, AppleTarget, PlacePrefs {
   maxPerDay?: number;
   /** Fehlbetrag der Vorwoche auf diese Woche übertragen. */
   carryOver?: boolean;
+  /**
+   * Die gemeinsame Fokuszeit (höchstens ein Ziel, siehe focus.ts): ein Stunden-Ziel („X h Fokuszeit pro Woche“),
+   * dessen Blöcke der Planer wie bei jedem Stunden-Ziel in freie Zeit legt. Feste Fokuszeiten (FixedEvent mit
+   * kind 'focus') zählen mit. In Fokusblöcken wird die Fokus-Liste abgearbeitet (keine feste Aufgabe am Block).
+   */
+  focusTime?: boolean;
+  /**
+   * „Aufgaben in der Fokuszeit erledigen“: Das Ziel bekommt keine eigenen Blöcke; seine Aufgaben (Projektaufgaben
+   * mit goalId) bzw. das Ziel selbst stehen in der Fokus-Liste, die Zeit in der Fokuszeit zählt für das Wochenziel.
+   */
+  inFocus?: boolean;
 }
 
+/**
+ * Eigene Aufgabe (Verwalten → Aufgaben). Wird nicht mehr fest eingeplant, sondern steht in der Fokus-Liste
+ * (siehe focus.ts). `minutes` = Schätzung.
+ */
 export interface Task extends CalendarExtras, AppleTarget, PlacePrefs {
   id: ID;
   title: string;
@@ -135,19 +152,14 @@ export interface Task extends CalendarExtras, AppleTarget, PlacePrefs {
   deadline?: string;
   priority: 1 | 2 | 3;
   done: boolean;
-  /** Länge eines Blocks in Minuten (Standard 120); kleinere Aufgaben bleiben ein Block. */
-  chunkMinutes?: number;
-  /** Blöcke auf verschiedene Tage bis zur Deadline verteilen (Standard: true; false = so früh wie möglich am Stück). */
-  spread?: boolean;
-  /** Weiche Vorliebe für die Tageszeit (erst im Fenster, dann außerhalb). */
-  window?: TimeWindow;
 }
 
 /**
- * Spiegel einer einplanbaren Projektaufgabe im Planer-Dokument (`data.projectTasks`). Projekte selbst liegen auf
- * dem Server als eigene Zeilen (siehe src/projects/); der Spiegel wird daraus abgeleitet (src/projects/adapter.ts),
- * damit Planer, Sync und der Server (Titel in Apple Kalender) ohne Zugriff auf die Projekte auskommen.
- * `id` = ID der Projektaufgabe, `minutes` = Schätzung, `deadline` = Fälligkeit; `done` = nicht (mehr) einplanen.
+ * Spiegel einer offenen Projektaufgabe im Planer-Dokument (`data.projectTasks`). Projekte selbst liegen auf dem
+ * Server als eigene Zeilen (siehe src/projects/); der Spiegel wird daraus abgeleitet (src/projects/adapter.ts), damit
+ * Fokus-Liste, Assistent und der Server (MCP, Apple-Notizen) ohne Zugriff auf die Projekte auskommen.
+ * `id` = ID der Projektaufgabe, `minutes` = Schätzung (0 = ohne), `deadline` = Fälligkeit; `done` = erledigt bzw. nicht
+ * (mehr) in der Fokuszeit (bleibt im Spiegel, solange Blöcke oder Fokus-Einheiten darauf verweisen).
  */
 export interface ProjectTask extends Task {
   projectId: ID;
@@ -156,14 +168,52 @@ export interface ProjectTask extends Task {
   /** Farbe des Projekts „#RRGGBB“ (fehlt = Aufgabenfarbe). */
   color?: string;
   /**
-   * Wochenziel, dem die Aufgabe zugeordnet ist (bereits aufgelöst: Aufgabe → Hauptaufgabe → Standard-Ziel des
-   * Projekts). Verknüpfte Aufgaben verbrauchen die Zeit des Ziels (siehe fillGoalBlocks in scheduler.ts) statt
-   * eigene Blöcke zu bekommen. Unbekannte Ziel-IDs werden ignoriert (Aufgabe wird wie bisher eingeplant).
-   * `minutes: 0` heißt bei verknüpften Aufgaben „ohne Schätzung“: sie nehmen Zielzeit, bis sie erledigt sind.
+   * Wochenziel, für das die Zeit an der Aufgabe zählt (aufgelöst: Aufgabe → Hauptaufgabe → Ziel des Projekts).
+   * Ist das Ziel „in der Fokuszeit“ (Goal.inFocus), gehört die Aufgabe zu diesem Ziel in der Fokus-Liste.
    */
   goalId?: ID;
-  /** Reihenfolge im Projekt (`sort` der Aufgabe), letzter Vergleich bei der Reihenfolge im Ziel. */
+  /** Reihenfolge im Projekt (`sort` der Aufgabe). */
   order?: number;
+  /** Wochenzeit des Projekts in Minuten (Anteil für die Ausgewogenheit der Fokus-Liste); fehlt = keine. */
+  weekly?: number;
+}
+
+/** Worauf sich eine Fokus-Einheit bezieht: Projektaufgabe, eigene Aufgabe oder ein Ziel „in der Fokuszeit“. */
+export interface FocusRef { type: 'project' | 'task' | 'goal'; id: ID }
+
+/**
+ * Eine Arbeitseinheit in der Fokuszeit („Jetzt: X, 45 min“). Nicht vorab geplant: entsteht beim Start und wird beim
+ * Stoppen/Erledigen bzw. nach Ablauf der gewählten Dauer abgeschlossen. Die Zeit zählt für die Aufgabe, ihr Projekt
+ * und ihr Ziel (siehe focus.ts).
+ */
+export interface FocusSession {
+  id: ID;
+  /** Tag ('YYYY-MM-DD') und Beginn (Minuten ab Mitternacht) */
+  date: string;
+  start: number;
+  /** Ende; fehlt = läuft gerade */
+  end?: number;
+  /** Gewählte Dauer in Minuten („Wie lange?“); die Einheit endet spätestens dann. */
+  plan?: number;
+  ref: FocusRef;
+  /** Titel zum Zeitpunkt des Starts (Anzeige, Apple-Notizen; auch wenn die Aufgabe später gelöscht wird) */
+  title: string;
+  /** Am Ende als erledigt markiert */
+  done?: boolean;
+  /** Fokusblock bzw. feste Fokuszeit, in der die Einheit begann */
+  blockId?: ID;
+  eventId?: ID;
+  /** Projekt und Ziel, für die die Zeit zählt (Momentaufnahme beim Start) */
+  projectId?: ID;
+  goalId?: ID;
+}
+
+/** Einstellungen der Fokus-Liste (synchronisiert). */
+export interface FocusSettings {
+  /** Eigene Reihenfolge (Schlüssel „project:<id>“, „task:<id>“, „goal:<id>“); leer/fehlt = Vorschlag. */
+  order?: string[];
+  /** Projekte, deren Aufgaben nicht in die Fokuszeit kommen. */
+  excludedProjects?: ID[];
 }
 
 export type BlockStatus = 'planned' | 'done' | 'skipped' | 'missed';
@@ -175,19 +225,22 @@ export interface Block extends CalendarExtras {
   date: string;
   start: number;
   end: number;
-  /** 'project' = Projektaufgabe aus `data.projectTasks`. */
+  /**
+   * Seit v4 plant der Planer nur noch Ziele (inkl. Fokuszeit). 'task'/'project' gibt es nur noch an alten (erledigten
+   * bzw. fixierten) Blöcken: eigene Aufgabe bzw. Projektaufgabe aus `data.projectTasks`.
+   */
   source: { type: 'goal' | 'task' | 'project'; id: ID };
   /**
-   * Nur Zielblöcke: Projektaufgabe (`data.projectTasks[].id`), an der in diesem Block gearbeitet wird. Der Block
-   * zählt weiter für das Ziel (source) und zusätzlich für die Aufgabe; Titel im Kalender und in Apple = Aufgabe.
+   * Veraltet (bis v3, „Block im Block“): Projektaufgabe, an der in einem Zielblock gearbeitet wurde. Bleibt an
+   * erledigten Blöcken für den Fortschritt der Aufgabe; neue Blöcke tragen es nicht mehr.
    */
   projectTask?: ID;
   status: BlockStatus;
   locked?: boolean;
   /**
-   * Nur Zielblöcke (Stunden-Ziele mit Aufgaben): so viele Minuten dieses Blocks kamen per Verlängern („+30“, Ende
-   * ziehen, siehe extend.ts) hinzu und zählen zusätzlich zum Wochenziel – der Planer kürzt dafür keine anderen
-   * Blöcke des Ziels; die Aufgaben dahinter rutschen nach hinten.
+   * Nur Fokusblöcke: so viele Minuten dieses Blocks sind zusätzliche Fokuszeit (Verlängern per „+30“/Ende ziehen,
+   * siehe extend.ts, bzw. „Fokuszeit hinzufügen“ im Assistenten) und zählen zusätzlich zum Wochenziel – der Planer
+   * kürzt dafür keine anderen Fokusblöcke.
    */
   extra?: number;
   /**
@@ -310,15 +363,19 @@ export interface WeekSummary {
 
 export interface Data {
   /** Formatversion, siehe CURRENT_VERSION und migrate() in store.ts. */
-  version: 3;
+  version: 4;
   events: FixedEvent[];
   /** Orte (v3), siehe places.ts. */
   places: Place[];
   goals: Goal[];
   tasks: Task[];
   blocks: Block[];
-  /** Einplanbare Projektaufgaben (abgeleitet, siehe ProjectTask). Fehlt = keine. */
+  /** Offene Projektaufgaben (abgeleitet, siehe ProjectTask). Fehlt = keine. */
   projectTasks?: ProjectTask[];
+  /** Arbeitseinheiten in der Fokuszeit (v4), siehe focus.ts. */
+  focusSessions?: FocusSession[];
+  /** Reihenfolge und Ausschlüsse der Fokus-Liste (v4). */
+  focus?: FocusSettings;
   absences: Absence[];
   settings: Settings;
   /** Archivierte Wochen (älter als 8 Wochen), aufsteigend nach weekStart. */

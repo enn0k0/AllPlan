@@ -1,39 +1,37 @@
 /**
- * Projektmanager → Planer: einplanbare Projektaufgaben werden als „virtuelle Aufgaben“ (ProjectTask) im
- * Planer-Dokument gespiegelt (`data.projectTasks`). Der Planer behandelt sie wie Aufgaben (Restzeit = Schätzung −
- * erledigte bzw. behaltene Blöcke, Deadline = Fälligkeit, Orte, Blocklänge), Blöcke verweisen mit
- * `source: { type: 'project', id: <Aufgaben-ID> }` darauf. Der Server liest nur das Planer-Dokument und bildet
- * daraus den Titel „Projekt: Aufgabe“ für Apple Kalender.
+ * Projektmanager → Planer: offene Projektaufgaben werden als ProjectTask im Planer-Dokument gespiegelt
+ * (`data.projectTasks`). Sie stehen in der Fokus-Liste (siehe focus.ts) und werden in der gemeinsamen Fokuszeit
+ * erledigt – feste Kalenderblöcke für Projektaufgaben gibt es seit v4 nicht mehr. Der Server liest nur das
+ * Planer-Dokument (Titel „Projekt: Aufgabe“ für Notizen am Fokusblock und alte Blöcke).
  *
- * Einplanbar: Schätzung > 0, nicht erledigt (nicht in der done-Spalte), nicht „nicht einplanen“, Projekt nicht
- * archiviert und – bei Hauptaufgaben mit geschätzten Unteraufgaben – nicht die Hauptaufgabe selbst (dann werden die
- * Unteraufgaben eingeplant, die Hauptaufgabe zeigt die Summe).
- * Aufgaben, die nicht (mehr) einplanbar sind, bleiben mit `done: true` im Spiegel, solange Blöcke auf sie verweisen
- * (sonst verlöre der Kalender erledigte Blöcke und ihren Titel).
+ * In der Fokuszeit: nicht erledigt (nicht in der done-Spalte), nicht „nicht in Fokuszeit“ (`noSchedule`), Projekt
+ * nicht archiviert und – bei Hauptaufgaben mit offenen Unteraufgaben – nicht die Hauptaufgabe selbst (dann stehen die
+ * Unteraufgaben in der Liste). Eine Schätzung ist nicht nötig (sie hilft beim Vorschlag der Dauer und bei Fristen).
+ * Aufgaben, die nicht (mehr) in der Fokuszeit sind, bleiben mit `done: true` im Spiegel, solange alte Blöcke oder
+ * Fokus-Einheiten auf sie verweisen (sonst verlören Kalender und Verlauf ihren Titel).
  *
- * Ziele: Eine Aufgabe kann einem Wochenziel des Planers zugeordnet sein (`goalId` der Aufgabe; null = wie die
- * Hauptaufgabe bzw. das Standard-Ziel des Projekts `project.goalId`; '' = ausdrücklich kein Ziel). Der Spiegel trägt
- * das aufgelöste Ziel (`goalId`); solche Aufgaben verbrauchen die Zeit des Ziels (siehe fillGoals in scheduler.ts)
- * und sind auch ohne Schätzung einplanbar (`minutes: 0`: sie nehmen Zielzeit, bis sie erledigt sind).
+ * Ziele: `goalId` (eigenes, sonst das der Hauptaufgabe bzw. das Standard-Ziel des Projekts; '' = ausdrücklich keins)
+ * sagt nur noch, für welches Wochenziel die Zeit zählt. `weekly` = Wochenstunden des Projekts (Ausgleich in der
+ * Fokus-Liste).
  */
-import type { Block, Data, ProjectTask, Task } from '../types';
+import type { Block, Data, FocusSession, ProjectTask, Task } from '../types';
 import { isDone, Item, Project } from './model';
+import { addDays } from '../time';
 
 /** Item-Priorität (0–3, 3 = hoch) → Aufgaben-Priorität (1 = hoch … 3 = niedrig). */
 export const taskPriority = (p: number): Task['priority'] => (p >= 3 ? 1 : p === 2 ? 2 : 3);
 
-/** Standard-Blocklänge für Projektaufgaben (wie Aufgaben). */
-export const PROJECT_CHUNK = 120;
-
 const hex = (c: string | null | undefined) => (c && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : undefined);
 
-/** Hat diese Hauptaufgabe Unteraufgaben mit Schätzung? Dann wird sie selbst nicht eingeplant. */
+/** Hat diese Hauptaufgabe Unteraufgaben mit Schätzung? Dann zeigt sie deren Summe als Schätzung. */
 export function plannedViaSubtasks(it: Item, items: Item[]): boolean {
   return !it.parentId && items.some(s => s.parentId === it.id && (s.estimate ?? 0) > 0);
 }
 
-export function schedulable(it: Item, p: Project | undefined, items: Item[]): boolean {
-  return !!p && !p.archived && !it.noSchedule && (it.estimate ?? 0) > 0 && !isDone(p, it) && !plannedViaSubtasks(it, items);
+/** Steht die Aufgabe in der Fokus-Liste? (siehe Kopfkommentar) */
+export function inFocus(it: Item, p: Project | undefined, items: Item[]): boolean {
+  if (!p || p.archived || it.noSchedule || isDone(p, it)) return false;
+  return it.parentId ? true : !items.some(s => s.parentId === it.id && !isDone(p, s) && !s.noSchedule);
 }
 
 /**
@@ -45,19 +43,6 @@ export function effectiveGoal(it: Item, items: Item[], p: Project | undefined): 
   const parent = it.parentId ? items.find(x => x.id === it.parentId) : undefined;
   if (parent && parent.goalId != null) return parent.goalId || null;
   return p?.goalId || null;
-}
-
-/**
- * Verbraucht die Aufgabe Zeit ihres Ziels? Wie schedulable, aber auch ohne Schätzung – außer sie wird schon anders
- * vertreten: Hauptaufgabe ohne Schätzung mit offenen Unteraufgaben (dann diese) bzw. Unteraufgabe ohne Schätzung,
- * deren Hauptaufgabe eine Schätzung hat (dann die Hauptaufgabe). `goalIds`: bekannte Ziele (fehlt = alle).
- */
-export function goalSchedulable(it: Item, p: Project | undefined, items: Item[], goalIds?: Set<string>): boolean {
-  const g = effectiveGoal(it, items, p);
-  if (!g || (goalIds && !goalIds.has(g)) || !p || p.archived || it.noSchedule || isDone(p, it) || plannedViaSubtasks(it, items)) return false;
-  if ((it.estimate ?? 0) > 0) return true;
-  if (!it.parentId) return !items.some(s => s.parentId === it.id && !isDone(p, s));
-  return !((items.find(x => x.id === it.parentId)?.estimate ?? 0) > 0);
 }
 
 export function toProjectTask(it: Item, p: Project, done: boolean, goalId?: string | null): ProjectTask {
@@ -77,22 +62,25 @@ export function toProjectTask(it: Item, p: Project, done: boolean, goalId?: stri
   if (it.places?.excluded?.length) t.excludedPlaces = [...it.places.excluded];
   if (goalId) t.goalId = goalId;
   if (it.sort) t.order = it.sort;
+  if (p.weeklyMinutes && p.weeklyMinutes > 0) t.weekly = p.weeklyMinutes;
   return t;
 }
 
 /**
- * Neuer Spiegel aus Projekten/Aufgaben und den Blöcken des Planers: einplanbare Aufgaben plus nicht einplanbare,
- * auf die noch Blöcke verweisen (done: true). Gelöschte Aufgaben fallen weg (ihre Blöcke verwirft der Planer).
+ * Neuer Spiegel aus Projekten/Aufgaben, den Blöcken und Fokus-Einheiten des Planers: Aufgaben in der Fokuszeit plus
+ * andere, auf die noch Blöcke oder Einheiten verweisen (done: true). Gelöschte Aufgaben fallen weg.
  */
-export function buildMirror(projects: Project[], items: Item[], blocks: Block[], goalIds?: Set<string>): ProjectTask[] {
+export function buildMirror(projects: Project[], items: Item[], blocks: Block[], goalIds?: Set<string>, sessions: FocusSession[] = []): ProjectTask[] {
   const P = new Map(projects.map(p => [p.id, p]));
-  const referenced = new Set(blocks.flatMap(b => (b.source.type === 'project' ? [b.source.id] : b.projectTask ? [b.projectTask] : [])));
+  const referenced = new Set([
+    ...blocks.flatMap(b => (b.source.type === 'project' ? [b.source.id] : b.projectTask ? [b.projectTask] : [])),
+    ...sessions.flatMap(s => (s.ref.type === 'project' ? [s.ref.id] : [])),
+  ]);
   const out: ProjectTask[] = [];
   for (const it of items) {
     const p = P.get(it.projectId);
     if (!p) continue;
-    const viaGoal = goalSchedulable(it, p, items, goalIds);
-    const ok = viaGoal || schedulable(it, p, items);
+    const ok = inFocus(it, p, items);
     const g = effectiveGoal(it, items, p);
     if (ok || referenced.has(it.id)) out.push(toProjectTask(it, p, !ok, g && (!goalIds || goalIds.has(g)) ? g : null));
   }
@@ -106,7 +94,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * Projektstand vollständig ist (`ready`), sonst würden Blöcke noch unbekannter Aufgaben verworfen.
  */
 export function syncMirror(d: Data, projects: Project[], items: Item[]): Data {
-  const next = buildMirror(projects, items, d.blocks, new Set(d.goals.map(g => g.id)));
+  const next = buildMirror(projects, items, d.blocks, new Set(d.goals.map(g => g.id)), d.focusSessions);
   const cur = [...(d.projectTasks ?? [])].sort((a, b) => a.id.localeCompare(b.id));
   if (same(cur, next)) return d;
   return { ...d, projectTasks: next };
@@ -117,11 +105,11 @@ export function syncMirror(d: Data, projects: Project[], items: Item[]): Data {
 export interface ItemProgress {
   /** Schätzung (bei Hauptaufgaben mit geschätzten Unteraufgaben: deren Summe) */
   estimate: number;
-  /** erledigte Blockminuten (inkl. archivierter Wochen) */
+  /** geleistete Minuten: Fokus-Einheiten, alte erledigte Blöcke, archivierte Wochen */
   done: number;
-  /** geplante (zukünftige/laufende) Blockminuten */
+  /** geplante Minuten (nur noch alte, fest geplante Blöcke; normalerweise 0) */
   planned: number;
-  /** noch nicht eingeplante Restzeit */
+  /** Restzeit (Schätzung − geleistet) */
   unplanned: number;
   /** Schätzung erledigt (done ≥ estimate > 0) */
   complete: boolean;
@@ -129,9 +117,9 @@ export interface ItemProgress {
 
 /**
  * Fortschritt einer Aufgabe. Erledigte Minuten aus archivierten Wochen zählen über `history[].tasks[id]` mit.
- * Hauptaufgaben summieren ihre Unteraufgaben (Schätzung und Blöcke) zusätzlich zu eigenen Blöcken.
+ * Hauptaufgaben summieren ihre Unteraufgaben zusätzlich zu eigener Zeit.
  */
-export function itemProgress(it: Item, items: Item[], d: Pick<Data, 'blocks' | 'history'>): ItemProgress {
+export function itemProgress(it: Item, items: Item[], d: Pick<Data, 'blocks' | 'history'> & Partial<Pick<Data, 'focusSessions'>>): ItemProgress {
   const own = (x: Item) => {
     let done = 0, planned = 0;
     for (const b of d.blocks) {
@@ -140,6 +128,7 @@ export function itemProgress(it: Item, items: Item[], d: Pick<Data, 'blocks' | '
       else if (b.status === 'planned') planned += b.end - b.start;
     }
     for (const w of d.history ?? []) done += w.tasks?.[x.id] ?? 0;
+    for (const f of d.focusSessions ?? []) if (f.ref.type === 'project' && f.ref.id === x.id && f.end != null) done += Math.max(0, f.end - f.start);
     return { done, planned };
   };
   const subs = it.parentId ? [] : items.filter(s => s.parentId === it.id);
@@ -156,9 +145,12 @@ export function itemProgress(it: Item, items: Item[], d: Pick<Data, 'blocks' | '
 /** Summe der Schätzungen der Unteraufgaben (für die Anzeige an der Hauptaufgabe). */
 export const subtaskEstimate = (it: Item, items: Item[]) => items.filter(s => s.parentId === it.id).reduce((s, x) => s + (x.estimate ?? 0), 0);
 
-/** Erledigte Projekt-Minuten in einer Woche (für das Wochenziel eines Projekts). */
-export function projectWeekMinutes(d: Pick<Data, 'blocks'>, ws: string, itemIds: Set<string>): { done: number; planned: number } {
+/** Erledigte Projekt-Minuten in einer Woche (für die Wochenstunden eines Projekts): Fokus-Einheiten und alte Blöcke. */
+export function projectWeekMinutes(d: Pick<Data, 'blocks'> & Partial<Pick<Data, 'focusSessions'>>, ws: string, itemIds: Set<string>): { done: number; planned: number } {
   let done = 0, planned = 0;
+  const end = addDays(ws, 6);
+  for (const f of d.focusSessions ?? [])
+    if (f.ref.type === 'project' && itemIds.has(f.ref.id) && f.date >= ws && f.date <= end && f.end != null) done += Math.max(0, f.end - f.start);
   for (const b of d.blocks) {
     const id = b.source.type === 'project' ? b.source.id : b.source.type === 'goal' ? b.projectTask : undefined;
     if (b.weekStart !== ws || !id || !itemIds.has(id)) continue;

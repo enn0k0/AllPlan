@@ -8,7 +8,7 @@ import type { Data } from '../types';
 import { addDays, fmtDay, fmtDuration, minToHm, nowInfo, weekStartOf } from '../time';
 import { displayColor, paletteOf } from '../theme';
 import { Sheet } from '../Sheet';
-import { effectiveGoal, goalSchedulable, itemProgress, projectWeekMinutes, subtaskEstimate } from './adapter';
+import { effectiveGoal, itemProgress, projectWeekMinutes, subtaskEstimate } from './adapter';
 import { CommitInput, Field, ItemDetail, ProgressLine } from './ItemDetail';
 import {
   allTags, bySort, Column, defaultColumn, doneColumn, filterItems, GroupKey, groupItems, isDone, Item, ItemFilter, moveColumn, moveTo,
@@ -92,7 +92,7 @@ function weekInfo(p: Project, items: Item[], data: Data, today: string) {
 function WeekBar({ w, color }: { w: { done: number; planned: number; target: number }; color: string }) {
   const pct = (m: number) => `${Math.min(100, (m / w.target) * 100)}%`;
   return (
-    <div className="pj-week" title="Wochenziel des Projekts (erledigte und geplante Zeit dieser Woche)">
+    <div className="pj-week" title="Wochenstunden des Projekts (in der Fokuszeit erledigte Zeit dieser Woche)">
       <span className="muted small">Woche: {fmtDuration(w.done)} / {fmtDuration(w.target)}{w.planned ? ` · ${fmtDuration(w.planned)} geplant` : ''}</span>
       <div className="bar"><div style={{ width: pct(w.done), background: color }} /><div style={{ width: pct(w.planned), background: color, opacity: 0.35 }} /></div>
     </div>
@@ -120,8 +120,8 @@ function ProjectList({ store, snap, data, onOpen }: { store: ProjectStore; snap:
       </form>
       {!list.length && !archived && (
         <div className="card">
-          <p><b>Projekte</b> sammeln Aufgaben wie in Trello oder Notion (Board, Liste, Galerie). Aufgaben mit <i>Dauer</i> plant
-            der Assistent automatisch in deinen Kalender – bis zur Fälligkeit, in Blöcken wie Aufgaben.</p>
+          <p><b>Projekte</b> sammeln Aufgaben wie in Trello oder Notion (Board, Liste, Galerie). Offene Aufgaben stehen
+            automatisch in der <i>Fokus-Liste</i> und werden in deiner Fokuszeit erledigt – dringende Fristen zuerst.</p>
         </div>
       )}
       <ul className="list pj-projects">
@@ -178,13 +178,12 @@ function ProjectSettings({ store, project, items, data, onDeleted }: { store: Pr
       <Field label="Standard-Ziel">
         <select value={project.goalId ?? ''} onChange={e => set({ goalId: e.target.value || null })} aria-label="Standard-Ziel">
           <option value="">kein Ziel</option>
-          {data.goals.map(g => <option key={g.id} value={g.id}>🎯 {g.title}</option>)}
+          {data.goals.filter(g => !g.focusTime).map(g => <option key={g.id} value={g.id}>🎯 {g.title}</option>)}
           {project.goalId && !data.goals.some(g => g.id === project.goalId) && <option value={project.goalId}>(unbekanntes Ziel)</option>}
         </select>
       </Field>
-      <p className="muted small">Standard-Ziel: Aufgaben ohne eigenes Ziel nutzen die Zeit dieses Wochenziels – der Planer füllt dessen Blöcke
-        mit den offenen Aufgaben (früheste Fälligkeit zuerst) statt sie extra einzuplanen.</p>
-      <p className="muted small">Wochenziel: zeigt, wie viel Zeit diese Woche in Blöcken dieses Projekts erledigt bzw. geplant ist.
+      <p className="muted small">Standard-Ziel: Die Fokuszeit an Aufgaben ohne eigenes Ziel zählt für dieses Wochenziel.</p>
+      <p className="muted small">Wochenstunden: Anteil des Projekts an der Fokuszeit – die Fokus-Liste gleicht danach aus und zeigt, wie viel diese Woche erledigt ist.
         Erinnerungsliste: Name der Liste in Apple Erinnerungen, die der Kurzbefehl mit diesem Projekt abgleicht
         (Anleitung: <code>docs/shortcuts.md</code>, Token unter Einstellungen → Zugriffs-Tokens).</p>
 
@@ -249,7 +248,7 @@ export function GoalChip({ it, all, data, project }: { it: Item; all: Item[]; da
   if (!g) return null;
   return (
     <span className="pj-goal" style={{ ['--gc' as string]: displayColor(data.settings, g.color) }}
-      title={`Nutzt die Zeit des Ziels „${g.title}“${it.goalId == null ? ' (geerbt)' : ''}`}>🎯 {g.title}</span>
+      title={`Zeit zählt für das Ziel „${g.title}“${it.goalId == null ? ' (geerbt)' : ''}`}>🎯 {g.title}</span>
   );
 }
 
@@ -259,20 +258,17 @@ function CardMeta({ it, all, data, project }: { it: Item; all: Item[]; data: Dat
   const pr = itemProgress(it, all, data);
   const done = isDone(project, it);
   const overdue = !done && it.due && it.due < nowInfo().date;
-  // ohne Schätzung, aber mit Ziel: nimmt Zielzeit, bis sie erledigt ist (kein „Dauer schätzen“ nötig)
-  const viaGoal = !pr.estimate && goalSchedulable(it, project, all, new Set(data.goals.map(g => g.id)));
   return (
     <span className="pj-meta">
       {it.due && <span className={overdue ? 'pj-overdue' : ''}>📅 {fmtDay(it.due)}{it.dueTime !== null ? ` ${minToHm(it.dueTime)}` : ''}</span>}
       {pr.estimate > 0 ? <span title="erledigt / geschätzt">⏱ {fmtDuration(pr.done)}/{fmtDuration(pr.estimate)}</span>
-        : viaGoal ? (pr.done > 0 ? <span title="erledigt (ohne Schätzung)">⏱ {fmtDuration(pr.done)}</span> : null)
-        : !done && !it.noSchedule ? <span className="pj-noest" title="Dauer schätzen, um einzuplanen">⏱ ?</span> : null}
+        : pr.done > 0 ? <span title="erledigt (ohne Schätzung)">⏱ {fmtDuration(pr.done)}</span> : null}
       <GoalChip it={it} all={all} data={data} project={project} />
-      {it.noSchedule && <span title="nicht einplanen">⊘</span>}
+      {it.noSchedule && <span title="nicht in Fokuszeit">⊘</span>}
       {subs.length > 0 && <span>↳ {subs.filter(s => isDone(project, s)).length}/{subs.length}{subtaskEstimate(it, all) ? ` · ${fmtDuration(subtaskEstimate(it, all))}` : ''}</span>}
       {it.checklist.length > 0 && <span>☑ {it.checklist.filter(c => c.done).length}/{it.checklist.length}</span>}
       {it.tags.map(t => <span key={t} className="pj-tag">{t}</span>)}
-      {pr.complete && !done && <span className="pj-ready" title="Alle eingeplante Zeit erledigt">✓ Zeit erledigt</span>}
+      {pr.complete && !done && <span className="pj-ready" title="Geschätzte Zeit erledigt">✓ Zeit erledigt</span>}
     </span>
   );
 }

@@ -4,6 +4,7 @@ import { applyQuick, describeQuick, parseQuick } from './quickadd';
 import { formatAmount, reviewGoals, suggestions } from './review';
 import { effectiveTarget, goalProgress, Issue } from './scheduler';
 import { sampleData } from './store';
+import { goalFocusMinutes } from './focus';
 import { fmtDuration, Now, weekStartOf } from './time';
 import { Data, Place } from './types';
 import { enrichQuick, suggestIndex, suggestTitles } from './suggest';
@@ -158,7 +159,9 @@ export function Assistant({ data, ws, now, issues, update, notify, onNotify, ext
 
       {data.goals.length > 0 && <h3>Wochenziele</h3>}
       {data.goals.map(g => {
-        const p = goalProgress(g, wb, effectiveTarget(data, g, ws));
+        // Ziele „in der Fokuszeit“: geleistete Fokus-Minuten an ihren Aufgaben (keine eigenen Blöcke)
+        const p = g.inFocus ? { done: goalFocusMinutes(data, g.id, ws, now) / (g.kind === 'hours' ? 60 : Math.max(1, g.sessionMinutes)), planned: 0, target: effectiveTarget(data, g, ws) }
+          : goalProgress(g, wb, effectiveTarget(data, g, ws));
         const unit = (v: number) => (g.kind === 'hours' ? fmtDuration(v * 60) : `${v}×`);
         return (
           <div key={g.id} className="goal">
@@ -175,7 +178,11 @@ export function Assistant({ data, ws, now, issues, update, notify, onNotify, ext
 
       <h3>Hinweise</h3>
       {issues.length ? (
-        <ul className="issues">{issues.map((i, k) => <li key={k} className={i.level}>{i.text}</li>)}</ul>
+        <ul className="issues">{issues.map((i, k) => (
+          <li key={k} className={i.level}>{i.text}
+            {i.actions?.map(a => <button key={a.label} className="issue-action" onClick={() => update(d => a.apply(d, now))}>{a.label}</button>)}
+          </li>
+        ))}</ul>
       ) : <p className="muted">Alles im Plan – keine Konflikte.</p>}
 
       <div className="row">

@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
-import { blockTask, titleOf } from './scheduler';
+import { isFocusBlock, titleOf } from './scheduler';
+import { FocusRunner } from './FocusPanel';
+import { sessionMinutes, sessionsIn, slotOf } from './focus';
 import { blockLocation, resolveExtras, sourceOf } from './extras';
 import { BlockExtrasForm } from './Details';
 import { addDays, minToHm, nowInfo } from './time';
 import { reschedulable, rescheduleBlock } from './blockMove';
-import { mergeWithNeighbour, neighbourUnit } from './goalmerge';
-import { EstimateChange, planExtend, planSplit, PlanResult, splitDefault, splitRange } from './extend';
-import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent } from './types';
+import { planExtend, planSplit, PlanResult, splitDefault, splitRange } from './extend';
+import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent, FocusRef } from './types';
 import { assignedCalendar, safeHex } from './appleCalendars';
 import { entryIcons, ENTRY_ICONS, recurringExternal } from './entryIcon';
 import { appleCalendarLink, currentNav } from './appleLink';
@@ -31,16 +32,14 @@ export function CalendarRow({ name, color, suffix }: { name: string; color?: str
 }
 
 /** Inhalt des Popups beim Antippen eines geplanten Blocks: Status, Zeit (Drehräder), fixieren, Block-Felder („nur dieser Termin“). */
-export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDone, onMessage, onEstimate }: {
+export function BlockDialog({ data, block, update, onClose, onOpenItem, onFocusDone, onMessage }: {
   data: Data; block: Block; update: Update; onClose: () => void;
   /** Kurze Rückmeldung nach Verlängern/Teilen (z. B. „+30 Min. – geht nach „Lunch“ um 13:30 weiter“) */
   onMessage?: (text: string) => void;
-  /** Schätzung einer Aufgabe ist gewachsen (Projektaufgaben: im Projektmanager übernehmen) */
-  onEstimate?: (e: EstimateChange) => void;
-  /** Projektaufgabe im Bereich „Projekte“ öffnen (nur bei Blöcken von Projektaufgaben) */
+  /** Projektaufgabe im Bereich „Projekte“ öffnen (alte, erledigte Blöcke von Projektaufgaben) */
   onOpenItem?: (projectId: string, itemId: string) => void;
-  /** Projektaufgabe als erledigt markieren (Spalte „Erledigt“ im Projektmanager) – innere Blöcke eines Zielblocks */
-  onTaskDone?: (itemId: string) => void;
+  /** Fokuszeit: Punkt erledigt (Projektaufgabe im Projektmanager abhaken, siehe FocusRunner) */
+  onFocusDone?: (ref: FocusRef) => void;
 }) {
   const [draft, setDraft] = useState<CalendarExtras>(() => Object.fromEntries(FIELDS.map(f => [f, block[f]])));
   const dirty = FIELDS.some(f => JSON.stringify(draft[f]) !== JSON.stringify(block[f]));
@@ -53,22 +52,13 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDo
   const [span, setSpan] = useState<Span>({ start: block.start, end: block.end });
   const [date, setDate] = useState(block.date);
   const timeChanged = date !== block.date || span.start !== block.start || span.end !== block.end;
-  // Zielblöcke zusammenlegen (nur Stunden-Ziele): mit dem nächsten bzw. vorherigen Block desselben Ziels in der Woche
-  const next = block.status !== 'skipped' ? neighbourUnit(data, block.id, 1) : undefined;
-  const prev = block.status !== 'skipped' ? neighbourUnit(data, block.id, -1) : undefined;
-  const [mergeMsg, setMergeMsg] = useState<string | null>(null);
-  const merge = (dir: 1 | -1) => {
-    const r = mergeWithNeighbour(data, block.id, dir, nowInfo());
-    if ('error' in r) { setMergeMsg(r.error); return; }
-    update(d => { const x = mergeWithNeighbour(d, block.id, dir, nowInfo()); return 'data' in x ? x.data : d; });
-    onClose();
-  };
+  const focus = isFocusBlock(data, block);
+  const done = focus ? sessionsIn(data, block.date, block.start, block.end).filter(s => s.end != null) : [];
   // Verlängern („+15“ …) und Teilen (siehe extend.ts)
   const [extMsg, setExtMsg] = useState<string | null>(null);
   const run = (fn: (d: Data) => PlanResult) => {
     const r = fn(data);
     if ('error' in r) { setExtMsg(r.error); return; }
-    if (r.estimate) onEstimate?.(r.estimate);
     update(d => { const x = fn(d); return 'error' in x ? d : x.data; });
     onMessage?.(r.message);
     onClose();
@@ -80,7 +70,6 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDo
   const [splitting, setSplitting] = useState(false);
   const [splitAt, setSplitAt] = useState(() => splitDefault(range));
   const [pause, setPause] = useState(0);
-  const when = (u: Block[]) => `${u[0].date === block.date ? '' : `${fmtLongDay(u[0].date)} `}${minToHm(u[0].start)}–${minToHm(u[u.length - 1].end)}`;
 
   /** at: neue Zeit (fixiert; ein verpasster Block wird in der Zukunft wieder „geplant“, siehe rescheduleBlock). */
   const set = (p: Partial<Block>, at?: { date: string; start: number; end: number }) => {
@@ -97,11 +86,9 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDo
   if (at.place) eff.location = at.place.address?.trim() ? `${at.place.name} · ${at.place.address.trim()}` : at.place.name;
   const cal = assignedCalendar(data, src?.appleCalendar);
   const color = itemColor(data, { kind: 'block', b: block });
-  // Projektaufgabe: eigener Block oder Zielblock, der an ihr arbeitet (dann Aufgabe · Ziel · Projekt)
-  const inGoal = blockTask(data, block);
-  const proj = block.source.type === 'project' ? data.projectTasks?.find(t => t.id === block.source.id) : inGoal;
-  const goalTitle = block.source.type === 'goal' ? data.goals.find(g => g.id === block.source.id)?.title ?? '?' : '';
-  const kind = inGoal ? `Aufgabe · Ziel „${goalTitle}“ · Projekt ${inGoal.project}`
+  // alte (erledigte) Blöcke von Projektaufgaben bleiben lesbar
+  const proj = block.source.type === 'project' ? data.projectTasks?.find(t => t.id === block.source.id) : undefined;
+  const kind = focus ? (block.extra ? 'Fokuszeit (zusätzlich)' : 'Fokuszeit')
     : block.source.type === 'goal' ? 'Einheit eines Ziels' : block.source.type === 'project' ? `Projektaufgabe${proj ? ` · ${proj.project}` : ''}` : 'Aufgabe';
 
   return (
@@ -116,7 +103,13 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDo
         </MetaRow>
         {cal && <CalendarRow name={cal.name} color={safeHex(cal.color)} />}
         <ExtrasRows x={eff} />
+        {done.length > 0 && (
+          <MetaRow icon={MetaIcons.status} label="Erledigt">
+            <ul className="focus-done-list">{done.map(s => <li key={s.id}>{s.done ? '✓ ' : ''}{s.title} · {sessionMinutes(s)} Min.</li>)}</ul>
+          </MetaRow>
+        )}
       </Meta>
+      {focus && planned && !editing && <FocusRunner data={data} update={update} slot={slotOf(data, { blockId: block.id, date: block.date })} onDone={onFocusDone} />}
       {editing && movable && (
         // Datum nur innerhalb der Woche des Blocks (wie beim Ziehen)
         <TimeEditor date={date} onDate={setDate} minDate={block.weekStart} maxDate={addDays(block.weekStart, 6)} span={span} onSpan={setSpan}>
@@ -129,26 +122,13 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDo
       )}
       {!editing && (
         <div className="pop-actions">
-          {inGoal ? (
-            // Innerer Block eines Zielblocks: Teil erledigt (zählt für Aufgabe und Ziel) bzw. ganze Aufgabe erledigt
-            <>
-              {(block.status === 'planned' || block.status === 'done') && (
-                <label className="pop-check"><input type="checkbox" checked={block.status === 'done'}
-                  onChange={e => set({ status: e.target.checked ? 'done' : 'planned' })} /> Dieser Teil erledigt</label>
-              )}
-              {onTaskDone && !inGoal.done && (
-                <label className="pop-check"><input type="checkbox" checked={false}
-                  onChange={() => { onTaskDone(inGoal.id); onClose(); }} /> Aufgabe erledigt</label>
-              )}
-            </>
-          ) : block.status !== 'done' && <button className="primary" onClick={() => set({ status: 'done' })}>✓ Erledigt</button>}
+          {/* Fokusblöcke: Status ergibt sich aus den Sitzungen darin */}
+          {!focus && block.status !== 'done' && <button className="primary" onClick={() => set({ status: 'done' })}>✓ Erledigt</button>}
           {planned && <button onClick={() => set({ status: 'skipped', locked: false })} title="Gibt den Zeitpunkt frei; der Assistent plant den Block an anderer Stelle neu">Verschieben</button>}
           {planned && <button onClick={() => set({ locked: !block.locked })} title="Fixierte Blöcke werden nicht umgeplant">{block.locked ? 'Lösen' : '📌 Fixieren'}</button>}
-          {block.status !== 'planned' && block.status !== 'missed' && !(inGoal && block.status === 'done') && <button onClick={() => set({ status: 'planned' })}>Zurücksetzen</button>}
+          {block.status !== 'planned' && block.status !== 'missed' && !focus && <button onClick={() => set({ status: 'planned' })}>Zurücksetzen</button>}
           {block.status === 'skipped' && <button className="danger" onClick={() => { update(d => ({ ...d, blocks: d.blocks.filter(x => x.id !== block.id) })); onClose(); }}>Entfernen</button>}
           {proj && onOpenItem && <button onClick={() => { onOpenItem(proj.projectId, proj.id); onClose(); }}>▤ Aufgabe öffnen</button>}
-          {next && <button onClick={() => merge(1)} title={`Die Zeit des nächsten Blocks (${when(next)}) kommt hinten an diesen Block`}>Mit nächstem Block zusammenlegen</button>}
-          {prev && <button onClick={() => merge(-1)} title={`Die Zeit des vorherigen Blocks (${when(prev)}) kommt vorn an diesen Block`}>Mit vorherigem Block zusammenlegen</button>}
         </div>
       )}
       {planned && !editing && !splitting && (
@@ -181,7 +161,6 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onTaskDo
         </div>
       )}
       {extMsg && !editing && <p className="pop-hint merge-msg" role="status">{extMsg}</p>}
-      {mergeMsg && !editing && <p className="pop-hint merge-msg" role="status">{mergeMsg}</p>}
       <BlockExtrasForm value={draft} inherited={inherited} onChange={p => setDraft(x => ({ ...x, ...p }))} />
       {dirty && <div className="pop-actions"><button className="primary" onClick={() => set({})}>Details speichern</button><button onClick={onClose}>Verwerfen</button></div>}
       {planned && !editing && <p className="pop-hint">„Verschieben“ gibt den Zeitpunkt frei, der Assistent plant neu. „Fixieren“ verhindert das Umplanen.</p>}

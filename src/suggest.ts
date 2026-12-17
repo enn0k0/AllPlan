@@ -16,7 +16,7 @@ import { assignableCalendars, safeHex } from './appleCalendars';
 import { placeLocation } from './places';
 import { alarmsText } from './extras';
 import { addDays, fmtDay, fmtDuration, minToHm, parseISODate, weekdayOf, WEEKDAYS } from './time';
-import { CalendarExtras, Data, FixedEvent, ID, Place, TASK_COLOR, TimeWindow } from './types';
+import { CalendarExtras, Data, FixedEvent, ID, Place, TASK_COLOR } from './types';
 import type { QuickResult } from './quickadd';
 
 export const SUGGEST_LIMIT = 6;
@@ -35,11 +35,9 @@ export interface SuggestAttrs {
   alarms?: number[];
   travelBefore?: number;
   travelAfter?: number;
-  /** Aufgaben: Aufwand, Priorität, Blocklänge, Tageszeit, Ortsvorlieben. */
+  /** Aufgaben: Aufwand, Priorität, Ortsvorlieben. */
   minutes?: number;
   priority?: 1 | 2 | 3;
-  chunkMinutes?: number;
-  window?: TimeWindow;
   preferredPlaces?: ID[];
   excludedPlaces?: ID[];
 }
@@ -230,8 +228,8 @@ function collect(data: Data, today: string): { titles: Occ[]; locations: Occ[] }
       hint: join('Aufgabe', fmtDuration(t.minutes), where(t.placeId, t.location), cal?.name),
       color: safeHex(cal?.color) ?? TASK_COLOR,
       attrs: clean({
-        duration: Math.min(t.minutes, t.chunkMinutes ?? 120) || undefined, minutes: t.minutes, priority: t.priority,
-        chunkMinutes: t.chunkMinutes, window: t.window, preferredPlaces: t.preferredPlaces, excludedPlaces: t.excludedPlaces,
+        duration: t.minutes || undefined, minutes: t.minutes, priority: t.priority,
+        preferredPlaces: t.preferredPlaces, excludedPlaces: t.excludedPlaces,
         location: placeOf(t.placeId) ? undefined : t.location?.trim(), placeId: placeOf(t.placeId)?.id, appleCalendar: cal?.id, alarms: t.alarms,
       }),
     });
@@ -261,7 +259,7 @@ function collect(data: Data, today: string): { titles: Occ[]; locations: Occ[] }
       key: normTitle(t.title), title: t.title.trim(), kind: 'project', date: lb?.date ?? t.deadline ?? '', weight: 0.5,
       hint: join(`Projekt ${t.project}`, t.minutes ? fmtDuration(t.minutes) : ''),
       color: safeHex(t.color) ?? TASK_COLOR,
-      attrs: clean({ duration: t.minutes ? Math.min(t.minutes, t.chunkMinutes ?? 120) : undefined, minutes: t.minutes || undefined }),
+      attrs: clean({ duration: t.minutes || undefined, minutes: t.minutes || undefined }),
     });
   }
 
@@ -373,8 +371,6 @@ export function taskPatch(s: Suggestion) {
     title: s.title,
     minutes: a.minutes ?? a.duration,
     priority: a.priority,
-    chunkMinutes: a.chunkMinutes,
-    window: a.window,
     preferredPlaces: a.preferredPlaces,
     excludedPlaces: a.excludedPlaces,
     placeId: a.placeId,

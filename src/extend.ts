@@ -3,37 +3,25 @@
  *
  * Verlängern: Das Ende des Blocks rückt nach hinten. Liegt etwas im Weg, das nicht weicht (fester Termin, Apple-Termin,
  * fixierter oder erledigter Block), wird es nicht überdeckt: Der Block wächst bis zu dessen Beginn, der Rest geht als
- * Fortsetzung (gleiche Quelle/Aufgabe/Ziel, fixiert) direkt nach dem Hindernis weiter – über weitere Hindernisse
- * hinweg. Ist an diesem Tag kein Platz mehr (Ende des Planungsfensters), geht es am nächsten freien Platz weiter
- * (folgende Tage; bei Zielen nur in derselben Woche). Nicht fixierte geplante Blöcke im Weg weichen wie immer
- * (Planer, relocate.ts meldet es) – die Fortsetzung kommt trotzdem direkt hinter das Hindernis.
+ * Fortsetzung (gleiches Ziel, fixiert) direkt nach dem Hindernis weiter – über weitere Hindernisse hinweg. Ist an
+ * diesem Tag kein Platz mehr (Ende des Planungsfensters), geht es am nächsten freien Platz weiter (folgende Tage; bei
+ * Zielen nur in derselben Woche). Nicht fixierte geplante Blöcke im Weg weichen wie immer (Planer, relocate.ts meldet
+ * es) – die Fortsetzung kommt trotzdem direkt hinter das Hindernis.
  *
- * Innerer Aufgaben-Teil eines Zielblocks („Block im Block“): Die folgenden Teile desselben Zielblocks rücken hinter
- * die Verlängerung bzw. Fortsetzung (am selben Tag, ebenfalls um Hindernisse herum). Was von ihnen an diesem Tag nicht
- * mehr passt, gibt der Block frei: Der Planer plant die Zielzeit neu und vergibt sie der Reihe nach an die Aufgaben.
- *
- * Abrechnung (Entscheidungen, siehe README):
- *  - Aufgaben und Projektaufgaben (auch als Teil eines Zielblocks): Verlängern heißt „die Aufgabe braucht länger“.
- *    Würde die Aufgabe damit (erledigt + geplant, alle Wochen) ihre Schätzung überschreiten, wächst die Schätzung um
- *    den Überhang (höchstens um die verlängerte Zeit). Projektaufgaben: über den Projektmanager (Sync), siehe
- *    `estimate` im Ergebnis. Andere Blöcke der Aufgabe bleiben so, wie sie sind.
- *  - Stunden-Ziel mit verknüpften Aufgaben: Die Verlängerung kommt zum Wochenziel hinzu (`extra` am Block, zählt nicht
- *    gegen das Ziel) – spätere Zielblöcke behalten ihre Zeit, die folgenden Aufgaben rutschen in der Reihenfolge des
- *    Ziels nach hinten (was nicht mehr in die Zielzeit der Woche passt, wie bisher: nächste Woche bzw. Zusatzblöcke
- *    vor der Fälligkeit mit Hinweis).
- *  - Stunden-Ziel ohne Aufgaben: wie jede Nutzeränderung – das Wochenziel bleibt, spätere nicht fixierte Blöcke des
- *    Ziels werden entsprechend gekürzt.
+ * Abrechnung:
+ *  - Fokuszeit: Die Verlängerung ist zusätzliche Fokuszeit (`extra` am Block, zählt nicht gegen das Wochenziel) –
+ *    spätere Fokusblöcke behalten ihre Zeit.
+ *  - Stunden-Ziel: wie jede Nutzeränderung – das Wochenziel bleibt, spätere nicht fixierte Blöcke des Ziels werden
+ *    entsprechend gekürzt.
  *  - Einheiten-/Täglich-Ziele: Jeder Block zählt als Einheit, deshalb keine Fortsetzung als zweiter Block und kein
  *    Teilen (Verlängern bis zum Hindernis geht).
  *
- * Teilen: Block (bzw. ganzer Zielblock mit Aufgaben) an einer Uhrzeit in zwei fixierte Teile; Aufgaben-Teile werden an
- * der Stelle geschnitten. Mit Pause rückt der zweite Teil (samt folgender Aufgaben-Teile) um die Pause nach hinten –
+ * Teilen: Block an einer Uhrzeit in zwei fixierte Teile; mit Pause rückt der zweite Teil um die Pause nach hinten –
  * um Hindernisse herum wie beim Verlängern; nicht fixierte Blöcke dort weichen.
  */
-import { absenceOn, activeEvents, blockTask, ceil15, countsFor, eventSpan, goalTasks, subtract, titleOf } from './scheduler';
-import { groupOf } from './goalgroup';
-import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
-import { Block, Data, Task } from './types';
+import { absenceOn, activeEvents, ceil15, eventSpan, subtract, titleOf } from './scheduler';
+import { addDays, fmtDay, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
+import { Block, Data } from './types';
 
 type Iv = [number, number];
 /** Kleinster eigener Teil einer Fortsetzung (min); kleinere Lücken zwischen Hindernissen werden übersprungen. */
@@ -128,14 +116,10 @@ function flow(d: Data, jobs: Job[], at: { date: string; min: number }, ignore: S
   return { pieces, left: [...left, ...rest] };
 }
 
-/** Änderung der Schätzung einer Aufgabe (Projektaufgaben: an den Projektmanager weitergeben). */
-export interface EstimateChange { type: 'task' | 'project'; id: string; title: string; from: number; to: number }
-
 export interface BlockPlan {
   data: Data;
   /** Kurze Meldung für den Nutzer */
   message: string;
-  estimate?: EstimateChange;
   /** Neue Teile (Vorschau beim Ziehen) */
   pieces: { date: string; start: number; end: number }[];
   /** Geht etwas hinter einem Hindernis bzw. an einem anderen Tag weiter? */
@@ -148,22 +132,9 @@ const goalOf = (d: Data, b: Block) => (b.source.type === 'goal' ? d.goals.find(g
 const countGoal = (d: Data, b: Block) => { const g = goalOf(d, b); return !!g && g.kind !== 'hours'; };
 
 /**
- * Teile, die zusammen verschoben werden: Block id und (innerer Teil eines Zielblocks) die folgenden verschiebbaren
- * Teile desselben Zielblocks.
- */
-function unitFrom(d: Data, b: Block): Block[] {
-  const grp = groupOf(d.blocks, b.id);
-  if (!grp) return [b];
-  const k = grp.findIndex(x => x.id === b.id);
-  const out = [b];
-  for (const p of grp.slice(k + 1)) { if (p.status !== 'planned') break; out.push(p); }
-  return out;
-}
-
-/**
  * Aus Stücken Blöcke machen: erstes Stück eines Teils behält dessen id, weitere bekommen neue; alle fixiert.
  * keep: bestehender Teil, an den direkt anschließende Stücke angehängt werden. extraOf: Teil, dessen neue Minuten
- * als `extra` zählen (Verlängerung bei Zielen mit Aufgaben).
+ * als `extra` zählen (Verlängerung der Fokuszeit).
  */
 function build(pieces: Piece[], keep: Map<string, Block>, extraOf?: string): Block[] {
   const out: Block[] = [];
@@ -187,38 +158,6 @@ function build(pieces: Piece[], keep: Map<string, Block>, extraOf?: string): Blo
   return [...keep.values(), ...out];
 }
 
-/** Aufgabe hinter dem Block (eigener Block bzw. Projektaufgabe, an der ein Zielblock arbeitet). */
-function taskOf(d: Data, b: Block): { t: Task; type: 'task' | 'project' } | undefined {
-  if (b.source.type === 'task') { const t = d.tasks.find(x => x.id === b.source.id); return t && { t, type: 'task' }; }
-  if (b.source.type === 'project') { const t = d.projectTasks?.find(x => x.id === b.source.id); return t && { t, type: 'project' }; }
-  const t = blockTask(d, b);
-  return t && { t, type: 'project' };
-}
-
-/** Schätzung anpassen, wenn erledigt + geplant + add sie überschreitet (siehe oben). */
-function bumpEstimate(d: Data, b: Block, add: number): { data: Data; change?: EstimateChange } {
-  const x = taskOf(d, b);
-  if (!x || !(x.t.minutes > 0)) return { data: d };
-  const { t, type } = x;
-  let used = 0;
-  for (const y of d.blocks) if (countsFor(y, type, t.id) && (y.status === 'done' || y.status === 'planned')) used += len(y);
-  for (const w of d.history ?? []) used += w.tasks?.[t.id] ?? 0;
-  const over = Math.min(add, used + add - t.minutes);
-  if (over <= 0) return { data: d };
-  const to = t.minutes + over;
-  const change: EstimateChange = { type, id: t.id, title: t.title, from: t.minutes, to };
-  return {
-    change,
-    data: type === 'task'
-      ? { ...d, tasks: d.tasks.map(y => (y.id === t.id ? { ...y, minutes: to } : y)) }
-      : { ...d, projectTasks: (d.projectTasks ?? []).map(y => (y.id === t.id ? { ...y, minutes: to } : y)) },
-  };
-}
-
-const names = (xs: string[]) => {
-  const q = xs.map(x => `„${x}“`);
-  return q.length <= 1 ? q.join('') : q.length === 2 ? `${q[0]} und ${q[1]}` : `${q[0]}, ${q[1]} und weitere`;
-};
 const where = (p: Piece, from: Block) =>
   p.date !== from.date ? `${fmtDay(p.date)} um ${minToHm(p.start)}` : p.after ? `nach „${p.after}“ um ${minToHm(p.start)}` : `um ${minToHm(p.start)}`;
 
@@ -230,17 +169,13 @@ export function planExtend(d: Data, id: string, add: number, now: Now, opts: { h
   const b = d.blocks.find(x => x.id === id);
   if (!b || b.status !== 'planned') return { error: 'Nur geplante Blöcke lassen sich verlängern.' };
   if (!(add > 0)) return { error: 'Keine Verlängerung angegeben.' };
-  const unit = unitFrom(d, b);
-  const ids = new Set(unit.map(x => x.id));
-  const tail = unit.slice(1);
-  const unitEnd = unit[unit.length - 1].end;
+  const ids = new Set([b.id]);
   const g = goalOf(d, b);
-  const jobs: Job[] = [{ part: b, len: add }, ...tail.map(p => ({ part: p, len: len(p), sameDay: true }))];
-  const r = flow(d, jobs, { date: b.date, min: b.end }, ids, {
-    hi: opts.hi ?? Math.min(24 * 60, Math.max(d.settings.dayEnd, unitEnd)), sameWeek: !!g, ws: b.weekStart, now, nextDays: opts.nextDays ?? true,
+  const r = flow(d, [{ part: b, len: add }], { date: b.date, min: b.end }, ids, {
+    hi: opts.hi ?? Math.min(24 * 60, Math.max(d.settings.dayEnd, b.end)), sameWeek: !!g, ws: b.weekStart, now, nextDays: opts.nextDays ?? true,
   });
   const title = titleOf(d, b);
-  const own = r.pieces.filter(p => p.part.id === b.id);
+  const own = r.pieces;
   const placed = own.reduce((s, p) => s + len(p), 0);
   if (placed < add) {
     const why = obstaclesOn(d, b.date, ids).find(o => o.start >= b.end && o.start < b.end + add);
@@ -250,41 +185,25 @@ export function planExtend(d: Data, id: string, add: number, now: Now, opts: { h
   if (cont && countGoal(d, b))
     return { error: `„${title}“ zählt als Einheit – ein zweiter Block hinter „${cont.after ?? 'dem Hindernis'}“ ginge nicht. Bitte kürzer verlängern oder den Block verschieben.` };
 
-  // Neue Blöcke: der verlängerte Teil (bzw. Fortsetzungen) und die nachgerückten Teile; Rest der Teile wird frei
+  // Fokuszeit: die Verlängerung kommt zur Woche hinzu (extra), statt spätere Fokusblöcke zu kürzen
+  const focus = !!g?.focusTime;
   const keep = new Map<string, Block>([[b.id, { ...b, locked: true }]]);
-  const linked = !!g && g.kind === 'hours' && goalTasks(d, g.id).length > 0;
-  const blocks = build(r.pieces, keep, linked ? b.id : undefined);
-  let data: Data = { ...d, blocks: [...d.blocks.filter(x => !ids.has(x.id)), ...blocks].sort(byTime) };
-  const est = bumpEstimate(data, b, add);
-  data = est.data;
+  const blocks = build(r.pieces, keep, focus ? b.id : undefined);
+  const data: Data = { ...d, blocks: [...d.blocks.filter(x => !ids.has(x.id)), ...blocks].sort(byTime) };
 
   // Meldung
   const parts: string[] = [];
-  const task = b.source.type === 'goal' ? blockTask(d, b) : undefined;
-  let msg = `+${add} Min.${task ? ` für „${task.title}“` : ''}`;
+  let msg = `+${add} Min.`;
   if (cont) parts.push(cont.date !== b.date ? `an diesem Tag kein Platz mehr, geht ${where(cont, b)} weiter` : `geht ${where(cont, b)} weiter`);
-  const pushed = r.pieces.find(p => p.part.id !== b.id && (p.after || p.date !== b.date));
-  if (pushed) {
-    const pt = blockTask(d, pushed.part);
-    parts.push(`${pt ? `„${pt.title}“` : 'der Rest des Zielblocks'} geht ${where(pushed, b)} weiter`);
-  }
-  if (r.left.length) parts.push(`${names([...new Set(r.left.map(j => blockTask(d, j.part)?.title ?? g?.title ?? ''))])} passt heute nicht mehr dahinter und wird neu eingeplant`);
-  if (linked && task) {
-    // Aufgaben des Ziels nach dieser, die diese Woche Zielzeit haben: rutschen nach hinten
-    const order = goalTasks(d, g!.id);
-    const i = order.findIndex(t => t.id === task.id);
-    const later = order.slice(i + 1).filter(t => d.blocks.some(x => x.projectTask === t.id && x.weekStart === b.weekStart && x.status === 'planned'));
-    if (later.length) parts.push(`${names(later.map(t => t.title))} ${later.length > 1 ? 'rutschen' : 'rutscht'} nach hinten`);
-  } else if (g && g.kind === 'hours' && !linked && d.blocks.some(x => x.source.type === 'goal' && x.source.id === g.id && x.weekStart === b.weekStart
-    && x.status === 'planned' && !x.locked && !ids.has(x.id) && (x.date > b.date || (x.date === b.date && x.start > b.end)))) {
+  if (focus) parts.push('zusätzliche Fokuszeit');
+  else if (g && g.kind === 'hours' && d.blocks.some(x => x.source.type === 'goal' && x.source.id === g.id && x.weekStart === b.weekStart
+    && x.status === 'planned' && !x.locked && x.id !== b.id && (x.date > b.date || (x.date === b.date && x.start > b.end)))) {
     parts.push(`spätere Blöcke von „${g.title}“ werden kürzer (Wochenziel bleibt)`);
   }
   if (parts.length) msg += ` – ${parts.join('; ')}.`;
-  if (est.change) msg += ` Schätzung von „${est.change.title}“: ${fmtDuration(est.change.from)} → ${fmtDuration(est.change.to)}.`;
 
   const pieces = blocks.map(x => ({ date: x.date, start: x.start, end: x.end }));
-  const crossed = !!cont || !!pushed || r.left.length > 0;
-  return { data, message: msg, estimate: est.change, pieces, crossed };
+  return { data, message: msg, pieces, crossed: !!cont };
 }
 
 /**
@@ -294,7 +213,7 @@ export function planExtend(d: Data, id: string, add: number, now: Now, opts: { h
 export function freeUntil(d: Data, id: string, end: number): number {
   const b = d.blocks.find(x => x.id === id);
   if (!b) return 0;
-  const ids = new Set(unitFrom(d, b).map(x => x.id));
+  const ids = new Set([b.id]);
   let n = 0;
   for (const [a, z] of freeIvs(obstaclesOn(d, b.date, ids), b.end, 24 * 60)) {
     if (a !== b.end && z - a < MIN_PART) continue;
@@ -321,12 +240,10 @@ export function planExtendTo(d: Data, id: string, end: number, now: Now): PlanRe
 /** Ausführen (z. B. innerhalb von update): neue Daten oder unverändert. */
 export const extendBlock = (d: Data, id: string, add: number, now: Now) => { const r = planExtend(d, id, add, now); return 'error' in r ? d : r.data; };
 
-/** Grenzen fürs Teilen von Block id: ganzer Zielblock mit Aufgaben bzw. der Block selbst. */
+/** Grenzen fürs Teilen von Block id. */
 export function splitRange(d: Data, id: string): { start: number; end: number } | undefined {
   const b = d.blocks.find(x => x.id === id);
-  if (!b) return undefined;
-  const u = groupOf(d.blocks, id) ?? [b];
-  return { start: u[0].start, end: u[u.length - 1].end };
+  return b && { start: b.start, end: b.end };
 }
 
 /** Vorschlag für die Teilungszeit: Mitte, auf 15 min gerundet. */
@@ -336,15 +253,15 @@ export function splitDefault(r: { start: number; end: number }): number {
 }
 
 /**
- * Block id (bzw. seinen Zielblock mit Aufgaben) um `at` teilen; mit `pause` (min) rückt der zweite Teil um so viel
- * nach hinten (um Hindernisse herum). Beide Teile sind fixiert.
+ * Block id um `at` teilen; mit `pause` (min) rückt der zweite Teil um so viel nach hinten (um Hindernisse herum).
+ * Beide Teile sind fixiert.
  */
 export function planSplit(d: Data, id: string, at: number, pause: number, now: Now): PlanResult {
   const b = d.blocks.find(x => x.id === id);
   if (!b || b.status !== 'planned') return { error: 'Nur geplante Blöcke lassen sich teilen.' };
   if (countGoal(d, b)) return { error: 'Teilen geht bei Einheiten-Zielen nicht (jeder Block zählt als Einheit).' };
-  const unit = groupOf(d.blocks, id) ?? [b];
-  const S = unit[0].start, E = unit[unit.length - 1].end;
+  const unit = [b];
+  const S = b.start, E = b.end;
   if (at < S + MIN_PART || at > E - MIN_PART) return { error: `Teilen geht frühestens ${MIN_PART} Min. nach Beginn und spätestens ${MIN_PART} Min. vor Ende.` };
   const right = unit.filter(x => x.end > at);
   if (right.some(x => x.status !== 'planned')) return { error: 'Der Teil nach der Teilung ist schon erledigt.' };

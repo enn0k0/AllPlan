@@ -970,37 +970,41 @@ button.icon-x { border: none; background: none; color: var(--muted); padding: 2p
 @media (pointer: coarse) { .pop-actions > a.apple-open { min-height: 44px; } }
 /* ==== Ganztägige Termine … – Ende ==== */
 
-/* ===== „Block im Block“: Zielblock mit Aufgaben (goalgroup.ts) =====
-   Äußerer Block = Ziel (Farbe, ganze Dauer, Name senkrecht am linken Streifen); innen die Aufgaben-Teile nach ihrer
-   Zeit, dezent abgesetzt; freie Zielzeit bleibt leer. */
-.item.block.goal-outer { padding: 0; display: block; overflow: visible; background: color-mix(in srgb, var(--c) 12%, var(--surface)); }
-.item.block.goal-outer:hover { filter: none; }
-.goal-outer-label { position: absolute; left: 0; top: 0; bottom: 0; width: 15px; padding: 2px 0; border: none; background: none;
-  color: inherit; font: 600 10px/1 inherit; cursor: pointer; overflow: hidden; display: flex; justify-content: center; }
-.goal-outer-label.draggable { cursor: grab; touch-action: manipulation; -webkit-touch-callout: none; }
-.goal-outer-label span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  max-height: 100%; opacity: .85; }
-.goal-outer .inner { position: absolute; left: 16px; right: 2px; padding: 1px 4px; border: none; border-radius: 4px; text-align: left;
-  display: flex; flex-direction: column; overflow: hidden; font-size: 11px; line-height: 1.2; color: inherit;
-  background: color-mix(in srgb, var(--c) 30%, var(--surface)); border-left: 2px solid color-mix(in srgb, var(--c) 80%, var(--text, #000)); }
-.goal-outer .inner b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.goal-outer .inner span { opacity: .75; font-size: 10px; }
-.goal-outer .inner.free { background: transparent; border-left-color: transparent; }
-.goal-outer .inner.free:hover { outline: 1px dashed color-mix(in srgb, var(--c) 60%, transparent); }
-.goal-outer .inner:not(.free):hover { filter: brightness(.97); outline: 1px solid var(--c); }
-.goal-outer .inner.done { opacity: .6; }
-.goal-outer .inner.missed { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--danger) 14%, var(--surface)) 0 6px, var(--surface) 6px 12px); }
-.goal-outer .inner.draggable { cursor: grab; touch-action: manipulation; -webkit-touch-callout: none; }
-.goal-outer .inner.dragging { opacity: .35; }
-.goal-outer .inner .rs { position: absolute; left: 0; right: 0; bottom: 0; height: min(7px, 35%); cursor: ns-resize; }
-@media (pointer: coarse) { .goal-outer .inner .rs { height: min(12px, 35%); } }
 .pop-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 
-/* Zielblöcke zusammenlegen (Ziehen auf einen Block desselben Ziels, siehe goalmerge.ts) */
-.item.ghost.merge { background: color-mix(in srgb, var(--c) 22%, var(--surface)); }
-.item.ghost.merge-bad { --c: var(--danger); background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
-.item.ghost.merge-bad b { white-space: normal; }
-.item.merge-target { outline: 2px solid var(--c); outline-offset: 1px; z-index: 2; }
+/* ===== Fokuszeit (focus.ts, FocusPanel.tsx) ===== */
+.item.focus-time { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 16%, var(--surface)) 0 8px, color-mix(in srgb, var(--c) 10%, var(--surface)) 8px 16px); }
+.item .focus-session { position: absolute; left: 3px; right: 3px; padding: 0 4px; border-radius: 3px; overflow: hidden; white-space: nowrap;
+  text-overflow: ellipsis; font-size: 10px; line-height: 1.3; pointer-events: none;
+  background: color-mix(in srgb, var(--c) 32%, var(--surface)); border-left: 2px solid var(--c); }
+.item .focus-session.run { outline: 1px solid var(--c); font-weight: 600; }
+.item .focus-session.done { opacity: .65; }
+.icon-btn .dot.live { background: var(--accent); }
+.focus-panel .focus-status { margin: 0 0 8px; }
+.focus-run { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.focus-run .fr-title { margin: 0; font-size: 15px; }
+.focus-run .fr-live { color: var(--accent); }
+.focus-run .fr-dur button { min-width: 0; }
+.focus-run .fr-start { align-self: flex-start; }
+.fr-pick { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow: auto; }
+.fr-group { margin: 4px 0 0; font-size: 12px; font-weight: 600; opacity: .75; }
+.fr-opt { text-align: left; }
+.focus-queue { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.focus-queue li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.focus-queue li.dragging { opacity: .4; }
+.focus-queue li.drop-here { box-shadow: 0 -2px 0 var(--accent); }
+.fq-handle { cursor: grab; opacity: .5; padding: 0 2px; }
+.fq-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.fq-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fq-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fq-meta { font-size: 12px; }
+.fq-risk { color: var(--danger); font-weight: 600; font-size: 12px; margin-left: 4px; }
+.fq-btns { display: flex; gap: 2px; }
+.fq-btns button, .fq-up { padding: 2px 6px; min-width: 0; font-size: 12px; }
+.focus-opt { border: none; padding: 0; margin: 8px 0; }
+.focus-done-list { margin: 0; padding-left: 16px; font-size: 13px; }
+.issue-action { margin-left: 8px; padding: 2px 8px; font-size: 12px; }
 
 /* ===== Vorschläge beim Tippen (Suggest.tsx, suggest.ts) =====
    Liste im Fluss direkt unter dem Feld (nie abgeschnitten, auch im Popup und über der iPhone-Tastatur). */

@@ -98,7 +98,7 @@ describe('suggestTitles', () => {
   it('Quellen: Apple-Termine, Aufgaben, Ziele, Projektaufgaben, Zeitfenster', () => {
     const d = data({
       external: [ext({ id: 'x', title: 'Yoga', date: '2026-12-08', location: 'Studio', alarms: [15] })],
-      tasks: [task({ id: 't', title: 'Steuererklärung', minutes: 240, chunkMinutes: 60 })],
+      tasks: [task({ id: 't', title: 'Steuererklärung', minutes: 240 })],
       goals: [{ id: 'g', title: 'Sport', kind: 'sessions', target: 3, sessionMinutes: 45, window: 'any', days: [0, 1, 2, 3, 4, 5, 6], color: '#2a9d6f' }],
       projectTasks: [{ ...task({ id: 'p', title: 'Exposé schreiben', minutes: 120 }), projectId: 'pr', project: 'Thesis' }],
       events: [ev({ id: 'w', kind: 'window', placeId: 'uni', title: '', start: 13 * 60, end: 18 * 60, date: undefined, weekdays: [0] })],
@@ -107,7 +107,7 @@ describe('suggestTitles', () => {
     const yoga = suggestTitles(idx, 'yo')[0];
     expect(yoga).toMatchObject({ kind: 'external', color: '#ff0000', hint: 'Di 18:00–19:30 · 📍 Studio · Privat' });
     expect(yoga.attrs).toEqual({ duration: 90, location: 'Studio', appleCalendar: 'cal-privat', alarms: [15] });
-    expect(suggestTitles(idx, 'steu')[0].attrs).toMatchObject({ duration: 60, minutes: 240, chunkMinutes: 60 });
+    expect(suggestTitles(idx, 'steu')[0].attrs).toMatchObject({ duration: 240, minutes: 240 });
     expect(suggestTitles(idx, 'sport')[0]).toMatchObject({ kind: 'goal', attrs: { duration: 45 } });
     expect(suggestTitles(idx, 'expo')[0]).toMatchObject({ kind: 'project', hint: 'Projekt Thesis · 2 h' });
     expect(suggestTitles(idx, 'uni')[0]).toMatchObject({ kind: 'window', attrs: { placeId: 'uni', duration: 300 } });
@@ -155,7 +155,7 @@ describe('Übernehmen', () => {
   const d = data({
     events: [ev({ id: 'a', title: 'Physio', date: '2026-12-02', start: 17 * 60, end: 17 * 60 + 45, placeId: 'uni', alarms: [30], travelBefore: 15, travelAfter: 10, appleCalendar: 'cal-privat' })],
     external: [ext({ id: 'x', title: 'Geburtstag Oma', date: '2026-11-20', allDay: true, start: 0, end: 1440 })],
-    tasks: [task({ id: 't', title: 'Wäsche', minutes: 30, priority: 3, window: 'evening', location: 'Keller', notes: 'nicht kopieren' })],
+    tasks: [task({ id: 't', title: 'Wäsche', minutes: 30, priority: 3, location: 'Keller', notes: 'nicht kopieren' })],
   });
   const idx = suggestIndex(d, TODAY);
 
@@ -172,8 +172,8 @@ describe('Übernehmen', () => {
     expect(p).toEqual({ title: 'Geburtstag Oma', allDay: true, appleCalendar: 'cal-privat' });
   });
 
-  it('Aufgabe: Aufwand, Priorität, Tageszeit, Ort – keine Notizen', () => {
-    expect(defined(taskPatch(suggestTitles(idx, 'wae')[0]))).toEqual({ title: 'Wäsche', minutes: 30, priority: 3, window: 'evening', location: 'Keller' });
+  it('Aufgabe: Aufwand, Priorität, Ort – keine Notizen', () => {
+    expect(defined(taskPatch(suggestTitles(idx, 'wae')[0]))).toEqual({ title: 'Wäsche', minutes: 30, priority: 3, location: 'Keller' });
   });
 
   it('Aufgabe aus einem Termin: Dauer wird Aufwand', () => {

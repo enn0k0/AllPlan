@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { analyze, earlyDoneNotes, Issue, planWeeks, replan } from './scheduler';
+import { analyze, Issue, planWeeks, replan } from './scheduler';
+import { autoEnd, focusIssues, runningSession } from './focus';
+import { FocusSheet } from './FocusPanel';
 import { MOVE_HINT_MS, relocations } from './relocate';
 import { loadData, saveData } from './store';
 import { addDays, minToHm, nowInfo, weekStartOf } from './time';
 import { CarouselPages, useCarousel } from './swipe';
-import { Data } from './types';
+import { Data, FocusRef } from './types';
 import { archiveOld } from './archive';
 import { dueReminders } from './extras';
 import { BlockDialog, ExternalDialog } from './BlockDialog';
@@ -26,14 +28,13 @@ import { useUndo } from './undo';
 import { AccountPanel, SyncBadge, usePlannerSync, useSyncState } from './Account';
 import { assignableCalendars } from './appleCalendars';
 import { Sheet } from './Sheet';
-import { GearIcon, ManageIcon, PlusIcon, ProjectsIcon, UndoIcon } from './icons';
+import { FocusIcon, GearIcon, ManageIcon, PlusIcon, ProjectsIcon, UndoIcon } from './icons';
 import { useProjects } from './projects/useProjects';
 import { ProjectsSheet, ProjectSuggestions, ProjectsTarget } from './projects/ProjectsUI';
 import { TokensPanel } from './projects/TokensPanel';
 import { syncMirror } from './projects/adapter';
 import type { ProjectStore } from './projects/store';
 import { doneColumn } from './projects/model';
-import type { EstimateChange } from './extend';
 import { isAtToday, nextFullHour, todayTarget } from './today';
 import { H } from './DayColumn';
 import { Popup } from './Popup';
@@ -45,7 +46,7 @@ import { readLocalPush, refreshSubscription } from './push';
 type Tab = 'assistant' | 'goals' | 'tasks' | 'events' | 'places' | 'absences';
 const TABS: [Tab, string][] = [['assistant', 'Assistent'], ['goals', 'Ziele'], ['tasks', 'Aufgaben'], ['events', 'Termine'], ['places', 'Orte'], ['absences', 'Urlaub']];
 /** Geöffnetes Sheet: Verwalten (mit Reiter) oder Einstellungen */
-type Open = { kind: 'manage'; tab: Tab; editEvent?: string } | { kind: 'settings' } | { kind: 'projects' } | null;
+type Open = { kind: 'manage'; tab: Tab; editEvent?: string } | { kind: 'settings' } | { kind: 'projects' } | { kind: 'focus' } | null;
 
 const notifySupport = () => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
 
@@ -101,23 +102,17 @@ export default function App() {
     if (!psnap.ready) return;
     setData(d => {
       const m = syncMirror(d, psnap.projects, psnap.items);
-      if (m === d) return d;
-      const n = plan(m);
-      // Aufgabe eines Ziels erledigt: kurz melden, wer ihre Zielzeit bekommt (Planen geschieht hier sofort)
-      const notes = earlyDoneNotes(d, n, nowInfo());
-      if (notes.length) queueMicrotask(() => setToast(notes.join(' ')));
-      return n;
+      return m === d ? d : plan(m);
     });
   }, [psnap, data.blocks, data.goals, plan]);
-  // Block verlängert (extend.ts): gewachsene Schätzung einer Projektaufgabe im Projektmanager übernehmen (Aufgaben
-  // des Planers ändert extend.ts direkt in den Daten)
-  // (stabil über eine Ref, damit das memoisierte Kalenderraster nicht bei jedem Projektstand neu rendert)
-  const pRef = useRef({ projects, psnap });
-  pRef.current = { projects, psnap };
-  const bumpEstimate = useCallback((e: EstimateChange) => {
-    const { projects: ps, psnap: snap } = pRef.current;
-    if (e.type === 'project' && snap.items.some(x => x.id === e.id)) ps.updateItem(e.id, { estimate: e.to });
-  }, []);
+  // Fokuszeit: Punkt erledigt – eine Projektaufgabe kommt im Projektmanager in die Spalte „Erledigt“ (den Planer
+  // aktualisiert stopSession/finishRef selbst, siehe focus.ts)
+  const focusDone = useCallback((r: FocusRef) => {
+    if (r.type !== 'project') return;
+    const it = psnap.items.find(x => x.id === r.id);
+    const col = doneColumn(psnap.projects.find(p => p.id === it?.projectId)?.columns ?? []);
+    if (it && col && it.status !== col) projects.updateItem(r.id, { status: col });
+  }, [psnap, projects]);
   const [pTarget, setPTarget] = useState<ProjectsTarget | null>(null);
   const pSeq = useRef(0);
   const openProjects = useCallback((t: { projectId?: string; itemId?: string } = {}) => {
@@ -200,7 +195,10 @@ export default function App() {
     const tick = () => {
       const n = nowInfo();
       setNow(n);
-      setData(d => plan(d));
+      // Fokus-Einheit mit abgelaufener Dauer beenden (kurzer Hinweis)
+      const before = runningSession(dataRef.current);
+      setData(d => plan(autoEnd(d, n)));
+      if (before && autoEnd(dataRef.current, n) !== dataRef.current) setToast(`Fokus-Einheit „${before.title}“ ist um`);
       const d = dataRef.current;
       // Erinnerungen: alarms von Block/Quelle/Termin, sonst die Standard-Erinnerung (settings.defaultAlarms)
       for (const it of dueReminders(d, n, notified.current)) {
@@ -253,6 +251,7 @@ export default function App() {
   const issues = useMemo(() => [
     ...moves.filter(m => Date.now() - m.at < MOVE_HINT_MS).map(m => m.issue),
     ...analyze(data, ws, now),
+    ...focusIssues(data, ws, now),
   ], [data, ws, now, moves]);
   const warn = issues.some(i => i.level === 'error' || i.level === 'warn');
   const block = sel?.kind === 'block' ? data.blocks.find(b => b.id === sel.id) : undefined;
@@ -272,6 +271,8 @@ export default function App() {
         <div className="actions">
           <button className="icon-btn" aria-label="Neuer Eintrag" title="Neuer Eintrag"
             onClick={() => { const start = nextFullHour(nowInfo().min); setCreate({ date: day, start, end: start + 60 }); }}><PlusIcon /></button>
+          <button className={'icon-btn' + (runningSession(data) ? ' has-dot' : '')} aria-label="Fokus" title="Fokuszeit: Fokus-Liste, laufende Einheit, Einstellungen"
+            onClick={() => setSheet({ kind: 'focus' })}><FocusIcon />{runningSession(data) && <span className="dot live" aria-hidden />}</button>
           <button className="icon-btn" aria-label="Projekte" title="Projekte (Board, Liste, Galerie)" onClick={() => openProjects()}><ProjectsIcon /></button>
           <button className={'icon-btn' + (warn ? ' has-dot' : '')} aria-label={warn ? 'Verwalten (Hinweise vorhanden)' : 'Verwalten'}
             title="Ziele, Aufgaben, Termine, Orte, Urlaub, Hinweise" onClick={() => openManage(warn ? 'assistant' : lastTab.current)}>
@@ -287,8 +288,8 @@ export default function App() {
             <WeekStrip day={day} today={now.date} summarize={summarize} onPick={goDay} onWeek={dir => goDay(addDays(day, 7 * dir))} />
           )}
           <div ref={calRef} className={'cal-scroll' + (swipeOn ? ' swipeable' : '')} {...swipe}>
-            {shown === 'week' && <WeekView data={data} ws={ws} focusDay={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} onEstimate={bumpEstimate} />}
-            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} onEstimate={bumpEstimate} />}
+            {shown === 'week' && <WeekView data={data} ws={ws} focusDay={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
+            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
             {shown === 'month' && (
               <CarouselPages fill cur={monthStartOf(day)} prev={monthStartOf(addMonths(day, -1))} next={monthStartOf(addMonths(day, 1))}
                 render={m => <MonthView month={m} today={now.date} summarize={summarize} onPickDay={openDay} />} />
@@ -331,6 +332,11 @@ export default function App() {
           <SettingsPanel data={data} update={update} projects={projects} />
         </Sheet>
       )}
+      {sheet?.kind === 'focus' && (
+        <Sheet title="Fokuszeit" onClose={closeSheet}>
+          <FocusSheet data={data} update={update} onDone={focusDone} projects={psnap.projects} />
+        </Sheet>
+      )}
       {sheet?.kind === 'projects' && (
         <ProjectsSheet store={projects} snap={psnap} data={data} today={now.date} loggedIn={loggedIn} target={pTarget} onClose={closeSheet} />
       )}
@@ -338,17 +344,12 @@ export default function App() {
       {(block || ev || ext) && (
         <Popup onClose={() => setSel(null)} anchor={anchor} label={block ? 'Block' : ext ? 'Apple-Termin' : 'Termin'}>
             {block && <BlockDialog key={block.id} data={data} block={block} update={update} onClose={() => setSel(null)}
-              onMessage={setToast} onEstimate={bumpEstimate}
-              onOpenItem={(projectId, itemId) => openProjects({ projectId, itemId })}
-              onTaskDone={itemId => {
-                const it = psnap.items.find(x => x.id === itemId);
-                const col = doneColumn(psnap.projects.find(p => p.id === it?.projectId)?.columns ?? []);
-                if (it && col) projects.updateItem(itemId, { status: col });
-              }} />}
+              onMessage={setToast} onFocusDone={focusDone}
+              onOpenItem={(projectId, itemId) => openProjects({ projectId, itemId })} />}
             {ext && <ExternalDialog ev={ext} data={data} onClose={() => setSel(null)} />}
             {ev && sel?.kind === 'event' && (
               <EventDialog key={`${ev.id}|${sel.date}`} data={data} ev={ev} date={sel.date} update={update}
-                onClose={() => setSel(null)} onEdit={() => { openManage('events', ev.id); setSel(null); }} />
+                onFocusDone={focusDone} onClose={() => setSel(null)} onEdit={() => { openManage('events', ev.id); setSel(null); }} />
             )}
         </Popup>
       )}

@@ -41,15 +41,6 @@ describe('planWeek', () => {
     planned.forEach(b => expect(b.date >= '2026-12-01').toBe(true));
   });
 
-  it('plant Aufgaben vor der Deadline und splittet lange Aufgaben', () => {
-    const d = base();
-    d.tasks = [{ id: 't', title: 'Steuer', minutes: 180, deadline: '2026-12-02', priority: 1, done: false }];
-    const blocks = planWeek(d, WS, { date: WS, min: 0 }).filter(b => b.source.type === 'task');
-    expect(blocks.reduce((s, b) => s + b.end - b.start, 0)).toBe(180);
-    blocks.forEach(b => expect(b.date <= '2026-12-02').toBe(true));
-    noClash(d, blocks);
-  });
-
   it('meldet überschneidende Termine', () => {
     const d = base();
     d.events.push({ id: 'arzt', title: 'Arzt', start: 600, end: 660, date: WS });

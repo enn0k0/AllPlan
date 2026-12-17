@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { planWeek } from './scheduler';
 import { emptyData } from './store';
-import { Block, Data, Goal, Task } from './types';
+import { Block, Data, Goal } from './types';
 import { addDays } from './time';
 
 const WS = '2026-11-30'; // Montag
@@ -107,26 +107,5 @@ describe('Stunden-Ziele: Mindestblock ist nur Untergrenze', () => {
     expect(mine(bs, 's').map(len)).toEqual([30, 30, 30]);
     expect(mine(bs, 'd')).toHaveLength(7);
     mine(bs, 'd').forEach(b => expect(len(b)).toBe(10));
-  });
-});
-
-describe('Aufgaben: sinnvolle Stücke', () => {
-  const task = (p: Partial<Task>): Task => ({ id: 't', title: 'T', minutes: 240, priority: 1, done: false, ...p });
-
-  it('chunkMinutes bleibt die Blocklänge', () => {
-    const d = data();
-    d.tasks = [task({ chunkMinutes: 60, deadline: addDays(WS, 6) })];
-    const bs = mine(planWeek(d, WS, { date: WS, min: 0 }), 't');
-    expect(bs.map(len)).toEqual([60, 60, 60, 60]);
-  });
-
-  it('passt ein Stück nirgends mehr ganz, wird die größte freie Lücke genutzt statt nichts', () => {
-    const d = data();
-    d.settings.buffer = 0;
-    d.tasks = [task({ minutes: 120, deadline: WS })];
-    d.events = [{ id: 'a', title: 'A', start: 8 * 60, end: 22 * 60, date: WS }, { id: 'b', title: 'B', start: 7 * 60 + 30, end: 7 * 60 + 45, date: WS }];
-    // frei: 7:00–7:30 (30), 7:45–8:00 (15); Stücke unter 30 min werden nicht erzeugt
-    const bs = mine(planWeek(d, WS, { date: WS, min: 0 }), 't');
-    expect(bs.map(len)).toEqual([30]);
   });
 });
