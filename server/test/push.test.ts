@@ -6,7 +6,7 @@ import { saveDoc } from '../src/doc';
 import { kvSet } from '../src/db';
 import type { Data } from '../src/types';
 import { b64urlDecode, b64urlEncode, decryptPayload, verifyVapidJwt } from '../src/push/crypto';
-import { buildCandidates, combine, encodeMessage, inQuietHours, inText, notifySettings, selectDue, weeklyText } from '../src/push/plan';
+import { buildCandidates, combine, encodeMessage, inQuietHours, inText, notifySettings, pausedOn, selectDue, weeklyText } from '../src/push/plan';
 import { endpointProblem, FetchFn } from '../src/push/send';
 import { blockToIcs, eventToIcs, effectiveExtras } from '../src/ics/generate';
 import { reverse } from '../src/apple/plan';
@@ -145,6 +145,22 @@ describe('Push: Einstellungen und Auswahl', () => {
     const w = buildCandidates(d, TZ, Date.UTC(2026, 11, 13, 16, 50)).find(c => c.kind === 'weekly')!;
     expect(w.key).toBe('w:2026-12-07');
     expect(w.at).toBe(Date.UTC(2026, 11, 13, 17));
+  });
+
+  it('Pause („Nur leeren“ in der App): kein „verpasst“, Briefing nennt die Pause, pausierte Woche ohne Wochenbilanz', () => {
+    const d = data({ pauses: [{ id: 'day:2026-12-11', kind: 'day', date: '2026-12-11' }] }, { briefing: true, weekly: true });
+    expect(pausedOn(d, '2026-12-11')).toBe('day');
+    expect(pausedOn(d, '2026-12-10')).toBeUndefined();
+    d.blocks[0].status = 'missed';
+    const now = berlin(19, 5);
+    expect(selectDue(buildCandidates(d, TZ, now, true), now, new Set(), false).due.filter(c => c.kind === 'missed')).toEqual([]);
+    expect(buildCandidates(d, TZ, berlin(6)).find(c => c.kind === 'briefing')!.body).toContain('Pause – heute wird nichts automatisch geplant.');
+    const w = data({ pauses: [{ id: 'week:2026-12-07', kind: 'week', date: '2026-12-07' }] }, { weekly: true });
+    expect(pausedOn(w, '2026-12-13')).toBe('week');
+    expect(weeklyText(w, '2026-12-07')).toBeNull();
+    expect(buildCandidates(w, TZ, Date.UTC(2026, 11, 13, 16, 50)).some(c => c.kind === 'weekly')).toBe(false);
+    // ungültige Einträge stören nicht
+    expect(pausedOn(data({ pauses: [null, 'x', { kind: 'day' }] as unknown as Data['pauses'] }), '2026-12-11')).toBeUndefined();
   });
 
   it('Urlaub: wöchentliche Termine ohne Erinnerung', () => {

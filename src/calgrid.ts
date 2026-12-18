@@ -1,7 +1,7 @@
 /**
  * Datumsraster und Tageszusammenfassungen für Monats- und Jahresansicht (reine Funktionen, ohne React).
  */
-import { activeEvents, absenceOn, externalOn, titleOf, windowsOn } from './scheduler';
+import { activeEvents, absenceOn, externalOn, pauseOn, titleOf, windowsOn } from './scheduler';
 import { placeById } from './places';
 import { allDayOn } from './allday';
 import { safeHex } from './appleCalendars';
@@ -76,6 +76,8 @@ export interface DaySummary {
   date: string;
   entries: DayEntry[];
   absence?: Absence;
+  /** Tag pausiert („Nur leeren“, siehe reset.ts) */
+  paused?: boolean;
   /** Verschiedene Farben der Einträge in Reihenfolge des Auftretens (für Punkte). */
   colors: string[];
   /** Zeitfenster an Orten (nur dezent angezeigt; keine Einträge). */
@@ -140,7 +142,7 @@ export function makeSummarizer(data: Data): (date: string) => DaySummary {
       const p = placeById(data, w.placeId)!;
       return { key: w.id, name: p.name, color: safeHex(p.color) ?? 'var(--event)', start: w.start, end: w.end };
     });
-    const s: DaySummary = { date, entries, absence: absenceOn(data, date), colors, windows };
+    const s: DaySummary = { date, entries, absence: absenceOn(data, date), colors, windows, ...(pauseOn(data, date) ? { paused: true } : {}) };
     cache.set(date, s);
     return s;
   };

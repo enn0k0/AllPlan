@@ -39,7 +39,7 @@ const StripWeek = memo(function StripWeek({ ws, sel, today, summarize, onPick }:
     <div className="wstrip" role="tablist" aria-label="Tag der Woche wählen">
       {weekDays(ws).map((d, i) => {
         const s = summarize(d);
-        const cls = 'wstrip-day' + (d === sel ? ' sel' : '') + (d === today ? ' today' : '') + (s.absence ? ' absent' : '') + (i >= 5 ? ' we' : '');
+        const cls = 'wstrip-day' + (d === sel ? ' sel' : '') + (d === today ? ' today' : '') + (s.absence ? ' absent' : '') + (s.paused ? ' paused' : '') + (i >= 5 ? ' we' : '');
         return (
           <button key={d} type="button" role="tab" aria-selected={d === sel} className={cls}
             aria-label={`${WEEKDAYS[i]} ${parseISODate(d).getDate()}.${d === today ? ' (heute)' : ''}`} onClick={() => onPick(d)}>

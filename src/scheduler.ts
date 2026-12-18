@@ -1,4 +1,4 @@
-import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, ID, PlacePrefs, ProjectTask, Task, WINDOWS } from './types';
+import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, ID, Pause, PlacePrefs, ProjectTask, Task, WINDOWS } from './types';
 import { isWindow, placeById, prefsOf } from './places';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
 import { segmentOn } from './multiday';
@@ -78,6 +78,19 @@ export function eventsOn(date: string, events: FixedEvent[]) {
 /** Die (zuerst eingetragene) Abwesenheit, in die der Tag fällt. */
 export function absenceOn(data: Pick<Data, 'absences'>, date: string): Absence | undefined {
   return (data.absences ?? []).find(a => a.from <= date && date <= a.to);
+}
+
+/** Pause der Woche ws („Woche pausieren“, siehe reset.ts). */
+export function weekPause(data: Pick<Data, 'pauses'>, ws: string): Pause | undefined {
+  return (data.pauses ?? []).find(p => p.kind === 'week' && p.date === ws);
+}
+
+/**
+ * Pause, in die der Tag fällt: die Pause des Tags („Tag leeren“) bzw. der ganzen Woche. Der Planer legt dort nichts
+ * hin (wie an einem freien Tag); anders als Urlaub kürzt sie keine Ziele.
+ */
+export function pauseOn(data: Pick<Data, 'pauses'>, date: string): Pause | undefined {
+  return (data.pauses ?? []).find(p => p.kind === 'day' && p.date === date) ?? weekPause(data, weekStartOf(date));
 }
 
 /** Bezeichnung in der Oberfläche: immer „Urlaub“, mit eigenem Titel dahinter (z. B. „Urlaub: Krank“). */
@@ -304,8 +317,8 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   const load: Record<string, number> = {};
   for (const d of days) {
     const lo = d === now.date ? Math.max(st.dayStart, ceil15(now.min)) : st.dayStart;
-    // Freie Tage und Abwesenheiten: keine neuen Ziele (behaltene Blöcke und Termine bleiben unberührt).
-    const off = freeDays.includes(weekdayOf(d)) || !!absenceOn(data, d);
+    // Freie Tage, Abwesenheiten und Pausen: keine neuen Ziele (behaltene Blöcke und Termine bleiben unberührt).
+    const off = freeDays.includes(weekdayOf(d)) || !!absenceOn(data, d) || !!pauseOn(data, d);
     let iv: Iv[] = d < now.date || lo >= st.dayEnd || off ? [] : [[lo, st.dayEnd]];
     for (const e of activeEvents(data, d)) {
       const sp = eventSpan(e); // Fahrtzeit gilt als belegt, Puffer kommt hinzu
@@ -944,7 +957,9 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
 
   const current = ws >= weekStartOf(now.date);
   const missingOf = (g: Goal) => goalMissing(data, g, ws, wb, now);
-  if (current) {
+  // Pausierte Woche: bewusst leer – keine Warnungen zu offenen Zielen, keine Hinweise zu Zeitfenstern
+  const paused = !!weekPause(data, ws);
+  if (current && !paused) {
     for (const g of plannedGoals(data)) {
       const missing = missingOf(g);
       if (missing > 0.01)
@@ -955,11 +970,12 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
     }
   }
 
-  if (ws >= weekStartOf(now.date)) issues.push(...placeHints(data, ws, now));
+  if (ws >= weekStartOf(now.date) && !paused) issues.push(...placeHints(data, ws, now));
 
   // Verpasste Blöcke: eine Zeile je Ziel/Aufgabe (statt je Block), mit dem tatsächlichen Ergebnis des Neuplanens
   const missed = new Map<string, Block[]>();
-  for (const b of wb) if (b.status === 'missed') missed.set(`${b.source.type}|${b.source.id}`, [...(missed.get(`${b.source.type}|${b.source.id}`) ?? []), b]);
+  // Pausierte Tage: nicht als „Verpasst“ melden (der Tag ist bewusst frei)
+  for (const b of wb) if (b.status === 'missed' && !pauseOn(data, b.date)) missed.set(`${b.source.type}|${b.source.id}`, [...(missed.get(`${b.source.type}|${b.source.id}`) ?? []), b]);
   for (const bs of missed.values()) {
     const b0 = bs[0];
     const src = blockSource(data, b0);
@@ -991,7 +1007,7 @@ export function goalMissing(data: Data, g: Goal, ws: string, wb: Block[], now: N
   if (g.kind === 'daily') {
     const free = data.settings.freeDays ?? [];
     return weekDays(ws).filter(d => (d > now.date || (d === now.date && now.min < data.settings.dayEnd && !missedToday(data, g.id, now)))
-      && goalDays(g, free).includes(weekdayOf(d)) && !absenceOn(data, d)
+      && goalDays(g, free).includes(weekdayOf(d)) && !absenceOn(data, d) && !pauseOn(data, d)
       && !wb.some(b => b.date === d && isOf(b, 'goal', g.id) && counts(b))).length;
   }
   const p = goalProgress(g, wb, effectiveTarget(data, g, ws));

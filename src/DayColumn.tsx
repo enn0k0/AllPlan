@@ -1,5 +1,5 @@
 import { useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
-import { absenceOn, activeEvents, externalOn, isFocusBlock, isFocusEvent, titleOf, windowsOn } from './scheduler';
+import { absenceOn, activeEvents, externalOn, isFocusBlock, isFocusEvent, pauseOn, titleOf, windowsOn } from './scheduler';
 import { blockLocation } from './extras';
 import { eventTitle, itemPlace, placeById } from './places';
 import { reschedulable } from './blockMove';
@@ -181,7 +181,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
   const createSeg = creating && rangeSegment(creating, d);
 
   return (
-    <div ref={colRef} className={'day' + (d < now.date ? ' past' : '') + (absenceOn(data, d) ? ' absent' : '')} data-date={d}
+    <div ref={colRef} className={'day' + (d < now.date ? ' past' : '') + (absenceOn(data, d) ? ' absent' : '') + (pauseOn(data, d) ? ' paused' : '')} data-date={d}
       onPointerDown={e => { if (e.target === e.currentTarget) onEmptyDown?.(e, d); }}
       onClick={e => { if (e.target === e.currentTarget) onEmptyClick(d, e.clientY); }}>
       {wins.map(w => {

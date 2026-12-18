@@ -1,9 +1,9 @@
 import { memo, PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { absenceOn, externalOn, titleOf, urlaubLabel, weekDays } from './scheduler';
+import { absenceOn, externalOn, pauseOn, titleOf, urlaubLabel, weekDays } from './scheduler';
 import { clamp, scrollParent, snap15, startGesture } from './dnd';
 import { DayColumn, Drag, DragMode, externalColor, H, Item, itemColor, Selection } from './DayColumn';
 import { addDays, minToHm, Now, nowInfo, parseISODate, weekdayOf, weekStartOf, WEEKDAYS } from './time';
-import { Data } from './types';
+import { Data, Pause } from './types';
 import { moveOccurrence, resetOccurrence } from './exceptions';
 import { rescheduleBlock } from './blockMove';
 import { planExtendTo } from './extend';
@@ -47,6 +47,8 @@ interface Props {
   scrollTo?: GridScroll | null;
   /** gewählter Tag: ist er heute, wird die Heute-Markierung im Tageskopf hervorgehoben */
   focusDay?: string;
+  /** „Pause“ im Tageskopf angetippt (pausierter Tag bzw. Woche, siehe reset.ts): Pause aufheben anbieten */
+  onPause?: (p: Pause, anchor: DOMRect) => void;
 }
 
 /** Rückmeldungen der Tagesspalten – über eine stabile Hülle, damit memoisierte Spalten nicht neu rendern */
@@ -103,7 +105,7 @@ export function scrollGridTo(el: Element | null, min: number, pad = 8, extend = 
 /** Kalenderraster mit beliebig vielen Tagesspalten (Woche = 7, Tag = 1). */
 export const WeekView = memo(WeekViewImpl);
 
-function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysProp, scrollTo, focusDay }: Props) {
+function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysProp, scrollTo, focusDay, onPause }: Props) {
   const days = daysProp ?? weekDays(ws);
   const st = data.settings;
   // Das Raster zeigt immer den ganzen Tag (0–24 Uhr); beim Öffnen steht der Tagesbeginn oben.
@@ -342,9 +344,10 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
   const xr = useMemo(() => externalRanges(data.external), [data.external]);
   const headCell = (d: string) => {
     const away = absenceOn(data, d);
+    const pause = pauseOn(data, d);
     const ghost = adrag && daySegment(adrag, d);
     return (
-      <div key={d} className={'dh' + (d === now.date ? ' today' + (d === focusDay ? ' focus' : '') : '') + (away ? ' absent' : '')}
+      <div key={d} className={'dh' + (d === now.date ? ' today' + (d === focusDay ? ' focus' : '') : '') + (away ? ' absent' : '') + (pause ? ' paused' : '')}
         onClick={e => {
           // freie Stelle der Ganztagszeile: ganztägigen Termin anlegen (wie in Apple Kalender)
           if (e.target !== e.currentTarget || suppressed()) return;
@@ -352,6 +355,12 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
         }}>
         {!single && <>{WEEKDAYS[weekdayOf(d)]} <b>{parseISODate(d).getDate()}</b></>}
         {away && <span className="abs" title={`${urlaubLabel(away)} – es wird nichts automatisch geplant`}>🏖 {away.title}</span>}
+        {pause && (
+          <button type="button" className="pause-tag" data-pause={pause.id}
+            aria-label={pause.kind === 'week' ? 'Woche pausiert – Pause aufheben' : 'Tag pausiert – Pause aufheben'}
+            title={(pause.kind === 'week' ? 'Woche pausiert' : 'Tag pausiert') + ': hier wird nichts geplant. Antippen, um die Pause aufzuheben.'}
+            onClick={e => { e.stopPropagation(); onPause?.(pause, e.currentTarget.getBoundingClientRect()); }}>⏸ Pause</button>
+        )}
         {allDayOn(data, d).map(ev => {
           const full = (ev.date && data.events.find(x => x.id === ev.id)) || ev;
           const seg = full.date ? daySegment(full as DaySpan, d) : { first: true, last: true };
@@ -391,7 +400,7 @@ function WeekViewImpl({ data, ws, now, onSelect, update, onCreate, days: daysPro
     <div ref={root} className={'week full' + (single ? ' single' : '')} onPointerDownCapture={() => { suppressUntil.current = 0; }}
       style={{ ['--h' as string]: `${H}px`, ['--n' as string]: days.length, ['--plan-a' as string]: `${y(st.dayStart)}px`, ['--plan-b' as string]: `${y(st.dayEnd)}px` }}>
       {/* Tagesansicht: Datum steht schon in der Wochenleiste – hier nur eine schmale Ganztagszeile (Abwesenheit, Apple ganztägig) */}
-      {(!single || allDays.some(d => absenceOn(data, d) || externalOn(data, d, true).length || allDayOn(data, d).length)) && <div className={'week-head' + (single ? ' allday-row' : '')}>
+      {(!single || allDays.some(d => absenceOn(data, d) || pauseOn(data, d) || externalOn(data, d, true).length || allDayOn(data, d).length)) && <div className={'week-head' + (single ? ' allday-row' : '')}>
         <div />
         <div className="car-clip">
           <div className="car-track">

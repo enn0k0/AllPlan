@@ -1,4 +1,4 @@
-import { Data, Settings } from './types';
+import { Data, Pause, Settings } from './types';
 import { addDays, nowInfo, uid } from './time';
 import { archiveOld } from './archive';
 import { LEGACY_APPEARANCE_KEYS, normalizeAppearance } from './theme';
@@ -164,7 +164,23 @@ export function normalize(d: Partial<Data>): Data {
     ...(d.projectTasks !== undefined ? { projectTasks: arr<NonNullable<Data['projectTasks']>[number]>(d.projectTasks) } : {}),
     ...(d.focusSessions !== undefined ? { focusSessions: arr<NonNullable<Data['focusSessions']>[number]>(d.focusSessions) } : {}),
     ...(d.focus !== undefined ? { focus: normalizeFocus(d.focus) } : {}),
+    ...(d.pauses !== undefined ? { pauses: normalizePauses(d.pauses) } : {}),
   };
+}
+
+/**
+ * Pausen („Nur leeren“, siehe reset.ts): nur gültige Einträge (Art 'day'/'week', Datum 'YYYY-MM-DD'); die id ergibt
+ * sich aus Art und Datum (zwei Geräte legen dieselbe Pause an), doppelte fallen weg. Neues optionales Feld ohne
+ * Versionswechsel: ältere App-Stände reichen es unverändert durch (normalize übernimmt unbekannte Felder).
+ */
+export function normalizePauses(x: unknown): Pause[] {
+  const out: Pause[] = [];
+  for (const p of arr<Record<string, unknown>>(x)) {
+    if (!p || typeof p !== 'object' || (p.kind !== 'day' && p.kind !== 'week') || typeof p.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.date)) continue;
+    const id = `${p.kind}:${p.date}`;
+    if (!out.some(o => o.id === id)) out.push({ id, kind: p.kind, date: p.date });
+  }
+  return out;
 }
 
 /** Fokus-Einstellungen: nur Listen aus Zeichenketten. */

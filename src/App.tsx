@@ -6,7 +6,7 @@ import { MOVE_HINT_MS, relocations } from './relocate';
 import { loadData, saveData } from './store';
 import { addDays, minToHm, nowInfo, weekStartOf } from './time';
 import { CarouselPages, useCarousel } from './swipe';
-import { Data, FocusRef } from './types';
+import { Data, FocusRef, Pause } from './types';
 import { archiveOld } from './archive';
 import { dueReminders } from './extras';
 import { BlockDialog, ExternalDialog } from './BlockDialog';
@@ -28,7 +28,9 @@ import { useUndo } from './undo';
 import { AccountPanel, SyncBadge, useAppleActive, usePlannerSync, useSyncState } from './Account';
 import { assignableCalendars } from './appleCalendars';
 import { Sheet } from './Sheet';
-import { FocusIcon, GearIcon, ManageIcon, PlusIcon, ProjectsIcon, UndoIcon } from './icons';
+import { FocusIcon, GearIcon, ManageIcon, PlusIcon, ProjectsIcon, ReplanIcon, UndoIcon } from './icons';
+import { ReplanMenu } from './ReplanMenu';
+import type { ReplanAction } from './reset';
 import { useProjects } from './projects/useProjects';
 import { ProjectsSheet, ProjectSuggestions, ProjectsTarget } from './projects/ProjectsUI';
 import { TokensPanel } from './projects/TokensPanel';
@@ -64,6 +66,9 @@ export default function App() {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const select = useCallback((s: Selection, a?: DOMRect) => { setSel(s); setAnchor(a ?? null); }, []);
   const [toast, setToast] = useState<string | null>(null);
+  // Menü „Neu planen…“ (Wochenansicht) bzw. „Pause aufheben“ vom Tageskopf; anchor = Knopf/„Pause“
+  const [replanMenu, setReplanMenu] = useState<{ anchor: DOMRect | null; initial?: ReplanAction } | null>(null);
+  const onPause = useCallback((p: Pause, a: DOMRect) => setReplanMenu({ anchor: a, initial: { type: 'release', id: p.id } }), []);
   const [notify, setNotify] = useState<string>(notifySupport);
   // Kalender-Bedienung: Ansicht, angezeigter Tag (Tagesansicht), Anlegen-Dialog
   const [view, setView] = useState<CalView>(defaultView);
@@ -271,7 +276,11 @@ export default function App() {
           <SyncBadge client={sync} onOpen={() => setSheet({ kind: 'settings' })} />
         </div>
         <CalendarNav view={shown} setView={changeView} day={day} setDay={d => { setDay(d); setScrollReq(null); }} ws={ws}
-          setWs={w => { setWs(w); setScrollReq(null); }} today={now.date} onToday={goToday} atToday={atToday} noDay={landscape} />
+          setWs={w => { setWs(w); setScrollReq(null); }} today={now.date} onToday={goToday} atToday={atToday} noDay={landscape}
+          extra={shown === 'week' ? (
+            <button className="step replan-btn" aria-label="Neu planen…" title="Neu planen…: Woche oder ein Ziel neu verteilen, Tag/Woche leeren"
+              aria-haspopup="dialog" onClick={e => setReplanMenu({ anchor: e.currentTarget.getBoundingClientRect() })}><ReplanIcon /></button>
+          ) : undefined} />
         <div className="actions">
           <button className="icon-btn" aria-label="Neuer Eintrag" title="Neuer Eintrag"
             onClick={() => { const start = nextFullHour(nowInfo().min); setCreate({ date: day, start, end: start + 60 }); }}><PlusIcon /></button>
@@ -292,8 +301,8 @@ export default function App() {
             <WeekStrip day={day} today={now.date} summarize={summarize} onPick={goDay} onWeek={dir => goDay(addDays(day, 7 * dir))} />
           )}
           <div ref={calRef} className={'cal-scroll' + (swipeOn ? ' swipeable' : '')} {...swipe}>
-            {shown === 'week' && <WeekView data={data} ws={ws} focusDay={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
-            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} />}
+            {shown === 'week' && <WeekView data={data} ws={ws} focusDay={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} onPause={onPause} />}
+            {shown === 'day' && <DayView data={data} ws={ws} day={day} now={now} onSelect={select} update={update} onCreate={setCreate} scrollTo={scrollReq} onPause={onPause} />}
             {shown === 'month' && (
               <CarouselPages fill cur={monthStartOf(day)} prev={monthStartOf(addMonths(day, -1))} next={monthStartOf(addMonths(day, 1))}
                 render={m => <MonthView month={m} today={now.date} summarize={summarize} onPickDay={openDay} />} />
@@ -356,6 +365,11 @@ export default function App() {
                 onFocusDone={focusDone} onClose={() => setSel(null)} onEdit={() => { openManage('events', ev.id); setSel(null); }} />
             )}
         </Popup>
+      )}
+
+      {replanMenu && (
+        <ReplanMenu data={data} ws={ws} now={now} update={update} plan={plan} anchor={replanMenu.anchor} initial={replanMenu.initial}
+          onMessage={setToast} onClose={() => setReplanMenu(null)} />
       )}
 
       {create && <CreateDialog at={create} data={data} update={update} appleCals={appleCals} onClose={() => setCreate(null)} />}

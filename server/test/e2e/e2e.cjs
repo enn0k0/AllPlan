@@ -1287,6 +1287,90 @@ const runningSessionOf = d => (d.focusSessions ?? []).find(s => s.end === undefi
     } catch (e) { await shot(B, 'x-fail-mac'); throw e; }
   });
 
+  await step('Neu planen (Mac): Menü → „Woche neu planen“ → Bestätigung → offene Blöcke neu verteilt; Tag leeren → „⏸ Pause“ → Pause aufheben', async () => {
+    try {
+    await closeSheet(B);
+    const nowMin = () => { const p = new Date().toLocaleTimeString('sv-SE', { timeZone: 'Europe/Berlin' }).split(':'); return +p[0] * 60 + +p[1]; };
+    const wsOf = x => { const t = new Date(`${x}T12:00:00Z`); t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7)); return t.toISOString().slice(0, 10); };
+    const ws = wsOf(today0());
+    const open = (d, n = nowMin()) => d.blocks.filter(b => b.weekStart === ws && (b.status === 'planned' || b.status === 'skipped') && (b.date > today0() || (b.date === today0() && b.start > n + 1)));
+    await B.getByRole('button', { name: 'Woche', exact: true }).click();
+    await B.getByRole('button', { name: 'Heute', exact: true }).click();
+    const before = await localData(B);
+    const old = open(before);
+    const oldIds = new Set(old.map(b => b.id));
+    const doneBefore = before.blocks.filter(b => b.weekStart === ws && b.status === 'done').map(b => b.id).sort();
+    // 1. Menü öffnen (Knopf neben den Pfeilen) → „Woche neu planen“ → Bestätigung mit Vorschau
+    await B.getByRole('button', { name: 'Neu planen…' }).click();
+    const pop = B.locator('.dialog.popup.replan-pop');
+    await pop.waitFor({ timeout: 5000 });
+    await shot(B, 'r-mac-menu');
+    await pop.getByRole('button', { name: /Woche neu planen/ }).click();
+    const pv = await pop.locator('.replan-preview').innerText();
+    assert(old.length === 0 ? /Keine offenen Blöcke/.test(pv) : pv.includes(`${old.length === 1 ? '1 Block wird' : `${old.length} Blöcke werden`} entfernt und neu verteilt`), `Vorschau: ${pv} (offen: ${old.length})`);
+    const locked = old.filter(b => b.locked && !b.extra).length;
+    if (locked) assert(pv.includes(`${locked} selbst verschoben/fixiert`), `Vorschau ohne fixierte: ${pv}`);
+    await shot(B, 'r-mac-bestaetigung');
+    await pop.getByRole('button', { name: 'Neu planen', exact: true }).click();
+    await pop.waitFor({ state: 'detached', timeout: 5000 });
+    const after = await waitFor(async () => {
+      const d = await localData(B);
+      const now = open(d);
+      return now.every(b => !oldIds.has(b.id) && !b.locked && !b.extra) && d;
+    }, 'offene Blöcke neu verteilt (neue ids, nichts fixiert/verlängert)', 10000);
+    const fresh = open(after);
+    assert(after.blocks.filter(b => b.weekStart === ws && b.status === 'done').map(b => b.id).sort().join() === doneBefore.join(), 'Erledigte Blöcke verändert');
+    if (old.length && nowMin() < before.settings.dayEnd - 120) assert(fresh.length > 0, 'nichts neu geplant');
+    await B.locator('.toast', { hasText: 'Woche neu geplant' }).waitFor({ timeout: 5000 });
+    // Rückgängig (↶) stellt den alten Plan wieder her, erneut ausführen
+    await B.getByRole('button', { name: 'Rückgängig' }).click();
+    await waitFor(async () => { const d = await localData(B); const n = nowMin(); return old.filter(b => b.date > today0() || b.start > n + 1).every(b => open(d, n).some(x => x.id === b.id && x.start === b.start)); },
+      'Rückgängig: alte Blöcke zurück', 5000);
+    await B.getByRole('button', { name: 'Neu planen…' }).click();
+    await pop.getByRole('button', { name: /Woche neu planen/ }).click();
+    await pop.getByRole('button', { name: 'Neu planen', exact: true }).click();
+    await waitFor(async () => open(await localData(B)).every(b => !oldIds.has(b.id)), 'erneut neu geplant', 5000);
+    // stabil: das normale Neuplanen (Timer) behält die neue Verteilung
+    const d1 = await localData(B);
+    await sleep(31_000);
+    const n2 = nowMin();
+    const key = d => open(d, n2).map(b => `${b.id} ${b.date} ${b.start}-${b.end}`).sort().join();
+    const placed = key(d1), again = key(await localData(B));
+    assert(again === placed, `Plan nach 30 s anders:\n${placed}\n${again}`);
+    // 2. Tag leeren: ein anderer Tag dieser Woche (sonntags: heute)
+    const days = Array.from({ length: 7 }, (_, i) => { const t = new Date(`${ws}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + i); return t.toISOString().slice(0, 10); });
+    const target = days.find(x => x > today0()) ?? today0();
+    await B.getByRole('button', { name: 'Neu planen…' }).click();
+    if (target === today0()) await pop.getByRole('button', { name: /Heute leeren/ }).click();
+    else {
+      await pop.getByRole('button', { name: /Tag leeren…/ }).click();
+      const [, m, dd] = target.split('-').map(Number);
+      await pop.getByRole('button', { name: new RegExp(` ${dd}\\.${m}\\.`) }).click();
+    }
+    await pop.locator('.replan-preview').waitFor({ timeout: 5000 });
+    await pop.getByRole('button', { name: 'Leeren', exact: true }).click();
+    const tag = B.locator(`.week-head .car-pane[data-off="0"] .dh.paused .pause-tag[data-pause="day:${target}"]`);
+    await tag.waitFor({ timeout: 5000 });
+    const paused = await localData(B);
+    assert((paused.pauses ?? []).some(p => p.id === `day:${target}`), 'Pause nicht gespeichert');
+    assert(!open(paused).some(b => b.date === target), 'am pausierten Tag liegen noch Blöcke');
+    await B.locator(`.week-body .car-pane[data-off="0"] .day.paused[data-date="${target}"]`).waitFor({ timeout: 5000 });
+    await shot(B, 'r-mac-pause');
+    // das zweite Gerät bekommt die Pause per Sync
+    await settled(B, 'Pause hochgeladen');
+    await syncNow(A);
+    await closeSheet(A);
+    await waitFor(async () => ((await localData(A)).pauses ?? []).some(p => p.id === `day:${target}`), 'Pause auf A', 10000);
+    // 3. „⏸ Pause“ antippen → „Pause aufheben“ → der Tag wird wieder geplant
+    await tag.click();
+    await pop.getByRole('button', { name: 'Pause aufheben', exact: true }).click();
+    await tag.waitFor({ state: 'detached', timeout: 5000 });
+    await waitFor(async () => !((await localData(B)).pauses ?? []).length, 'Pause aufgehoben', 5000);
+    await settled(B, 'Planer nach „Neu planen“ hochgeladen');
+    return `${old.length} offene Blöcke → ${fresh.length} neu verteilt${locked ? ` (${locked} fixierte zurückgesetzt)` : ''}; ${target} pausiert und wieder freigegeben`;
+    } catch (e) { await shot(B, 'r-fail-mac'); throw e; }
+  });
+
   await step('CSP: Content-Security-Policy aktiv, keine Verstöße', async () => {
     const meta = await A.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
     assert(meta && meta.includes("script-src 'self'"), 'CSP-meta-Tag fehlt');

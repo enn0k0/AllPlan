@@ -308,6 +308,19 @@ export interface Absence {
   skipRecurring?: boolean;
 }
 
+/**
+ * Pause („Nur leeren“ im Menü „Neu planen…“, siehe reset.ts): Der Tag bzw. die Woche bleibt leer, der Planer legt
+ * dort nichts hin, bis die Pause aufgehoben wird. Anders als Urlaub kürzt eine Pause keine Wochenziele – an einem
+ * pausierten Tag wandert die Zeit auf die anderen freien Tage; in einer pausierten Woche wird gar nichts geplant
+ * (und nicht gewarnt). `id` ist fest (`day:<date>` bzw. `week:<Montag>`), damit zwei Geräte dieselbe Pause anlegen.
+ */
+export interface Pause {
+  id: ID;
+  kind: 'day' | 'week';
+  /** Tag ('YYYY-MM-DD') bzw. Montag der Woche */
+  date: string;
+}
+
 /** Termin aus Apple Kalender (vom Server gelesen, nur lesbar). Format wie in server/CLIENT_CONTRACT.md. */
 export interface ExternalEvent {
   /** eindeutig je Vorkommen und Tag: "<uid>|<Vorkommen-Schlüssel>|<date>" */
@@ -363,6 +376,8 @@ export interface Data {
   /** Reihenfolge und Ausschlüsse der Fokus-Liste (v4). */
   focus?: FocusSettings;
   absences: Absence[];
+  /** Pausierte Tage und Wochen („Nur leeren“, siehe Pause). Fehlt = keine. */
+  pauses?: Pause[];
   settings: Settings;
   /** Archivierte Wochen (älter als 8 Wochen), aufsteigend nach weekStart. */
   history: WeekSummary[];

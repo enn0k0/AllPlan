@@ -45,7 +45,7 @@ export const MonthView = memo(function MonthView({ month, today, summarize, onPi
             {cells.map(c => {
               const d = c.date;
               const s = summarize(d);
-              const dcls = 'mday' + (out(d) ? ' out' : '') + (d === today ? ' today' : '') + (d < today ? ' past' : '') + (s.absence ? ' absent' : '');
+              const dcls = 'mday' + (out(d) ? ' out' : '') + (d === today ? ' today' : '') + (d < today ? ' past' : '') + (s.absence ? ' absent' : '') + (s.paused ? ' paused' : '');
               return (
                 <button key={d} type="button" role="gridcell" className={dcls} style={{ gridColumn: c.col + 1 }} onClick={() => onPickDay(d)}
                   data-date={d} title={s.entries.length ? s.entries.map(entryTitle).join('\n') : undefined}

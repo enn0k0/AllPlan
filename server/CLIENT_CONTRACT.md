@@ -348,6 +348,22 @@ sie stehen in einer gemeinsamen **Fokus-Liste** und werden in der **Fokuszeit** 
   geschätzt), Blöcke mit `source.type` `task`/`project` und `projectTask` an Zielblöcken entfernen. Ältere Server-
   und Client-Stände ignorieren die neuen Felder.
 
+### Pausen (`data.pauses`, optional, ohne Versionswechsel)
+
+„Nur leeren“ im Menü **Neu planen…** der App (`src/reset.ts`): `[{ id, kind: "day" | "week", date }]` – `kind:
+"day"` pausiert den Tag `date`, `kind: "week"` die Woche ab Montag `date`. Die `id` ist fest (`day:<date>` bzw.
+`week:<Montag>`), damit zwei Geräte dieselbe Pause anlegen; zusammengeführt je `id` wie die anderen Listen (Aufheben
+= Eintrag löschen).
+
+- **App:** plant an pausierten Tagen nichts (die Zeit der Ziele wandert auf andere Tage, Ziele werden nicht gekürzt);
+  in einer pausierten Woche keine Warnungen zu offenen Zielen; für pausierte Tage kein „Verpasst“. Beim Leeren werden
+  die offenen, noch nicht begonnenen Blöcke gelöscht – wie jeder gelöschte Block verschwinden sie beim nächsten
+  Abgleich aus Apple Kalender. Ein „Neu planen“ (Woche bzw. ein Ziel) löscht ebenso nur offene Blöcke; die neuen
+  Blöcke haben neue `id`s.
+- **Server:** keine „Block verpasst“-Push für pausierte Tage; das Morgen-Briefing nennt die Pause; keine Wochenbilanz
+  für eine pausierte Woche. Sonst nur durchgereicht. Ältere App- und Server-Stände ignorieren das Feld (sie planen
+  dort ggf. wieder; die neue App verteilt solche Blöcke beim nächsten Planen um).
+
 ### Zeitfenster an Orten (`FixedEvent.kind === "window"`)
 
 Ein fester Termin mit `kind: "window"` und `placeId` ist ein **Zeitfenster an einem Ort** (einmalig oder wöchentlich,

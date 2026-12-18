@@ -333,8 +333,8 @@ ihrem Zeitpunkt raus (im Mittel also pünktlich).
 | --- | --- | --- |
 | Erinnerung | Beginn − Vorlaufzeit (Erinnerungen des Blocks/der Quelle bzw. Termins, sonst Standard-Erinnerung); je Eintrag nur die nächste fällige; nicht mehr nach Beginn + 5 min | Apple-Abgleich nicht eingerichtet oder ausgeschaltet (sonst kommen Erinnerungen über Apple); geplanter Block oder fester Termin (wöchentliche nicht im Urlaub) |
 | Block verpasst – neu planen? | nach dem Ende eines geplanten (oder von der App als verpasst markierten) Blocks, bis 2 h danach | `missed` (Standard an) |
-| Morgen-Briefing | täglich um `briefingAt`, bis 2 h danach | `briefing` |
-| Wochenbilanz | sonntags 18:00, bis 3 h danach | `weekly` |
+| Morgen-Briefing | täglich um `briefingAt`, bis 2 h danach | `briefing` (nennt Urlaub bzw. Pause) |
+| Wochenbilanz | sonntags 18:00, bis 3 h danach | `weekly`; nicht für eine pausierte Woche |
 
 - **Ruhezeit** (`quietFrom`–`quietTo`): keine Erinnerungen und keine Meldungen zu verpassten Blöcken (sie werden
   nicht nachgeholt); Briefing und Wochenbilanz kommen trotzdem (ausdrücklich zu dieser Zeit gewünscht).

@@ -15,6 +15,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 - [Funktionen](#de-funktionen)
 - [Orte & Zeitfenster](#de-orte)
 - [Fokuszeit](#de-fokuszeit)
+- [Neu planen & Pausen](#de-neuplanen)
 - [Projekte](#de-projekte)
 - [Was du brauchst](#de-voraussetzungen)
 - [Teil A: App kopieren und online stellen](#de-teil-a)
@@ -37,6 +38,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 - [Features](#en-features)
 - [Places & time windows](#en-places)
 - [Focus time](#en-focus)
+- [Re-plan & pauses](#en-replan)
 - [Projects](#en-projects)
 - [What you need](#en-requirements)
 - [Part A: Copy the app and put it online](#en-part-a)
@@ -94,6 +96,8 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 - Blöcke **abhaken**, **verschieben** (Assistent sucht neuen Platz) oder **fixieren**; im Popup **verlängern**
   („+15/+30/+60 Min.“ – liegt ein Termin im Weg, geht es als fixierte Fortsetzung danach weiter) und **„✂︎ Teilen“**
   (optional mit Pause). Bei Stunden-Zielen und der Fokuszeit kommt die Verlängerung zur Wochenzeit dazu.
+- **„Neu planen…“** in der Wochenansicht: die Woche oder ein Ziel frisch verteilen lassen, einen Tag oder die
+  Woche leeren und pausieren ([unten](#de-neuplanen)).
 - **Bedienung:** Das **Listen-Symbol** oben rechts öffnet **„Verwalten“** mit den Reitern „Assistent“, „Ziele“,
   „Aufgaben“, „Termine“, „Orte“ und „Urlaub“; das **Zahnrad** öffnet die **„Einstellungen“** (u. a. „Konto & Sync“).
 - **Erinnerungen** kommen automatisch auf dem passenden Weg: Ist der Apple-Abgleich eingeschaltet, über Apple
@@ -178,6 +182,36 @@ Aufgaben bekommen **keine festen Kalenderblöcke** mehr. Stattdessen gibt es **e
   Woche“**.
 - **Claude (MCP):** `get_schedule_info` liefert einen Fokus-Bericht (Wochenstunden, feste Fokuszeiten, geplant,
   diese Woche gearbeitet, laufende Einheit, Liste).
+
+[↑ nach oben](#top)
+
+---
+
+<a id="de-neuplanen"></a>
+
+## Neu planen & Pausen
+In der **Wochenansicht** sitzt neben „Heute“ und den Pfeilen der Knopf **„Neu planen…“** (zwei Pfeile im Kreis).
+Er bezieht sich immer auf die angezeigte Woche:
+
+- **Woche neu planen** – entfernt alle offenen Blöcke der Woche, die noch nicht begonnen haben (laufende Woche: ab
+  jetzt, künftige Woche: die ganze Woche) und lässt den Planer frisch verteilen, als würde er die Woche zum ersten Mal
+  planen. Das gilt auch für **selbst verschobene oder fixierte**, **verlängerte** (die zusätzliche Fokuszeit
+  entfällt), **geteilte** Blöcke und Fokusblöcke. Danach bleibt die neue Verteilung beim normalen Neuplanen stabil.
+- **Ein Ziel neu planen…** – dasselbe nur für die Blöcke eines Ziels (auch der Fokuszeit); alles andere bleibt.
+- **Nur leeren:**
+  - **Heute leeren** bzw. **Tag leeren…** (ein Tag dieser Woche) – die offenen Blöcke des Tags verschwinden, der Tag
+    ist **pausiert**: Der Planer legt dort nichts hin, die Zeit der Ziele wandert (wie bei einem freien Tag) auf die
+    anderen Tage, und es gibt kein „verpasst“ für diesen Tag.
+  - **Woche pausieren** – die Woche bleibt leer: nichts wird geplant, keine Warnungen zu offenen Zielen, keine
+    Wochenbilanz per Push.
+  - Pausierte Tage sind dezent **schraffiert** und tragen **„⏸ Pause“** im Tageskopf. Antippen (oder im Menü
+    **„Pause aufheben“**) gibt sie frei; danach plant der Planer dort wieder normal.
+
+Jede Aktion zeigt erst eine **Bestätigung mit Vorschau** (z. B. „12 Blöcke werden entfernt und neu verteilt (davon 2
+selbst verschoben/fixiert, 1 verlängert)“) und lässt sich mit **↶** rückgängig machen – auch das Pausieren (Blöcke
+und Pause kommen zurück). **Immer** bleiben erledigte, verpasste und schon begonnene Blöcke (Fortschritt und Verlauf
+stimmen), feste Termine, Apple-Termine und Fokus-Einheiten. Entfernte Blöcke verschwinden beim nächsten Abgleich auch
+aus Apple Kalender; Pausen werden zwischen Geräten abgeglichen. Vergangene Wochen lassen sich nicht ändern.
 
 [↑ nach oben](#top)
 
@@ -730,6 +764,8 @@ through the setup step by step – no terminal needed, everything happens in the
 - **Check off**, **reschedule** (the assistant finds a new slot) or **pin** blocks; in the popup **extend** them
   („+15/+30/+60 Min.“ – if an appointment is in the way, a pinned continuation follows after it) and **„✂︎ Teilen“**
   (split, optionally with a break). For hour goals and focus time the extension is added to the week's time.
+- **„Neu planen…“** (re-plan) in the week view: have the week or one goal distributed afresh, clear and pause a day
+  or the whole week ([below](#en-replan)).
 - **Navigation:** the **list icon** at the top right opens **„Verwalten“** (Manage) with the tabs „Assistent“
   (Assistant), „Ziele“ (Goals), „Aufgaben“ (Tasks), „Termine“ (Appointments), „Orte“ (Places) and „Urlaub“ (Vacation); the **gear
   icon** opens **„Einstellungen“** (Settings), including „Konto & Sync“ (Account & sync).
@@ -812,6 +848,36 @@ during focus time you work through the list from the top.
   **„+2 h Fokuszeit bis Do“** (adds focus blocks before the deadline) and **„Fokuszeit auf 8 h pro Woche“**.
 - **Claude (MCP):** `get_schedule_info` includes a focus report (weekly hours, fixed focus times, planned, worked
   this week, running session, list).
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-replan"></a>
+
+## Re-plan & pauses
+In the **week view**, next to „Heute“ and the arrows, there is the **„Neu planen…“** button (two circular arrows).
+It always applies to the week shown:
+
+- **„Woche neu planen“** (re-plan week) – removes every open block of the week that has not started yet (current
+  week: from now on, future week: the whole week) and lets the planner distribute afresh, as if planning the week
+  for the first time. This includes blocks you **moved or pinned**, **extended** ones (the extra focus time is
+  dropped), **split** pieces and focus blocks. Afterwards the new distribution stays stable during normal re-planning.
+- **„Ein Ziel neu planen…“** (re-plan one goal) – the same for one goal's blocks only (focus time included).
+- **„Nur leeren“** (clear only):
+  - **„Heute leeren“** / **„Tag leeren…“** (clear today / a day of this week) – the day's open blocks disappear and
+    the day is **paused**: the planner places nothing there, goal time moves to the other days (like a day off),
+    and there is no “missed” for that day.
+  - **„Woche pausieren“** (pause week) – the week stays empty: nothing is planned, no warnings about unmet goals, no
+    weekly push summary.
+  - Paused days are subtly **hatched** and show **„⏸ Pause“** in the day header. Tapping it (or **„Pause aufheben“**
+    in the menu) releases the pause; the planner then plans there normally again.
+
+Every action first shows a **confirmation with a preview** (e.g. “12 blocks will be removed and redistributed (2 of
+them moved/pinned by you, 1 extended)”) and can be undone with **↶** – pausing too (blocks and pause come back).
+Done, missed and already started blocks **always** stay (progress and history remain correct), as do fixed
+appointments, Apple events and focus sessions. Removed blocks also disappear from Apple Calendar on the next sync;
+pauses sync between devices. Past weeks cannot be changed.
 
 [↑ back to top](#top)
 

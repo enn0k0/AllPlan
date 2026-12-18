@@ -19,7 +19,7 @@
  * Teilen: Block an einer Uhrzeit in zwei fixierte Teile; mit Pause rückt der zweite Teil um die Pause nach hinten –
  * um Hindernisse herum wie beim Verlängern; nicht fixierte Blöcke dort weichen.
  */
-import { absenceOn, activeEvents, ceil15, eventSpan, subtract, titleOf } from './scheduler';
+import { absenceOn, activeEvents, ceil15, eventSpan, pauseOn, subtract, titleOf } from './scheduler';
 import { addDays, fmtDay, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
 import { Block, Data } from './types';
 
@@ -105,7 +105,7 @@ function flow(d: Data, jobs: Job[], at: { date: string; min: number }, ignore: S
   for (let k = 1; k <= SEARCH_DAYS && rest.length; k++) {
     const date = addDays(at.date, k);
     if (o.sameWeek && weekStartOf(date) !== o.ws) break;
-    if (date < o.now.date || (st.freeDays ?? []).includes(weekdayOf(date)) || absenceOn(d, date)) continue;
+    if (date < o.now.date || (st.freeDays ?? []).includes(weekdayOf(date)) || absenceOn(d, date) || pauseOn(d, date)) continue;
     const lo = date === o.now.date ? Math.max(st.dayStart, ceil15(o.now.min)) : st.dayStart;
     const total = rest.reduce((s, j) => s + j.len, 0);
     const hard = obstaclesOn(d, date, ignore);

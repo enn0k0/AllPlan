@@ -121,6 +121,12 @@ export interface Data {
   focusSessions?: FocusSession[];
   places?: Place[];
   blocks: Block[];
+  /**
+   * Pausierte Tage/Wochen („Nur leeren“ in der App, ohne Versionswechsel): `kind` 'day' = Tag `date`, 'week' = Woche ab
+   * Montag `date`. Die App plant dort nichts; der Server sendet für pausierte Tage kein „verpasst“, das Briefing nennt
+   * die Pause, die Wochenbilanz einer pausierten Woche entfällt. Ältere Stände ignorieren das Feld.
+   */
+  pauses?: Array<{ id: string; kind: string; date: string; [k: string]: unknown }>;
   /** defaultAlarms = „Standard-Erinnerung“; remindMin nur in Daten älterer App-Versionen (siehe standardAlarms). */
   /** appleWindows: Zeitfenster an Orten nach Apple übertragen (Standard false). */
   settings: { defaultAlarms?: number[]; remindMin?: number; appleWindows?: boolean; [k: string]: unknown };

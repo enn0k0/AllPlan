@@ -21,7 +21,7 @@
  */
 import { Block, Data, FocusRef, FocusSession, Goal, ID, ProjectTask, Task } from './types';
 import {
-  absenceOn, activeEvents, ceil15, effectiveTarget, eventSpan, fixedFocusMinutes, goalDays, Issue, IssueAction, isFocusBlock, isFocusEvent, subtract,
+  absenceOn, activeEvents, ceil15, pauseOn, effectiveTarget, eventSpan, fixedFocusMinutes, goalDays, Issue, IssueAction, isFocusBlock, isFocusEvent, subtract,
 } from './scheduler';
 import { addDays, fmtDay, fmtDuration, Now, uid, weekdayOf, weekStartOf } from './time';
 import { prefsOf } from './places';
@@ -112,7 +112,7 @@ export function focusAvailable(d: Data, now: Now, until: string): number {
     if (!g) return 0;
     if (!perDay.has(ws)) {
       const allowed = Array.from({ length: 7 }, (_, i) => addDays(ws, i))
-        .filter(x => goalDays(g, d.settings.freeDays ?? []).includes(weekdayOf(x)) && !absenceOn(d, x));
+        .filter(x => goalDays(g, d.settings.freeDays ?? []).includes(weekdayOf(x)) && !absenceOn(d, x) && !pauseOn(d, x));
       perDay.set(ws, allowed.length ? (effectiveTarget(d, g, ws) * 60) / allowed.length : 0);
       perDay.set(`${ws}|days`, allowed.length ? 1 : 0);
       for (const x of allowed) perDay.set(`ok|${x}`, 1);
@@ -429,7 +429,7 @@ export function defaultDuration(item: Pick<QueueItem, 'remaining'> | undefined, 
 /** Freie Zeit an einem Tag ab `from` (ohne Termine, Blöcke, Puffer), für zusätzliche Fokuszeit. */
 function freeOn(d: Data, date: string, from: number): [number, number][] {
   const st = d.settings;
-  if ((st.freeDays ?? []).includes(weekdayOf(date)) || absenceOn(d, date)) return [];
+  if ((st.freeDays ?? []).includes(weekdayOf(date)) || absenceOn(d, date) || pauseOn(d, date)) return [];
   let iv: [number, number][] = [[Math.max(st.dayStart, ceil15(from)), st.dayEnd]];
   if (iv[0][1] <= iv[0][0]) return [];
   for (const e of activeEvents(d, date)) { const sp = eventSpan(e); iv = subtract(iv, sp.start - st.buffer, sp.end + st.buffer); }

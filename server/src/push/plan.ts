@@ -118,6 +118,14 @@ function absencesOn(data: Data, date: string): Array<Record<string, unknown>> {
   return list.filter(a => a && typeof a.from === 'string' && typeof a.to === 'string' && a.from <= date && date <= a.to);
 }
 
+/** Pause an diesem Tag (Tag selbst oder seine Woche, wie pauseOn in der App). */
+export function pausedOn(data: Data, date: string): 'day' | 'week' | undefined {
+  const list = Array.isArray(data.pauses) ? data.pauses : [];
+  const ws = weekStartOf(date);
+  const hit = (kind: string, d: string) => list.some(p => p && typeof p === 'object' && p.kind === kind && p.date === d);
+  return hit('day', date) ? 'day' : hit('week', ws) ? 'week' : undefined;
+}
+
 interface Occ { event: Source; date: string; start: number; end: number; allDay?: boolean }
 
 /** Feste Termine an einem Tag wie in der App: wöchentliche entfallen bei Urlaub (außer skipRecurring: false). */
@@ -147,6 +155,7 @@ export function briefingText(data: Data, occs: Occ[], date: string): { title: st
   ].sort((a, b) => a.s - b.s);
   const parts: string[] = [];
   if (away) parts.push(`${title(away.title, 'Urlaub')} – heute wird nichts automatisch geplant.`);
+  else if (pausedOn(data, date)) parts.push('Pause – heute wird nichts automatisch geplant.');
   if (allDay.length) parts.push(`Ganztägig: ${allDay.slice(0, 3).map(o => title(o.event.title, 'Termin')).join(', ')}${allDay.length > 3 ? ' …' : ''}.`);
   parts.push(items.length ? `Heute: ${plural(evs.length, 'Termin', 'Termine')}, ${plural(blocks.length, 'Block', 'Blöcke')}.` : 'Heute ist nichts geplant.');
   if (items.length) parts.push(`Zuerst: ${items[0].t} um ${hm(items[0].s)}.`);
@@ -160,6 +169,8 @@ const fmtNum = (n: number) => (Math.round(n * 10) / 10).toLocaleString('de-DE');
 
 /** Wochenhinweis: Stand der Ziele der Woche (vereinfachte Zählung wie goalProgress in der App, ohne Übertrag). */
 export function weeklyText(data: Data, weekStart: string): { title: string; body: string } | null {
+  // Pausierte Woche: bewusst nichts geplant – keine Bilanz offener Ziele
+  if (pausedOn(data, weekStart) === 'week') return null;
   const goals = Array.isArray(data.goals) ? data.goals : [];
   const free = Array.isArray(data.settings?.freeDays) ? (data.settings.freeDays as unknown[]) : [];
   const lines: string[] = [];
@@ -211,7 +222,7 @@ export function buildCandidates(data: Data, tz: string, now: number, appleActive
             until: start + 5 * MIN, startsAt: start, title: t, body: `um ${hm(b.start)}`, date, ref });
         }
       }
-      if (s.missed) {
+      if (s.missed && !pausedOn(data, date)) {
         keep({ key: `m:${b.id}:${date}:${b.end}`, kind: 'missed', at: end, until: end + 2 * 3600_000,
           title: 'Block verpasst – neu planen?', body: `${t} (${hm(b.start)}–${hm(b.end)}) ist nicht als erledigt markiert.`, date, ref });
       }
@@ -243,8 +254,8 @@ export function buildCandidates(data: Data, tz: string, now: number, appleActive
 }
 
 /** Bereits als verpasst markierte Blöcke (die App markiert vergangene geplante Blöcke selbst als „missed“). */
-const missedOn = (data: Data, date: string) =>
-  (Array.isArray(data.blocks) ? data.blocks : []).filter(b => isWritableBlock(b) && b.date === date && b.status === 'missed');
+const missedOn = (data: Data, date: string) => (pausedOn(data, date) ? [] // pausierter Tag: kein „verpasst“
+  : (Array.isArray(data.blocks) ? data.blocks : []).filter(b => isWritableBlock(b) && b.date === date && b.status === 'missed'));
 
 /** „in 10 min“ / „jetzt“ für Erinnerungen. */
 export function inText(startsAt: number, now: number): string {

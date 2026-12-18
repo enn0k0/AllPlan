@@ -65,3 +65,13 @@ export const FocusIcon = () => (
     <circle cx="12" cy="12" r="1" />
   </Svg>
 );
+
+/** Neu planen: zwei Pfeile im Kreis */
+export const ReplanIcon = () => (
+  <Svg size={20}>
+    <path d="M20 11a8 8 0 0 0-14.6-4.5L4 8" />
+    <path d="M4 3.5V8h4.5" />
+    <path d="M4 13a8 8 0 0 0 14.6 4.5L20 16" />
+    <path d="M20 20.5V16h-4.5" />
+  </Svg>
+);

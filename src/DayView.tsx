@@ -1,4 +1,4 @@
-import { ComponentProps, useMemo } from 'react';
+import { ComponentProps, ReactNode, useMemo } from 'react';
 import { addDays, fmtDay, parseISODate, weekStartOf } from './time';
 import { WeekView, weekLabel } from './WeekView';
 import { addMonths, monthLabel } from './calgrid';
@@ -33,6 +33,8 @@ interface NavProps {
   atToday?: boolean;
   /** Handy quer: „Tag“ nicht anbieten (dort wird immer die Woche gezeigt) */
   noDay?: boolean;
+  /** Weitere Knöpfe hinter den Pfeilen (Wochenansicht: Menü „Neu planen…“) */
+  extra?: ReactNode;
 }
 
 /** Vor/Zurück je Ansicht: Tag, Woche, Monat oder Jahr. Liefert den neuen angezeigten Tag. */
@@ -46,7 +48,7 @@ export function stepDay(view: CalView, day: string, dir: -1 | 1) {
  * Umschalter „Tag | Woche | Monat | Jahr“ plus Vor/Zurück/Heute. Hält Tag und Woche (ws) synchron.
  * `view` ist die tatsächlich angezeigte Ansicht (Handy quer: Woche statt Tag).
  */
-export function CalendarNav({ view, setView, day, setDay, ws, setWs, today, onToday, atToday, noDay }: NavProps) {
+export function CalendarNav({ view, setView, day, setDay, ws, setWs, today, onToday, atToday, noDay, extra }: NavProps) {
   const goDay = (d: string) => { setDay(d); setWs(weekStartOf(d)); };
   const step = (dir: -1 | 1) => {
     if (view === 'week') { setWs(addDays(ws, 7 * dir)); setDay(addDays(day, 7 * dir)); }
@@ -80,6 +82,7 @@ export function CalendarNav({ view, setView, day, setDay, ws, setWs, today, onTo
       <button className={'today-btn' + (atToday ? ' at' : '')} onClick={onToday} aria-current={atToday ? 'date' : undefined}
         title={atToday ? 'Heute wird schon angezeigt' : 'Zu heute und zur aktuellen Stunde'}>Heute</button>
       <button className="step" onClick={() => step(1)} aria-label={NEXT[view]} title={NEXT[view]}><ChevronRight /></button>
+      {extra}
       <span className="wk" title={label}><span className="wk-long">{label}</span><span className="wk-short" aria-hidden>{short}</span></span>
     </div>
   );
