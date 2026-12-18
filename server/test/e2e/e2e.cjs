@@ -1164,7 +1164,15 @@ const runningSessionOf = d => (d.focusSessions ?? []).find(s => s.end === undefi
     // 1. Einstellungen: 6 Stunden pro Woche
     await sheet.locator('nav.tabs button', { hasText: 'Einstellungen' }).click();
     await sheet.getByLabel('Fokuszeit Stunden pro Woche').fill('6');
-    const fg = await waitFor(async () => (await localData(B)).goals.find(g => g.focusTime && g.target === 6), 'Fokuszeit 6 h pro Woche', 5000);
+    await waitFor(async () => (await localData(B)).goals.find(g => g.focusTime && g.target === 6), 'Fokuszeit 6 h pro Woche', 5000);
+    // Standard ist Mo–Fr: Freitagabend bzw. am Wochenende hätte die Woche dann keinen Platz mehr für Fokusblöcke.
+    // Damit der Schritt zu jeder Uhrzeit läuft, alle sieben Tage erlauben.
+    const goalDays = sheet.locator('.days').first();
+    for (const w of ['Sa', 'So']) {
+      const btn = goalDays.getByRole('button', { name: w, exact: true });
+      if (!/\bon\b/.test((await btn.getAttribute('class')) || '')) await btn.click();
+    }
+    const fg = await waitFor(async () => (await localData(B)).goals.find(g => g.focusTime && g.target === 6 && g.days.length === 7), 'Fokuszeit an allen Tagen', 5000);
     // 2. Feste Fokuszeit jetzt (einmalig, heute ab der laufenden Viertelstunde, 1 h)
     const s0 = Math.floor(nowMin() / 15) * 15;
     const e0 = Math.min(s0 + 60, 23 * 60 + 59);
