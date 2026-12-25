@@ -15,6 +15,7 @@ import {
   newColumnId, PRIORITY_LABEL, Project, SortKey, sortItems,
 } from './model';
 import { ProjectsSnapshot, ProjectStore } from './store';
+import { DurationInput } from '../DurationInput';
 
 type View = 'board' | 'table' | 'gallery';
 const VIEWS: [View, string][] = [['board', 'Board'], ['table', 'Liste'], ['gallery', 'Galerie']];
@@ -167,8 +168,8 @@ function ProjectSettings({ store, project, items, data, onDeleted }: { store: Pr
       </Field>
       <div className="grid2">
         <Field label="Wochenziel (Stunden, optional)">
-          <input type="number" min={0} max={168} step={0.5} value={project.weeklyMinutes ? project.weeklyMinutes / 60 : ''} placeholder="z. B. 5"
-            onChange={e => { const h = Number(e.target.value); set({ weeklyMinutes: e.target.value === '' || !(h > 0) ? null : Math.min(10_080, Math.round(h * 60)) }); }} />
+          <DurationInput unit="h" value={project.weeklyMinutes ? project.weeklyMinutes / 60 : null} placeholder="z. B. 5 oder 1:30"
+            onValue={h => set({ weeklyMinutes: h == null || !(h > 0) ? null : Math.min(10_080, Math.round(h * 60)) })} />
         </Field>
         <Field label="Erinnerungsliste">
           <CommitInput value={project.remindersList ?? ''} placeholder="Liste in Apple Erinnerungen" aria-label="Erinnerungsliste" maxLength={200}

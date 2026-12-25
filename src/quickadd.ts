@@ -231,7 +231,9 @@ function parseCore(text: string, now: Now): QuickResult | null {
 
   // --- Dauer ---
   let duration: number | null = null;
-  const durHM = take(re(`${L}(\\d+)\\s*(?:h|std\\.?|stunden?)\\s*(\\d+)\\s*(?:min(?:uten)?\\.?|m)?${R}`));
+  // „1:30h“, „1:30 Std“ (h:mm mit Einheit – ohne Einheit ist „1:30“ eine Uhrzeit)
+  const durColon = take(re(`${L}(\\d+):([0-5]\\d)\\s*(?:h|std\\.?|stunden?)(?![\\p{L}\\d])`));
+  const durHM = durColon ?? take(re(`${L}(\\d+)\\s*(?:h|std\\.?|stunden?)\\s*(\\d+)\\s*(?:min(?:uten)?\\.?|m)?${R}`));
   if (durHM) duration = +durHM[1] * 60 + +durHM[2];
   else {
     const dur = take(re(`${L}(\\d+(?:[.,]\\d+)?)\\s*(h|std\\.?|stunden?|min(?:uten)?\\.?|m)(?![\\p{L}\\d])`));

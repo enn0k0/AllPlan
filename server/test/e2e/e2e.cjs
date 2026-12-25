@@ -1106,10 +1106,15 @@ const runningSessionOf = d => (d.focusSessions ?? []).find(s => s.end === undefi
     await todo.getByLabel('Neue Karte in To do').press('Enter');
     const card = B.locator('.pj-card', { hasText: 'Kartons packen' });
     await card.waitFor({ timeout: 5000 });
-    // Detail: Dauer 90 min → steht in der Fokus-Liste (Fokuszeit statt fester Blöcke)
+    // Detail: Dauer „1:30“ getippt (= 90 min) → steht in der Fokus-Liste (Fokuszeit statt fester Blöcke)
     await card.click();
     await B.locator('.pj-detail').waitFor({ timeout: 5000 });
-    await B.getByLabel('Dauer (Minuten)').fill('90');
+    const dur = B.getByLabel('Dauer (Minuten)');
+    await dur.click();
+    await dur.pressSequentially('1:30', { delay: 40 });
+    assert(await dur.inputValue() === '1:30', `Text springt beim Tippen: ${await dur.inputValue()}`);
+    await dur.press('Enter');
+    assert(await dur.inputValue() === '90', `nach Enter: ${await dur.inputValue()}`);
     await B.locator('.pj-detail').getByText('Steht in der Fokus-Liste').waitFor({ timeout: 5000 });
     await B.locator('.pj-detail').getByRole('button', { name: 'Fertig' }).click();
     // Ziehen & Ablegen (Maus): „To do“ → „In Arbeit“
@@ -1163,7 +1168,13 @@ const runningSessionOf = d => (d.focusSessions ?? []).find(s => s.end === undefi
     await sheet.waitFor({ timeout: 5000 });
     // 1. Einstellungen: 6 Stunden pro Woche
     await sheet.locator('nav.tabs button', { hasText: 'Einstellungen' }).click();
-    await sheet.getByLabel('Fokuszeit Stunden pro Woche').fill('6');
+    // „1,5“ und „1:30“ werden als Stunden verstanden, danach 6
+    const hours = sheet.getByLabel('Fokuszeit Stunden pro Woche');
+    await hours.fill('1,5');
+    await waitFor(async () => (await localData(B)).goals.find(g => g.focusTime && g.target === 1.5), 'Fokuszeit „1,5“ = 1,5 h', 5000);
+    await hours.fill('2:30');
+    await waitFor(async () => (await localData(B)).goals.find(g => g.focusTime && g.target === 2.5), 'Fokuszeit „2:30“ = 2,5 h', 5000);
+    await hours.fill('6');
     await waitFor(async () => (await localData(B)).goals.find(g => g.focusTime && g.target === 6), 'Fokuszeit 6 h pro Woche', 5000);
     // Standard ist Mo–Fr: Freitagabend bzw. am Wochenende hätte die Woche dann keinen Platz mehr für Fokusblöcke.
     // Damit der Schritt zu jeder Uhrzeit läuft, alle sieben Tage erlauben.

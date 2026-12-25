@@ -15,6 +15,7 @@ import { fmtDay, fmtDuration, hmToMin, minToHm, Now, nowInfo, uid, WEEKDAYS } fr
 import { startGesture } from './dnd';
 import { hexOr } from './theme';
 import { placeById } from './places';
+import { DurationInput } from './DurationInput';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -186,12 +187,12 @@ function FocusSettings({ data, update, projects, today }: { data: Data; update: 
     <div className="form focus-settings">
       <h3>Fokuszeit pro Woche</h3>
       <div className="grid2">
-        <Field label="Stunden pro Woche"><input type="number" min={0} step={0.5} value={g?.target ?? 0} aria-label="Fokuszeit Stunden pro Woche"
-          onChange={e => setG({ target: Math.max(0, Number(e.target.value) || 0) })} /></Field>
+        <Field label="Stunden pro Woche"><DurationInput unit="h" value={g?.target ?? 0} aria-label="Fokuszeit Stunden pro Woche"
+          onValue={v => setG({ target: Math.max(0, v ?? 0) })} /></Field>
         {g && <Field label="Tageszeit"><select value={g.window} onChange={e => setG({ window: e.target.value as TimeWindow })}>
           {Object.entries(WINDOW_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>}
-        {g && <Field label="Mindestblock (min)"><input type="number" min={15} step={15} value={g.sessionMinutes} onChange={e => setG({ sessionMinutes: Math.max(15, Number(e.target.value) || 15) })} /></Field>}
-        {g && <Field label="Maximalblock (min)"><input type="number" min={15} step={15} value={g.maxBlock ?? ''} onChange={e => setG({ maxBlock: e.target.value ? Math.max(15, Number(e.target.value)) : undefined })} /></Field>}
+        {g && <Field label="Mindestblock (min)"><DurationInput unit="min" value={g.sessionMinutes} onValue={v => setG({ sessionMinutes: Math.max(15, v || 15) })} /></Field>}
+        {g && <Field label="Maximalblock (min)"><DurationInput unit="min" value={g.maxBlock} onValue={v => setG({ maxBlock: v ? Math.max(15, v) : undefined })} /></Field>}
       </div>
       {g && <Field label="Tage"><div className="days">{WEEKDAYS.map((w, i) => (
         <button type="button" key={w} className={g.days.includes(i) ? 'on' : ''}

@@ -17,6 +17,7 @@ import { cleanPrefs, eventTitle, isWindow, placeById, windowColor } from './plac
 import { PlacePrefsField, PlaceSelect } from './PlacesUI';
 import { isAllDay, setAllDay } from './allday';
 import { AllDayToggle } from './PopupParts';
+import { DurationInput } from './DurationInput';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -98,10 +99,12 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
             </select>
           </Field>
           {!daily && <Field label={g.kind === 'sessions' ? 'Wie oft' : 'Stunden'}>
-            <input type="number" min={g.kind === 'sessions' ? 1 : 0.5} step={g.kind === 'sessions' ? 1 : 0.5} value={g.target} onChange={e => set({ target: Number(e.target.value) })} />
+            {g.kind === 'sessions'
+              ? <input type="number" min={1} step={1} value={g.target} onChange={e => set({ target: Number(e.target.value) })} />
+              : <DurationInput unit="h" value={g.target} onValue={v => set({ target: Math.max(0, v ?? 0) })} />}
           </Field>}
           <Field label={g.kind === 'hours' ? 'Mindestblock (min)' : 'Dauer (min)'}>
-            <input type="number" min={15} step={15} value={g.sessionMinutes} onChange={e => set({ sessionMinutes: Number(e.target.value) })} />
+            <DurationInput unit="min" value={g.sessionMinutes} onValue={v => set({ sessionMinutes: Math.max(5, v || 15) })} />
           </Field>
           <Field label="Tageszeit">
             <select value={g.window} onChange={e => set({ window: e.target.value as TimeWindow })}>
@@ -136,7 +139,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
             <Field label="Frühestens (optional)">{timeInput(g.earliest, earliest => set({ earliest }))}</Field>
             <Field label="Spätestens (optional)">{timeInput(g.latest, latest => set({ latest }))}</Field>
             {g.kind === 'hours' && <Field label="Maximalblock (min, optional)">
-              <input type="number" min={15} step={15} value={g.maxBlock ?? ''} onChange={e => set({ maxBlock: e.target.value ? Math.max(15, Math.round(Number(e.target.value))) : undefined })} />
+              <DurationInput unit="min" value={g.maxBlock} onValue={v => set({ maxBlock: v ? Math.max(15, Math.round(v)) : undefined })} />
             </Field>}
             {g.kind === 'hours' && <Field label="Max. Blöcke pro Tag (optional)">
               <input type="number" min={1} step={1} value={g.maxPerDay ?? ''} onChange={e => set({ maxPerDay: e.target.value ? Math.max(1, Math.round(Number(e.target.value))) : undefined })} />
@@ -258,8 +261,8 @@ export function EventsPanel({ data, update, today, appleCals, editId }: {
           !win && !allDay && !!(ev.travelBefore || ev.travelAfter) && `Fahrt ${(ev.travelBefore ?? 0) + (ev.travelAfter ?? 0)} min`,
           !!ev.appleCalendar && 'Apple-Kalender', ...(win ? [] : extrasSummary(ev, places))]}>
           {!win && !allDay && <div className="grid2">
-            <Field label="Anfahrt (min)"><input type="number" min={0} step={5} value={ev.travelBefore ?? 0} onChange={e => set({ travelBefore: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
-            <Field label="Rückweg (min)"><input type="number" min={0} step={5} value={ev.travelAfter ?? 0} onChange={e => set({ travelAfter: Math.max(0, Number(e.target.value)) || undefined })} /></Field>
+            <Field label="Anfahrt (min)"><DurationInput unit="min" value={ev.travelBefore ?? 0} onValue={v => set({ travelBefore: Math.max(0, v ?? 0) || undefined })} /></Field>
+            <Field label="Rückweg (min)"><DurationInput unit="min" value={ev.travelAfter ?? 0} onValue={v => set({ travelAfter: Math.max(0, v ?? 0) || undefined })} /></Field>
           </div>}
           <AppleCalendarField calendars={appleCals} value={ev.appleCalendar} onChange={appleCalendar => set({ appleCalendar })} />
           {!win && <ExtrasFields key={ev.id} value={ev} onChange={set} apple={false} places={places} suggest={idx} />}
@@ -327,7 +330,7 @@ export function TasksPanel({ data, update, appleCals }: { data: Data; update: Up
           : <SuggestField label="Titel" value={t.title} onChange={title => set({ title })} placeholder="z. B. Steuererklärung"
             suggestions={q => suggestTitles(idx, q)} onPick={pickTask} />}
         <div className="grid2">
-          <Field label="Aufwand (min)"><input type="number" min={15} step={15} value={t.minutes} onChange={e => set({ minutes: Number(e.target.value) })} /></Field>
+          <Field label="Aufwand (min)"><DurationInput unit="min" value={t.minutes} onValue={v => set({ minutes: Math.max(5, v || 15) })} /></Field>
           <Field label="Deadline (optional)"><input type="date" value={t.deadline ?? ''} onChange={e => set({ deadline: e.target.value || undefined })} /></Field>
           <Field label="Priorität">
             <select value={t.priority} onChange={e => set({ priority: Number(e.target.value) as Task['priority'] })}>
@@ -416,8 +419,8 @@ export function SettingsPanel({ data, update, projects }: { data: Data; update: 
       <Advanced form="settings-plan" summary={[
         `Puffer ${s.buffer} min`, `max. ${fmtDuration(s.maxPerDay)}/Tag`, !!s.freeDays?.length && `frei: ${s.freeDays.map(w => WEEKDAYS[w]).join(' ')}`]}>
         <div className="grid2">
-          <Field label="Puffer zwischen Blöcken (min)"><input type="number" min={0} step={5} value={s.buffer} onChange={e => set({ buffer: Number(e.target.value) })} /></Field>
-          <Field label="Max. geplant pro Tag (h)"><input type="number" min={0.5} step={0.5} value={s.maxPerDay / 60} onChange={e => set({ maxPerDay: Number(e.target.value) * 60 })} /></Field>
+          <Field label="Puffer zwischen Blöcken (min)"><DurationInput unit="min" value={s.buffer} onValue={v => set({ buffer: Math.max(0, v ?? 0) })} /></Field>
+          <Field label="Max. geplant pro Tag (h)"><DurationInput unit="h" value={s.maxPerDay / 60} onValue={v => v && set({ maxPerDay: Math.max(30, Math.round(v * 60)) })} /></Field>
         </div>
         <p className="muted small">„Max. geplant pro Tag“ zählt nur Ziele und Aufgaben, nicht feste Termine.</p>
         <Field label="Freie Tage (keine Ziele und Aufgaben)"><DayPicker value={s.freeDays ?? []} onChange={freeDays => set({ freeDays })} /></Field>

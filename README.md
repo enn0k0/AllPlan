@@ -108,6 +108,10 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
   aufeinanderfolgenden Tagen“, Orte, Apple-Kalender, Anfahrt/Rückweg, Notiz, Link, Erinnerungen, Adresse – steht
   ganz unten unter **„Erweitert“** (zum Aufklappen; eingeklappt zeigt die Zeile, was darin gesetzt ist). Ob
   „Erweitert“ offen ist, merkt sich der Browser je Formular.
+- **Dauern eintippen, wie man will:** In allen Dauer-Feldern (Mindestblock, Maximalblock, Aufwand, Anfahrt,
+  Puffer, Dauer einer Projektaufgabe, Stunden pro Woche …) gehen `90`, `1,5`, `1.5`, `1:30`, `1h30` oder `45 min`.
+  In Minuten-Feldern ist eine ganze Zahl Minuten und eine Kommazahl Stunden (`1,5` = 90 min); in Stunden-Feldern
+  zählt jede Zahl als Stunden (`90 min` geht auch). Die Schnelleingabe versteht zusätzlich `1:30h`.
 - **Darstellung:** Hell, Dunkel oder Automatisch und eine **Akzentfarbe** (Farbpunkt antippen → eigene Farbe wählen).
   „Apple-Termine hervorheben“ zeigt Termine aus Apple Kalender gestrichelt mit 🍎.
 - Daten liegen lokal im Browser; Backup per JSON-Export/-Import (Zahnrad → „Backup exportieren“).
@@ -777,6 +781,9 @@ through the setup step by step – no terminal needed, everything happens in the
   days”, places, Apple calendar, travel time, note, link, reminders, address – are at the very bottom under
   **„Erweitert“** (Advanced; collapsible, when collapsed the line shows what is set inside). The browser remembers per
   form whether „Erweitert“ is open.
+- **Type durations any way you like:** every duration field accepts `90`, `1,5`, `1.5`, `1:30`, `1h30` or
+  `45 min`. In minute fields a whole number means minutes and a decimal means hours (`1,5` = 90 min); in hour fields
+  every number means hours. Quick entry also understands `1:30h`.
 - **Appearance:** light, dark or automatic and one **accent colour** (tap the colour dot → pick your own colour).
   „Apple-Termine hervorheben“ (highlight Apple events) shows events from Apple Calendar dashed with 🍎.
 - Data is stored locally in the browser; backup via JSON export/import (gear icon → „Backup exportieren“).

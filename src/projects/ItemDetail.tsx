@@ -11,6 +11,7 @@ import { effectiveGoal, inFocus, itemProgress, subtaskEstimate } from './adapter
 import { Markdown } from './markdown';
 import { bySort, defaultColumn, doneColumn, isDone, Item, PRIORITY_LABEL, Project } from './model';
 import { LogEntry, ProjectStore } from './store';
+import { DurationInput } from '../DurationInput';
 
 const uid = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2, 12));
 
@@ -163,8 +164,8 @@ export function ItemDetail({ store, items, projects, item, data, loggedIn, onOpe
               onChange={e => set({ dueTime: e.target.value ? hmToMin(e.target.value) : null })} />
           </Field>
           <Field label="Dauer (Minuten)">
-            <input type="number" min={0} step={15} inputMode="numeric" value={item.estimate ?? ''} placeholder="z. B. 90"
-              onChange={e => { const n = Math.round(Number(e.target.value)); set({ estimate: e.target.value === '' || !Number.isFinite(n) || n <= 0 ? null : Math.min(n, 100_000) }); }} />
+            <DurationInput unit="min" value={item.estimate} placeholder="z. B. 90, 1,5 oder 1:30" aria-label="Dauer (Minuten)"
+              onValue={n => set({ estimate: n == null || !(n > 0) ? null : Math.min(Math.round(n), 100_000) })} />
           </Field>
           <Field label="Zeit zählt für Ziel">
             <select value={item.goalId == null ? '~' : item.goalId} aria-label="Ziel"
