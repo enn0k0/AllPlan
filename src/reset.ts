@@ -12,7 +12,9 @@
  *    nichts hin, bis die Pause aufgehoben wird (pauseOn in scheduler.ts).
  *
  * Immer: Erledigte, verpasste und schon begonnene Blöcke bleiben (Fortschritt und Verlauf stimmen weiter), feste
- * Termine, Apple-Termine und Fokus-Einheiten werden nie angefasst. Entfernte Blöcke verschwinden beim nächsten
+ * Termine, Apple-Termine und Fokus-Einheiten werden nie angefasst. Weil verpasste Blöcke bleiben, behandelt das anschließende
+ * Neuplanen sie wie sonst auch nach der Einstellung „Verpasstes“ (Settings.missedMode: nachholen, sanft nachholen
+ * oder verfallen lassen). Entfernte Blöcke verschwinden beim nächsten
  * Abgleich auch aus Apple Kalender (wie jeder gelöschte Block). Alle Aktionen sind normale Nutzeränderungen (`update`)
  * und damit mit ↶ rückgängig zu machen – auch das Pausieren (Blöcke und Pause kommen zusammen zurück).
  */

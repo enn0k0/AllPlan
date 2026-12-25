@@ -129,7 +129,8 @@ export interface Data {
   pauses?: Array<{ id: string; kind: string; date: string; [k: string]: unknown }>;
   /** defaultAlarms = „Standard-Erinnerung“; remindMin nur in Daten älterer App-Versionen (siehe standardAlarms). */
   /** appleWindows: Zeitfenster an Orten nach Apple übertragen (Standard false). */
-  settings: { defaultAlarms?: number[]; remindMin?: number; appleWindows?: boolean; [k: string]: unknown };
+  /** missedMode: „Verpasstes“ in der App ('catchup' Standard, 'gentle', 'drop'); bei 'drop' kein „neu planen?“ im Push. */
+  settings: { defaultAlarms?: number[]; remindMin?: number; appleWindows?: boolean; missedMode?: unknown; [k: string]: unknown };
   external?: ExternalEvent[];
   appleCalendars?: AppleCalendarInfo[];
   [k: string]: unknown;

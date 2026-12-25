@@ -80,5 +80,12 @@ describe('Einfache Ansicht: seltene Felder stehen unter „Erweitert“', () => 
     expect(set).toContain('Apple-Termine hervorheben');
     expect(split(set).simple).toContain('Tag beginnt');
     expect(split(set).advanced).toContain('Puffer zwischen Blöcken');
+    // „Verpasstes“ steht in der einfachen Ansicht, mit den drei Möglichkeiten und je einer Erklärung
+    for (const t of ['Verpasstes', 'Nachholen', 'Sanft nachholen', 'Verfällt', 'wird in der restlichen Woche neu eingeplant',
+      'nur wo Platz ist, höchstens ein Block pro Tag; der Rest wird losgelassen', 'wird nicht nachgeholt; die Woche plant ohne'])
+      expect(split(set).simple).toContain(t);
+    expect(set).toMatch(/aria-checked="true"[^>]*>Nachholen</);
+    const drop = renderToStaticMarkup(<SettingsPanel data={{ ...d, settings: { ...d.settings, missedMode: 'drop' } }} update={() => {}} />);
+    expect(drop).toMatch(/aria-checked="true"[^>]*>Verfällt</);
   });
 });

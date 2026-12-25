@@ -16,6 +16,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 - [Orte & Zeitfenster](#de-orte)
 - [Fokuszeit](#de-fokuszeit)
 - [Neu planen & Pausen](#de-neuplanen)
+- [Verpasstes](#de-verpasstes)
 - [Projekte](#de-projekte)
 - [Was du brauchst](#de-voraussetzungen)
 - [Teil A: App kopieren und online stellen](#de-teil-a)
@@ -39,6 +40,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 - [Places & time windows](#en-places)
 - [Focus time](#en-focus)
 - [Re-plan & pauses](#en-replan)
+- [Missed blocks](#en-missed)
 - [Projects](#en-projects)
 - [What you need](#en-requirements)
 - [Part A: Copy the app and put it online](#en-part-a)
@@ -90,7 +92,8 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
   gekürzt, wöchentliche Termine können entfallen.
 - **Automatische Planung** ohne Überschneidungen, mit Puffer und Tageslimit; Sitzungen werden über die Woche verteilt.
 - **Assistent**: Tagesagenda, Fortschritt der Wochenziele, Warnungen bei Überschneidungen,
-  gefährdeten Deadlines und verpassten Blöcken. Verpasstes wird automatisch neu eingeplant.
+  gefährdeten Deadlines und verpassten Blöcken. Was mit Verpasstem passiert, stellst du unter Einstellungen → Planung
+  → **„Verpasstes“** ein ([unten](#de-verpasstes)); Standard: automatisch neu einplanen.
 - Ansichten **Tag, Woche, Monat, Jahr**; Einträge antippen öffnet ein Popup (Uhrzeit per Drehrad ändern),
   freie Stelle antippen oder aufziehen legt einen Eintrag an, Blöcke und Termine lassen sich ziehen.
 - Blöcke **abhaken**, **verschieben** (Assistent sucht neuen Platz) oder **fixieren**; im Popup **verlängern**
@@ -216,6 +219,32 @@ selbst verschoben/fixiert, 1 verlängert)“) und lässt sich mit **↶** rückg
 und Pause kommen zurück). **Immer** bleiben erledigte, verpasste und schon begonnene Blöcke (Fortschritt und Verlauf
 stimmen), feste Termine, Apple-Termine und Fokus-Einheiten. Entfernte Blöcke verschwinden beim nächsten Abgleich auch
 aus Apple Kalender; Pausen werden zwischen Geräten abgeglichen. Vergangene Wochen lassen sich nicht ändern.
+Verpasste Blöcke behandelt das anschließende Neuplanen wie überall nach der Einstellung **„Verpasstes“** (unten).
+
+[↑ nach oben](#top)
+
+---
+<a id="de-verpasstes"></a>
+## Verpasstes
+Ein Zielblock, der vorbei ist und nicht abgehakt wurde, gilt als **verpasst** (Fokusblöcke mit Fokus-Einheiten darin
+zählen als erledigt; an pausierten Tagen gibt es kein „verpasst“). Was dann passiert, stellst du unter
+**Einstellungen → Planung → „Verpasstes“** ein (gilt für alle Geräte):
+
+- **Nachholen** (Standard) – wird in der restlichen Woche neu eingeplant. Heute gibt es höchstens einen Ersatz; ist
+  auch der verpasst, geht es erst an den Folgetagen weiter. Wer viel verpasst, hat dadurch gegen Ende der Woche viel
+  nachzuholen (z. B. zwei Lese-Blöcke am Sonntag).
+- **Sanft nachholen** – nur wo Platz ist, höchstens ein Block pro Tag; der Rest wird losgelassen. Nachgeholt wird an
+  den restlichen Tagen ohne Block dieses Ziels (die mit dem meisten Platz zuerst), je Tag höchstens ein Block bis zur
+  längsten Blocklänge, im Rahmen von „Max. geplant pro Tag“ und früheste/späteste Uhrzeit; ein Ersatz am selben Tag
+  entfällt. Was so nicht passt, wird für diese Woche **losgelassen**: keine Warnung „passt nicht mehr“, sondern eine
+  ruhige Zeile im Assistenten, z. B. „„Lesen“: 45 min diese Woche losgelassen (verpasst).“
+- **Verfällt** – wird nicht nachgeholt; die Woche plant ohne. Der Bedarf des Ziels sinkt um die verpasste Zeit, der
+  Assistent listet sie nur als „verpasst – verfällt“, und die Push-Mitteilung fragt nicht „neu planen?“, sondern sagt
+  z. B. „Lesen 18:00 verpasst“.
+
+Tägliche Routinen: Ein verpasster vergangener Tag ist immer vorbei; bei „Sanft nachholen“ und „Verfällt“ auch ein
+heute verpasster (kein Ersatz am selben Tag). In allen drei Fällen zählt Verpasstes in **Fortschritt und
+Wochenbilanz** weiter als **nicht erledigt** – die Einstellung ändert nur, was geplant (und gewarnt) wird.
 
 [↑ nach oben](#top)
 
@@ -534,7 +563,7 @@ noch (x von y)“.
 
 ## Teil E: Push-Mitteilungen einrichten (optional)
 Mit Web Push schickt dein Server Mitteilungen aufs Handy oder an den Mac – auch wenn AllPlan geschlossen ist:
-**Erinnerungen** vor Blöcken und Terminen, **„Block verpasst – neu planen?“**, auf Wunsch ein **Morgen-Briefing**
+**Erinnerungen** vor Blöcken und Terminen, **„Block verpasst – neu planen?“** (bei „Verpasstes: Verfällt“ nur „… verpasst“), auf Wunsch ein **Morgen-Briefing**
 zur gewählten Uhrzeit und eine **Wochenbilanz** der Ziele (sonntags 18:00). Der Server prüft alle 15 Minuten.
 Voraussetzung: Teil B und D.
 
@@ -762,7 +791,8 @@ through the setup step by step – no terminal needed, everything happens in the
   proportionally, and weekly appointments can be skipped.
 - **Automatic scheduling** without overlaps, with buffers and a daily limit; sessions are spread across the week.
 - **Assistant**: daily agenda, progress on weekly goals, warnings about overlaps, deadlines at risk and missed
-  blocks. Anything missed is rescheduled automatically.
+  blocks. What happens to missed blocks is set under Einstellungen → Planung → **„Verpasstes“**
+  ([below](#en-missed)); default: rescheduled automatically.
 - **Day, week, month and year** views; tapping an entry opens a popup (change the time with a scroll wheel),
   tapping or dragging across an empty spot creates an entry, blocks and appointments can be dragged.
 - **Check off**, **reschedule** (the assistant finds a new slot) or **pin** blocks; in the popup **extend** them
@@ -884,7 +914,33 @@ Every action first shows a **confirmation with a preview** (e.g. “12 blocks wi
 them moved/pinned by you, 1 extended)”) and can be undone with **↶** – pausing too (blocks and pause come back).
 Done, missed and already started blocks **always** stay (progress and history remain correct), as do fixed
 appointments, Apple events and focus sessions. Removed blocks also disappear from Apple Calendar on the next sync;
-pauses sync between devices. Past weeks cannot be changed.
+pauses sync between devices. Past weeks cannot be changed. The re-planning that follows treats missed blocks
+according to the **„Verpasstes“** setting, like everywhere else (below).
+
+[↑ back to top](#top)
+
+---
+<a id="en-missed"></a>
+## Missed blocks
+A goal block that is over and was not checked off counts as **missed** (focus blocks with a focus session in them
+count as done; paused days have no “missed”). What happens next is set under **Einstellungen → Planung →
+„Verpasstes“** (applies to all devices):
+
+- **„Nachholen“** (catch up, default) – rescheduled in the rest of the week. Today there is at most one replacement;
+  if that is missed too, it continues on the following days. If you miss a lot, a lot piles up towards the end of
+  the week (e.g. two reading blocks on Sunday).
+- **„Sanft nachholen“** (catch up gently) – only where there is room, at most one block per day; the rest is let go.
+  Catch-up goes on the remaining days without a block of that goal (the roomiest first), at most one block per day up
+  to the longest block length, within „Max. geplant pro Tag“ (daily limit) and earliest/latest time; there is no
+  replacement on the same day. Whatever does not fit like that is **let go** for this week: no “does not fit any
+  more” warning, just a calm line in the assistant, e.g. „„Lesen“: 45 min diese Woche losgelassen (verpasst).“
+- **„Verfällt“** (drop) – not caught up; the week plans without it. The goal's need shrinks by the missed time, the
+  assistant only lists it as “missed – dropped”, and the push notification does not ask “reschedule?” but says e.g.
+  „Lesen 18:00 verpasst“.
+
+Daily routines: a missed past day is always gone; with „Sanft nachholen“ and „Verfällt“ a day missed today is too
+(no replacement on the same day). In all three modes, missed time still counts as **not done** in **progress and
+the weekly summary** – the setting only changes what gets planned (and warned about).
 
 [↑ back to top](#top)
 
@@ -1204,7 +1260,8 @@ The very first sync of large calendars may be spread over several runs; the app 
 
 ## Part E: Set up push notifications (optional)
 With Web Push your server sends notifications to your phone or Mac – even when AllPlan is closed: **reminders**
-before blocks and appointments, **„Block verpasst – neu planen?“** (block missed – reschedule?), optionally a
+before blocks and appointments, **„Block verpasst – neu planen?“** (block missed – reschedule?; with „Verpasstes:
+Verfällt“ just “… verpasst”), optionally a
 **morning briefing** at a time of your choice and a **weekly summary** of your goals (Sundays 18:00). The server
 checks every 15 minutes. Requires Parts B and D.
 

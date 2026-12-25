@@ -209,6 +209,9 @@ export function buildCandidates(data: Data, tz: string, now: number, appleActive
   const days = [addDays(today, -1), today, addDays(today, 1), addDays(today, 2)];
   const occs: Occ[] = eventOccurrences(data, today).filter(o => o.date >= days[0] && o.date <= days[3]);
   const reminders = s.channel === 'push';
+  // App-Einstellung „Verpasstes“ (settings.missedMode): bei 'drop' („Verfällt“) wird nicht nachgeholt – dann kein
+  // „neu planen?“. Fehlt/unbekannt = Nachholen (ältere App-Versionen), Text wie bisher.
+  const drops = data.settings?.missedMode === 'drop';
 
   for (const date of days) {
     for (const b of plannedOn(data, date).concat(s.missed ? missedOn(data, date) : [])) {
@@ -224,7 +227,10 @@ export function buildCandidates(data: Data, tz: string, now: number, appleActive
       }
       if (s.missed && !pausedOn(data, date)) {
         keep({ key: `m:${b.id}:${date}:${b.end}`, kind: 'missed', at: end, until: end + 2 * 3600_000,
-          title: 'Block verpasst – neu planen?', body: `${t} (${hm(b.start)}–${hm(b.end)}) ist nicht als erledigt markiert.`, date, ref });
+          ...(drops
+            ? { title: `${t} ${hm(b.start)} verpasst`, body: 'Nicht als erledigt markiert – wird nicht nachgeholt, die Woche plant ohne.' }
+            : { title: 'Block verpasst – neu planen?', body: `${t} (${hm(b.start)}–${hm(b.end)}) ist nicht als erledigt markiert.` }),
+          date, ref });
       }
     }
     if (reminders) {

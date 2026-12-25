@@ -272,7 +272,19 @@ export interface Settings {
   notify?: NotifySettings;
   /** Zeitfenster an Orten auch nach Apple übertragen (als „frei“, TRANSP:TRANSPARENT), gilt für alle Orte. Standard false. */
   appleWindows?: boolean;
+  /** „Verpasstes“: wie verpasste Zielblöcke behandelt werden (siehe MissedMode). Fehlt = 'catchup' (Nachholen). */
+  missedMode?: MissedMode;
 }
+
+/**
+ * Umgang mit verpassten Zielblöcken (Einstellungen → Planung → „Verpasstes“, siehe planCore in scheduler.ts):
+ *  - 'catchup' „Nachholen“ (Standard): wird in der restlichen Woche neu eingeplant (heute höchstens ein Ersatz).
+ *  - 'gentle' „Sanft nachholen“: nur wo Platz ist, höchstens ein Block des Ziels pro Tag; der Rest wird für diese
+ *    Woche losgelassen (keine Warnung „passt nicht mehr“).
+ *  - 'drop' „Verfällt“: wird nicht nachgeholt; die Woche plant ohne (der Bedarf sinkt um die verpasste Zeit).
+ * In allen Fällen zählt Verpasstes in Fortschritt und Statistik als nicht erledigt.
+ */
+export type MissedMode = 'catchup' | 'gentle' | 'drop';
 
 /**
  * Kanal der Erinnerungen – automatisch, nicht einstellbar (siehe reminderChannel in notify.ts): Apple-Abgleich

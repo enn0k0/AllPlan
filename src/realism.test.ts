@@ -5,12 +5,12 @@
  * (nichts springt ohne Grund, Vergangenes bleibt, erneutes Planen ändert nichts).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { absenceOn, activeEvents, analyze, eventSpan, goalSig, planWeeks, replan } from './scheduler';
+import { absenceOn, activeEvents, analyze, eventSpan, goalSig, plannedGoals, planWeeks, replan } from './scheduler';
 import { focusIssues, suggestedQueue } from './focus';
 import { relocations } from './relocate';
 import { planExtend } from './extend';
 import { arbeit, at, focus, goal, h, Persona, PERSONAS, studium, ueberfuellt, urlaub, weekText } from './realism.fixtures';
-import { Block, Data, Goal, WINDOWS } from './types';
+import { Block, Data, Goal, MissedMode, WINDOWS } from './types';
 import { addDays, minToHm, Now, weekdayOf } from './time';
 import { emptyData } from './store';
 
@@ -221,6 +221,72 @@ describe('Realitätstest: die Woche durchleben (Stabilität)', () => {
     expect(r.unstable).toEqual([]);
     expect(r.broken).toEqual([]);
     expect(r.pastChanged).toEqual([]);
+  });
+});
+
+describe('Realitätstest: „Verpasstes“ – wer nie etwas abhakt, in jeder Einstellung', () => {
+  const withMode = (d: Data, missedMode?: MissedMode): Data => ({ ...d, settings: { ...d.settings, ...(missedMode ? { missedMode } : {}) } });
+  /** Zielblöcke (geplant oder verpasst), die in der Woche je Ziel und Tag liegen. */
+  const perDay = (d: Data, id: string) => {
+    const m = new Map<string, number>();
+    for (const b of d.blocks) if (b.weekStart === WS && b.source.id === id && b.status !== 'skipped') m.set(b.date, (m.get(b.date) ?? 0) + 1);
+    return m;
+  };
+  /** Minuten eines Ziels an einem Tag (geplant oder verpasst – was dort lag). */
+  const dayMin = (d: Data, id: string, date: string) => total(d.blocks.filter(b => b.weekStart === WS && b.source.id === id && b.date === date && b.status !== 'skipped'));
+
+  it.each(PERSONAS.map(p => [p.key, p] as [string, Persona]))('%s: „Nachholen“ (ausdrücklich) plant genau wie ohne Einstellung', (_k, p) => {
+    const a = liveWeek(p.build(WS), WS, false);
+    const b = liveWeek(withMode(p.build(WS), 'catchup'), WS, false);
+    const shape = (d: Data) => d.blocks.map(x => `${fmt(x)} ${x.status}`);
+    expect(shape(b.d)).toEqual(shape(a.d));
+  });
+
+  it.each(PERSONAS.map(p => [p.key, p] as [string, Persona]))('%s: „Sanft nachholen“ – stabil, nie zwei Blöcke eines Ziels an einem Tag durchs Nachholen, kein Stau am Sonntag', (_k, p) => {
+    const plain = liveWeek(withMode(p.build(WS), 'drop'), WS, false);
+    const r = liveWeek(withMode(p.build(WS), 'gentle'), WS, false);
+    if (p !== ueberfuellt) expect(r.moved, weekText(r.d, WS)).toEqual([]);
+    expect([...r.unstable, ...r.broken, ...r.pastChanged]).toEqual([]);
+    for (const g of plannedGoals(r.d)) {
+      // Ein Tag hat höchstens so viele Blöcke des Ziels wie ohne Nachholen („Verfällt“), mindestens aber nur einen
+      const a = perDay(plain.d, g.id), b = perDay(r.d, g.id);
+      for (const [date, n] of b) expect(n, `${g.title} ${date}\n${weekText(r.d, WS)}`).toBeLessThanOrEqual(Math.max(1, a.get(date) ?? 0));
+      // Sonntag: nicht mehr als ein längster Block (kein Nachhol-Stau)
+      const maxB = g.kind === 'hours' ? Math.max(g.maxBlock ?? 0, dayMin(plain.d, g.id, day(6)), g.sessionMinutes) : g.sessionMinutes;
+      expect(dayMin(r.d, g.id, day(6)), `${g.title}\n${weekText(r.d, WS)}`).toBeLessThanOrEqual(maxB);
+    }
+  });
+
+  it.each(PERSONAS.map(p => [p.key, p] as [string, Persona]))('%s: „Verfällt“ – stabil, kein Ersatz für Verpasstes', (_k, p) => {
+    const first = plan(withMode(p.build(WS), 'drop'), at(WS, h(6)));
+    const r = liveWeek(withMode(p.build(WS), 'drop'), WS, false);
+    if (p !== ueberfuellt) expect(r.moved, weekText(r.d, WS)).toEqual([]);
+    expect([...r.unstable, ...r.broken, ...r.pastChanged]).toEqual([]);
+    // Wer nie abhakt, hat am Ende genau die Blöcke des ersten Plans – alle verpasst, keiner dazugekommen
+    const ids = (d: Data) => d.blocks.filter(b => b.weekStart === WS).map(b => `${b.date} ${b.start}-${b.end} ${b.source.id}`).sort();
+    if (p !== ueberfuellt) expect(ids(r.d)).toEqual(ids(first));
+    expect(r.d.blocks.filter(b => b.weekStart === WS && b.status === 'planned')).toEqual([]);
+  });
+
+  it('„Nachholen“ staut am Sonntag, „Sanft nachholen“ nicht (Lesen, Berufstätige)', () => {
+    const lesen = (mode: MissedMode) => dayMin(liveWeek(withMode(arbeit.build(WS), mode), WS, false).d, 'g-lesen', day(6));
+    expect(lesen('catchup')).toBeGreaterThan(60);
+    expect(lesen('gentle')).toBeLessThanOrEqual(60);
+    expect(lesen('drop')).toBeLessThanOrEqual(60);
+  });
+
+  it('Assistent: „Sanft nachholen“ lässt los statt zu warnen, „Verfällt“ meldet nur „verfällt“', () => {
+    const sun = at(day(6), h(23));
+    const gentle = liveWeek(withMode(arbeit.build(WS), 'gentle'), WS, false).d;
+    const tg = texts(gentle, sun);
+    expect(tg.filter(t => t.includes('passen diese Woche nicht mehr')), tg.join('\n')).toEqual([]);
+    expect(tg.some(t => /^„Lesen“: .* diese Woche losgelassen \(verpasst\)\.$/.test(t)), tg.join('\n')).toBe(true);
+    const drop = liveWeek(withMode(arbeit.build(WS), 'drop'), WS, false).d;
+    const td = texts(drop, sun);
+    expect(td.filter(t => t.includes('passen diese Woche nicht mehr')), td.join('\n')).toEqual([]);
+    expect(td.filter(t => t.startsWith('Verpasst: „Lesen“')).every(t => t.endsWith(' – verfällt, wird nicht nachgeholt.'))).toBe(true);
+    const catchup = liveWeek(arbeit.build(WS), WS, false).d;
+    expect(texts(catchup, sun).some(t => t.includes('passen diese Woche nicht mehr'))).toBe(true);
   });
 });
 

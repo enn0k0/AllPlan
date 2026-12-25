@@ -69,6 +69,25 @@ Woche wird mitgeplant) und die Wochen mit Zeitumstellung (28.3. und 31.10.2027).
    Jetzt: ein Ersatz am selben Tag; ist auch der verpasst, geht es erst an den Folgetagen weiter (tägliche Routinen:
    heute nicht mehr, ohne Warnung „passt nicht mehr“).
 
+## Verpasstes: drei Einstellungen (`settings.missedMode`)
+
+Wer nie etwas abhakt, je Szenario die ganze Woche durchlebt (`realism.test.ts`, „Verpasstes“):
+
+- **Nachholen** (Standard, fehlt das Feld): genau wie vorher (gleiche Blöcke zu jedem Zeitpunkt). Berufstätige: am
+  Sonntag zwei Lese-Blöcke, dazu Warnungen „passen diese Woche nicht mehr“.
+- **Sanft nachholen:** nie mehr Blöcke eines Ziels an einem Tag als ohne Nachholen, kein Stau am Sonntag (höchstens ein
+  längster Block je Ziel), Plan stabil (nichts bewegt sich ohne Anlass, erneutes Planen ändert nichts). Statt Warnungen
+  zum Verpassten eine Zeile je Ziel („„Fokuszeit“: 4 h 45 min diese Woche losgelassen (verpasst).“); was auch ohne das
+  Verpasste nicht passt (überfüllte Woche), wird weiter gewarnt.
+- **Verfällt:** kein einziger Ersatzblock – am Ende der Woche liegen genau die Blöcke des ersten Plans, alle verpasst;
+  keine Warnungen dazu, nur „Verpasst: … – verfällt, wird nicht nachgeholt.“
+
+Umsetzung (`planCore`): Der Planer plant mit einem verringerten Wochenbedarf; Fortschritt und Statistik zählen
+Verpasstes weiter als nicht erledigt. Bei „Sanft nachholen“ ist der Bedarf ab jetzt min(offen, max(Grundbedarf ohne
+das Verpasste, Platz für je einen Block an den restlichen Tagen ohne Block des Ziels)); der Platz hängt nur von Terminen,
+behaltenen Blöcken und dem Tag ab (nicht von der Uhrzeit), und das Nachholen ist „nach Kräften“ – was am Ende doch
+nicht passt, löst kein Umräumen aus und wird als losgelassen gemeldet.
+
 ## Offene Ermessensfragen (nicht geändert)
 
 - **Alles fängt früh an.** Ziele ohne Tageszeit nehmen die früheste freie Zeit ab Planungsbeginn (7:00) – auch am
@@ -83,7 +102,7 @@ Woche wird mitgeplant) und die Wochen mit Zeitumstellung (28.3. und 31.10.2027).
 - **Zeitfenster ziehen auch Ziele ohne Ortswunsch an** (Vokabeln Sa 11:45 im Gym-Fenster). So beschrieben („innerhalb
   eines Tages zuerst in Zeitfenster“), bei einem Gym aber merkwürdig; Abhilfe: Ort ausschließen.
 - **Nachholen drängt sich am Wochenende** (wer nichts abhakt, hat am Sonntag 3 h Lesen am Stück). Ohne „Blöcke pro Tag“
-  ist das die Folge des Wochenziels.
+  ist das die Folge des Wochenziels. → Inzwischen wählbar: Einstellungen → Planung → **„Verpasstes“** (siehe unten).
 - **Überfüllte Woche, nichts abgehakt:** Findet Neuplanen von Grund auf mehr Platz, räumt der Planer um („lieber mehr
   vom Ziel als stabil“, so dokumentiert). Das kann bei jedem verfallenen Block passieren.
 - **Tägliche Routinen im Maß „fehlt“** zählen einen Tag nur, solange er noch freie Zeit hat – ein voller Tag „fehlt“

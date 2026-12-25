@@ -200,6 +200,9 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
 .absences { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 4px; }
 .absences .form { margin-top: 12px; }
 .abs-check { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.missed-help { margin: 4px 0 10px; padding-left: 18px; }
+.missed-help li { margin: 2px 0; }
+.missed-help li.on { color: var(--text); }
 
 /* Apple-Kalender-Termine (nur lesbar) */
 .item.ext { background: color-mix(in srgb, var(--c) 14%, var(--surface)); border: 1px dashed color-mix(in srgb, var(--c) 70%, transparent);
