@@ -5,11 +5,11 @@
  * (nichts springt ohne Grund, Vergangenes bleibt, erneutes Planen ändert nichts).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { absenceOn, activeEvents, analyze, eventSpan, goalSig, plannedGoals, planWeeks, replan } from './scheduler';
+import { absenceOn, activeEvents, analyze, eventSpan, goalSig, plannedGoals, planWeeks, replan, rhythmSlots } from './scheduler';
 import { focusIssues, suggestedQueue } from './focus';
 import { relocations } from './relocate';
 import { planExtend } from './extend';
-import { arbeit, at, focus, goal, h, Persona, PERSONAS, studium, ueberfuellt, urlaub, weekText } from './realism.fixtures';
+import { arbeit, at, focus, goal, h, Persona, PERSONAS, rhythmus, studium, ueberfuellt, urlaub, weekText } from './realism.fixtures';
 import { Block, Data, Goal, MissedMode, WINDOWS } from './types';
 import { addDays, minToHm, Now, weekdayOf } from './time';
 import { emptyData } from './store';
@@ -478,5 +478,49 @@ describe('Realitätstest: Regressionen aus dem Probelauf', () => {
     const d1 = plan({ ...d0, goals: d0.goals.map(x => (x.id === g.id ? { ...x, preferredDays: [0, 2, 4] } : x)) }, at(WS, h(7)));
     expect(of(d1, 'g-sport').map(b => weekdayOf(b.date)).sort()).toEqual([0, 2, 4]);
     expect(of(d1, 'g-sport').every(b => b.sig === goalSig({ ...g, preferredDays: [0, 2, 4] }))).toBe(true);
+  });
+});
+
+describe('Realitätstest: Fester Rhythmus (Sport und Lesen)', () => {
+  const W2 = addDays(WS, 7);
+  /** Wochentag und Uhrzeit der Blöcke eines Ziels (geplant, erledigt oder verpasst). */
+  const shape = (d: Data, id: string, ws: string) => d.blocks.filter(b => b.weekStart === ws && b.source.id === id && b.status !== 'skipped')
+    .map(b => `${weekdayOf(b.date)} ${minToHm(b.start)}–${minToHm(b.end)}`).sort();
+
+  it('zwei Wochen hintereinander: dieselben Plätze; nur der Block unter dem Zahnarzt weicht am selben Tag aus', () => {
+    // Woche 1 durchleben (alles erledigt), Samstag plant Woche 2 mit
+    const r = liveWeek(rhythmus.build(WS), WS, true);
+    expect([...r.moved, ...r.unstable, ...r.broken, ...r.pastChanged]).toEqual([]);
+    const d = plan(r.d, at(day(5), h(8)));
+    const sport = rhythmSlots(d.goals.find(g => g.id === 'g-sport')!)!;
+    const lesen = rhythmSlots(d.goals.find(g => g.id === 'g-lesen')!)!;
+    expect(sport).toHaveLength(3);
+    expect(lesen.reduce((s, x) => s + x.end - x.start, 0)).toBe(180);
+    // Sport: bevorzugte Tage Di/Do/Sa, abends
+    expect(sport.map(s => s.weekday)).toEqual([1, 3, 5]);
+    expect(sport.every(s => s.start >= h(17))).toBe(true);
+    for (const id of ['g-sport', 'g-lesen']) {
+      const w1 = shape(d, id, WS), w2 = shape(d, id, W2);
+      // Woche 1 liegt genau auf den Plätzen
+      const slots = rhythmSlots(d.goals.find(g => g.id === id)!)!.map(s => `${s.weekday} ${minToHm(s.start)}–${minToHm(s.end)}`).sort();
+      expect(w1, weekText(d, WS)).toEqual(slots);
+      // Woche 2: gleich bis auf Dienstag (Zahnarzt 17:30–19:00), dort am selben Tag verschoben
+      const notTue = (xs: string[]) => xs.filter(x => !x.startsWith('1 '));
+      expect(notTue(w2), weekText(d, W2)).toEqual(notTue(w1));
+      expect(w2.filter(x => x.startsWith('1 ')).length).toBe(w1.filter(x => x.startsWith('1 ')).length);
+    }
+    expectSane(d, W2, at(day(5), h(8)));
+    // Woche 2 hat keine Warnung zu Sport/Lesen
+    expect(texts(d, at(day(5), h(8)), W2).filter(t => /Sport|Lesen/.test(t) && /passen|fällt/.test(t))).toEqual([]);
+  });
+
+  it('wer nichts abhakt: Verpasstes verfällt, keine Ersatzblöcke, keine Warnung – nächste Woche wieder alle Plätze', () => {
+    const r = liveWeek(rhythmus.build(WS), WS, false);
+    expect([...r.moved, ...r.unstable, ...r.broken, ...r.pastChanged]).toEqual([]);
+    const first = plan(rhythmus.build(WS), at(WS, h(6)));
+    for (const id of ['g-sport', 'g-lesen']) expect(shape(r.d, id, WS)).toEqual(shape(first, id, WS));
+    const t = texts(r.d, at(day(6), h(23)));
+    expect(t.filter(x => /„(Sport|Lesen)“: .*passen/.test(x))).toEqual([]);
+    expect(t.filter(x => x.startsWith('Verpasst: „Sport“')).every(x => x.includes('fester Rhythmus'))).toBe(true);
   });
 });

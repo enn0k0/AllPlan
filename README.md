@@ -17,6 +17,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 - [Fokuszeit](#de-fokuszeit)
 - [Neu planen & Pausen](#de-neuplanen)
 - [Verpasstes](#de-verpasstes)
+- [Fester Rhythmus](#de-rhythmus)
 - [Projekte](#de-projekte)
 - [Was du brauchst](#de-voraussetzungen)
 - [Teil A: App kopieren und online stellen](#de-teil-a)
@@ -41,6 +42,7 @@ Flexibler Wochenplaner mit persönlichem Assistenten · A flexible weekly planne
 - [Focus time](#en-focus)
 - [Re-plan & pauses](#en-replan)
 - [Missed blocks](#en-missed)
+- [Fixed rhythm](#en-rhythm)
 - [Projects](#en-projects)
 - [What you need](#en-requirements)
 - [Part A: Copy the app and put it online](#en-part-a)
@@ -86,6 +88,8 @@ Anleitung unten führt Schritt für Schritt durch die Einrichtung – ganz ohne 
 - **Apple-Termine** antippen → **„In Apple Kalender öffnen“** (iPhone/iPad/Mac: öffnet die Kalender-App an dem Tag;
   andere Geräte: iCloud Kalender im Browser).
 - **Wochenziele** – „3× Sport à 60 min, abends“ oder „3 h Projekt in 90‑min‑Blöcken“.
+- **Fester Rhythmus** je Ziel – jede Woche dieselben Plätze (z. B. Sport Di/Do 18:00), gut für Gewohnheiten;
+  Verpasstes verfällt ([unten](#de-rhythmus)).
 - **Aufgaben** mit Aufwand, Deadline und Priorität – stehen in der **Fokus-Liste** und werden in der **Fokuszeit**
   erledigt ([unten](#de-fokuszeit)); der Assistent warnt, wenn die Fokuszeit bis zu einer Frist nicht reicht.
 - **Urlaub und Abwesenheiten** – an diesen Tagen plant der Assistent nichts ein, Wochenziele werden anteilig
@@ -245,6 +249,35 @@ zählen als erledigt; an pausierten Tagen gibt es kein „verpasst“). Was dann
 Tägliche Routinen: Ein verpasster vergangener Tag ist immer vorbei; bei „Sanft nachholen“ und „Verfällt“ auch ein
 heute verpasster (kein Ersatz am selben Tag). In allen drei Fällen zählt Verpasstes in **Fortschritt und
 Wochenbilanz** weiter als **nicht erledigt** – die Einstellung ändert nur, was geplant (und gewarnt) wird.
+
+[↑ nach oben](#top)
+
+---
+
+<a id="de-rhythmus"></a>
+## Fester Rhythmus
+Für Gewohnheiten wie Sport, Lesen oder Meditieren: Im Ziel (**Verwalten → Ziele**) den Schalter **„Fester
+Rhythmus“** einschalten – jede Woche dieselben Plätze. Gilt für „Anzahl pro Woche“, „Stunden pro Woche“ und tägliche
+Routinen, nicht für die Fokuszeit (die ist ein Topf) und nicht für Ziele „in der Fokuszeit“.
+
+- **Plätze wählen:** Beim Speichern sucht der Planer die Plätze einmal aus – wie sonst auch (Tageszeit, bevorzugte
+  Tage, früheste/späteste Uhrzeit, Orte, nie an Folgetagen), aber in einer **typischen Woche**: nur wöchentliche
+  Termine, Zeitfenster und Apple-Serien zählen, einmalige Termine nicht. Er merkt sich Wochentag und Uhrzeit, z. B.
+  „Di 18:00–19:00“, „Do 18:00–19:00“. Ändern sich Umfang, Dauer, Tage, Tageszeit, Zeitgrenzen oder Orte, wählt er neu.
+- **Jede Woche** liegen die Blöcke genau dort (↻ am Block, im Popup „Fester Platz …“) – auch in der nächsten Woche,
+  die ab Samstag mitgeplant wird. Andere Ziele planen drumherum.
+- **Termin auf einem Platz:** Der Block weicht auf die nächste freie Zeit **am selben Tag** aus (gleich lang, sonst
+  kürzer bis zum Mindestblock). Passt an dem Tag nichts (oder Urlaub), fällt er diese Woche aus – der Assistent sagt
+  es in einer Zeile, z. B. „Sport: Di-Platz fällt diese Woche aus (Termin)“. Er wandert nie auf einen anderen Tag.
+- **Verpasst** verfällt immer (unabhängig von der Einstellung „Verpasstes“): kein Ersatz, keine Warnung; nächste
+  Woche ist der Platz wieder da. In Fortschritt und Statistik zählt es als nicht erledigt.
+- **Verschieben:** Ziehst du einen Block woandershin, gilt das nur für diese Woche. Im Popup macht **„Als festen
+  Platz übernehmen“** daraus den neuen Platz für alle folgenden Wochen. **„Auslassen“** lässt den Platz diese Woche frei.
+- **Plätze bearbeiten:** Im Ziel stehen die Plätze als Liste – Wochentag, Beginn und Dauer (auch „1:30“ oder „1,5“)
+  ändern, **„+ Platz“**, **✕** entfernen, **„Plätze neu wählen“**. Passt die Zahl nicht zum Ziel, gilt trotzdem die Liste
+  (Hinweis z. B. „4 Plätze für 3× pro Woche“).
+- **Neu planen…:** „Woche neu planen“ legt die Blöcke wieder auf die gespeicherten Plätze; „Ein Ziel neu planen…“ wählt
+  bei einem Rhythmus-Ziel die Plätze neu (die Vorschau sagt es).
 
 [↑ nach oben](#top)
 
@@ -785,6 +818,8 @@ through the setup step by step – no terminal needed, everything happens in the
 - Tap an **Apple event** → **„In Apple Kalender öffnen“** (iPhone/iPad/Mac: opens the Calendar app at that day;
   other devices: iCloud Calendar in the browser).
 - **Weekly goals** – “3× workout, 60 min each, in the evening” or “3 h of project work in 90-min blocks”.
+- **Fixed rhythm** per goal – the same slots every week (e.g. workout Tue/Thu 18:00), good for habits; missed
+  blocks are dropped ([below](#en-rhythm)).
 - **Tasks** with effort, deadline and priority – they sit in the **focus list** and get done during **focus time**
   ([below](#en-focus)); the assistant warns when focus time before a deadline is not enough.
 - **Vacation and absences** – on those days the assistant schedules nothing, weekly goals are reduced
@@ -941,6 +976,35 @@ count as done; paused days have no “missed”). What happens next is set under
 Daily routines: a missed past day is always gone; with „Sanft nachholen“ and „Verfällt“ a day missed today is too
 (no replacement on the same day). In all three modes, missed time still counts as **not done** in **progress and
 the weekly summary** – the setting only changes what gets planned (and warned about).
+
+[↑ back to top](#top)
+
+---
+
+<a id="en-rhythm"></a>
+## Fixed rhythm
+For habits like workouts, reading or meditation: in the goal (**Verwalten → Ziele**) switch on **„Fester
+Rhythmus“** – the same slots every week. Works for sessions, hours and daily routines, not for focus time (a pool) and
+not for goals done „in der Fokuszeit“.
+
+- **Picking slots:** when you save, the planner picks the slots once – with the usual rules (time of day, preferred
+  days, earliest/latest, places, never on consecutive days), but in a **typical week**: only weekly appointments,
+  time windows and Apple series count, one-off appointments don't. It stores weekday and time, e.g. “Tue
+  18:00–19:00”. If target, duration, days, time of day, time limits or places change, it picks again.
+- **Every week** the blocks sit exactly there (↻ on the block, „Fester Platz …“ in the popup) – also next week, which
+  is planned from Saturday on. Other goals plan around them.
+- **Appointment on a slot:** the block moves to the nearest free time **on the same day** (same length, otherwise
+  shorter down to the minimum block). If nothing fits that day (or vacation), it is skipped this week with one calm
+  line, e.g. „Sport: Di-Platz fällt diese Woche aus (Termin)“. It never moves to another day.
+- **Missed** blocks are always dropped (regardless of „Verpasstes“): no replacement, no warning; next week the slot is
+  back. Progress and stats count them as not done.
+- **Moving:** dragging a block only affects this week. In the popup, **„Als festen Platz übernehmen“** makes it the
+  new slot for all following weeks. **„Auslassen“** leaves the slot empty this week.
+- **Editing slots:** the goal shows the slots as a list – change weekday, start and duration (also “1:30” or “1,5”),
+  **„+ Platz“**, **✕** to remove, **„Plätze neu wählen“**. If the count doesn't match the goal, the list still wins
+  (hint e.g. „4 Plätze für 3× pro Woche“).
+- **„Neu planen…“:** „Woche neu planen“ puts the blocks back on the stored slots; „Ein Ziel neu planen…“ re-picks the
+  slots of a rhythm goal (the preview says so).
 
 [↑ back to top](#top)
 

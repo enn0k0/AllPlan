@@ -1,4 +1,4 @@
-import { Data, MissedMode, Pause, Settings } from './types';
+import { Data, Goal, MissedMode, Pause, Rhythm, RhythmSlot, Settings } from './types';
 import { addDays, nowInfo, uid } from './time';
 import { archiveOld } from './archive';
 import { LEGACY_APPEARANCE_KEYS, normalizeAppearance } from './theme';
@@ -162,13 +162,53 @@ export function normalize(d: Partial<Data>): Data {
   else delete settings.notify;
   return {
     ...e, ...d, version: CURRENT_VERSION, settings,
-    events: arr(d.events), places: normalizePlaces(d.places), goals: arr(d.goals), tasks: arr(d.tasks), blocks: arr(d.blocks),
+    events: arr(d.events), places: normalizePlaces(d.places), goals: arr<Goal>(d.goals).map(normalizeGoal), tasks: arr(d.tasks), blocks: arr(d.blocks),
     absences: arr(d.absences), history: arr(d.history), external: arr(d.external),
     ...(d.projectTasks !== undefined ? { projectTasks: arr<NonNullable<Data['projectTasks']>[number]>(d.projectTasks) } : {}),
     ...(d.focusSessions !== undefined ? { focusSessions: arr<NonNullable<Data['focusSessions']>[number]>(d.focusSessions) } : {}),
     ...(d.focus !== undefined ? { focus: normalizeFocus(d.focus) } : {}),
     ...(d.pauses !== undefined ? { pauses: normalizePauses(d.pauses) } : {}),
   };
+}
+
+/** Ziel: „Fester Rhythmus“ absichern (siehe normalizeRhythm); sonst unverändert. */
+function normalizeGoal(g: Goal): Goal {
+  if (!g || typeof g !== 'object' || !('rhythm' in g)) return g;
+  const r = normalizeRhythm((g as { rhythm?: unknown }).rhythm);
+  if (r) return { ...g, rhythm: r };
+  const c = { ...g };
+  delete c.rhythm;
+  return c;
+}
+
+/**
+ * „Fester Rhythmus“ (Goal.rhythm): nur `on: true` gilt (sonst entfällt das Feld). Plätze nur mit Wochentag 0–6 und
+ * Uhrzeit 0–1440 (Ende nach Beginn), ganzzahlig; fehlende bzw. doppelte ids werden ergänzt. `slots` fehlt = Wahl steht
+ * aus. Neues optionales Feld ohne Versionswechsel: ältere App-Stände reichen es unverändert durch.
+ */
+export function normalizeRhythm(x: unknown): Rhythm | undefined {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return undefined;
+  const o = x as Record<string, unknown>;
+  if (o.on !== true) return undefined;
+  const out = { ...o, on: true } as Rhythm & Record<string, unknown>;
+  const int = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) && Math.round(v) >= lo && Math.round(v) <= hi ? Math.round(v) : null);
+  if (Array.isArray(o.slots)) {
+    const ids = new Set<string>();
+    const slots: RhythmSlot[] = [];
+    for (const raw of o.slots as unknown[]) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const weekday = int(r.weekday, 0, 6), start = int(r.start, 0, 1440), end = int(r.end, 0, 1440);
+      if (weekday === null || start === null || end === null || end <= start) continue;
+      let id = typeof r.id === 'string' && r.id && r.id.length <= 64 ? r.id : `${weekday}-${start}`;
+      while (ids.has(id)) id += '+';
+      ids.add(id);
+      slots.push({ id, weekday, start, end });
+    }
+    out.slots = slots;
+  } else delete out.slots;
+  if (typeof o.sig !== 'string') delete out.sig;
+  return out;
 }
 
 /**

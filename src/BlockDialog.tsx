@@ -4,7 +4,7 @@ import { FocusRunner } from './FocusPanel';
 import { sessionMinutes, sessionsIn, slotOf } from './focus';
 import { blockLocation, resolveExtras, sourceOf } from './extras';
 import { BlockExtrasForm } from './Details';
-import { addDays, minToHm, nowInfo } from './time';
+import { addDays, minToHm, nowInfo, weekdayOf } from './time';
 import { reschedulable, rescheduleBlock } from './blockMove';
 import { planExtend, planSplit, PlanResult, splitDefault, splitRange } from './extend';
 import { Block, BlockStatus, CalendarExtras, Data, ExternalEvent, FocusRef } from './types';
@@ -15,6 +15,7 @@ import { itemColor } from './DayColumn';
 import { AllDayRangeText, ExtrasRows, fmtLongDay, Meta, MetaIcons, MetaRow, PopupHead, RangeText, TimeEditor, TimeRow } from './PopupParts';
 import { externalRange } from './spans';
 import { Span } from './wheel';
+import { adoptSlot, canAdopt, offSlot, slotLabel, slotOfBlock } from './rhythm';
 
 type Update = (fn: (d: Data) => Data) => void;
 
@@ -88,6 +89,9 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onFocusD
   const color = itemColor(data, { kind: 'block', b: block });
   // alte (erledigte) Blöcke von Projektaufgaben bleiben lesbar
   const proj = block.source.type === 'project' ? data.projectTasks?.find(t => t.id === block.source.id) : undefined;
+  // „Fester Rhythmus“: Platz des Blocks (Zeile „Rhythmus“, Knopf „Als festen Platz übernehmen“)
+  const rhythm = slotOfBlock(data, block);
+  const adoptable = canAdopt(data, block);
   const kind = focus ? (block.extra ? 'Fokuszeit (zusätzlich)' : 'Fokuszeit')
     : block.source.type === 'goal' ? 'Einheit eines Ziels' : block.source.type === 'project' ? `Projektaufgabe${proj ? ` · ${proj.project}` : ''}` : 'Aufgabe';
 
@@ -101,6 +105,12 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onFocusD
           <span className={'pm-status s-' + block.status}>{STATUS[block.status]}</span>
           <span className="pm-sub">{kind}{block.locked ? ' · 📌 fixiert' : ''}</span>
         </MetaRow>
+        {rhythm && (
+          <MetaRow icon={MetaIcons.repeat} label="Rhythmus" className="pm-rhythm">
+            <span>Fester Platz {slotLabel(rhythm.slot)}</span>
+            {offSlot(block, rhythm.slot) && <span className="pm-sub">{block.locked ? 'diese Woche verschoben' : 'diese Woche ausgewichen (Termin)'}</span>}
+          </MetaRow>
+        )}
         {cal && <CalendarRow name={cal.name} color={safeHex(cal.color)} />}
         <ExtrasRows x={eff} />
         {done.length > 0 && (
@@ -117,14 +127,18 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onFocusD
             <button className="primary" disabled={!timeChanged} onClick={() => set({}, { date, start: span.start, end: span.end })}>Zeit übernehmen</button>
             <button onClick={() => { setEditing(false); setSpan({ start: block.start, end: block.end }); setDate(block.date); }}>Abbrechen</button>
           </div>
-          <p className="pop-hint">Der Block wird an der neuen Zeit fixiert.</p>
+          <p className="pop-hint">Der Block wird an der neuen Zeit fixiert.{rhythm ? ' Fester Rhythmus: gilt nur diese Woche – danach „Als festen Platz übernehmen“, damit es jede Woche gilt.' : ''}</p>
         </TimeEditor>
       )}
       {!editing && (
         <div className="pop-actions">
           {/* Fokusblöcke: Status ergibt sich aus den Sitzungen darin */}
           {!focus && block.status !== 'done' && <button className="primary" onClick={() => set({ status: 'done' })}>✓ Erledigt</button>}
-          {planned && <button onClick={() => set({ status: 'skipped', locked: false })} title="Gibt den Zeitpunkt frei; der Assistent plant den Block an anderer Stelle neu">Verschieben</button>}
+          {planned && (rhythm
+            ? <button onClick={() => set({ status: 'skipped', locked: false })} title="Fester Rhythmus: Der Platz bleibt diese Woche frei, nächste Woche ist er wieder da">Auslassen</button>
+            : <button onClick={() => set({ status: 'skipped', locked: false })} title="Gibt den Zeitpunkt frei; der Assistent plant den Block an anderer Stelle neu">Verschieben</button>)}
+          {adoptable && <button onClick={() => { update(d => adoptSlot(d, block.id)); onMessage?.(`Fester Platz jetzt ${slotLabel({ weekday: weekdayOf(block.date), start: block.start, end: block.end })} – ab nächster Woche.`); onClose(); }}
+            title="Diese Zeit wird ab jetzt jede Woche der feste Platz">↻ Als festen Platz übernehmen</button>}
           {planned && <button onClick={() => set({ locked: !block.locked })} title="Fixierte Blöcke werden nicht umgeplant">{block.locked ? 'Lösen' : '📌 Fixieren'}</button>}
           {block.status !== 'planned' && block.status !== 'missed' && !focus && <button onClick={() => set({ status: 'planned' })}>Zurücksetzen</button>}
           {block.status === 'skipped' && <button className="danger" onClick={() => { update(d => ({ ...d, blocks: d.blocks.filter(x => x.id !== block.id) })); onClose(); }}>Entfernen</button>}
@@ -163,7 +177,9 @@ export function BlockDialog({ data, block, update, onClose, onOpenItem, onFocusD
       {extMsg && !editing && <p className="pop-hint merge-msg" role="status">{extMsg}</p>}
       <BlockExtrasForm value={draft} inherited={inherited} onChange={p => setDraft(x => ({ ...x, ...p }))} />
       {dirty && <div className="pop-actions"><button className="primary" onClick={() => set({})}>Details speichern</button><button onClick={onClose}>Verwerfen</button></div>}
-      {planned && !editing && <p className="pop-hint">„Verschieben“ gibt den Zeitpunkt frei, der Assistent plant neu. „Fixieren“ verhindert das Umplanen.</p>}
+      {planned && !editing && (rhythm
+        ? <p className="pop-hint">Fester Rhythmus: jede Woche derselbe Platz. Verschieben gilt nur diese Woche{adoptable ? ' – oder „Als festen Platz übernehmen“' : ''}; „Auslassen“ lässt den Platz diese Woche frei, Verpasstes verfällt.</p>
+        : <p className="pop-hint">„Verschieben“ gibt den Zeitpunkt frei, der Assistent plant neu. „Fixieren“ verhindert das Umplanen.</p>)}
     </div>
   );
 }

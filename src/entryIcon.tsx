@@ -4,7 +4,7 @@ import { Block, ExternalEvent, FixedEvent } from './types';
  * Kleine Typ-Symbole für Kalendereinträge (Woche, Tag, Monat, Jahr …). Alle Einträge sehen gleich aus und
  * unterscheiden sich nur in der Farbe; das Symbol vor dem Titel zeigt die Art.
  */
-export type EntryIconKind = 'series' | 'goal' | 'task' | 'task-done' | 'project' | 'apple';
+export type EntryIconKind = 'series' | 'goal' | 'rhythm' | 'task' | 'task-done' | 'project' | 'apple';
 
 export interface EntryIconInfo {
   kind: EntryIconKind;
@@ -16,6 +16,8 @@ export interface EntryIconInfo {
 export const ENTRY_ICONS: Record<EntryIconKind, EntryIconInfo> = {
   series: { kind: 'series', glyph: '↻', label: 'Wiederkehrender Termin' },
   goal: { kind: 'goal', glyph: '◎', label: 'Ziel' },
+  // Block eines Ziels mit „Fester Rhythmus“ (fester Platz, jede Woche gleich; Block.slot)
+  rhythm: { kind: 'rhythm', glyph: '↻', label: 'Fester Rhythmus' },
   task: { kind: 'task', glyph: '☐', label: 'Aufgabe' },
   'task-done': { kind: 'task-done', glyph: '☑', label: 'Aufgabe erledigt' },
   project: { kind: 'project', glyph: '▤', label: 'Projektaufgabe' },
@@ -25,7 +27,7 @@ export const ENTRY_ICONS: Record<EntryIconKind, EntryIconInfo> = {
 /** Was ein Eintrag mindestens mitbringen muss (passt zu `Item` aus DayColumn). */
 export type EntryLike =
   | { kind: 'event'; ev: FixedEvent }
-  | { kind: 'block'; b: Pick<Block, 'source' | 'status'> }
+  | { kind: 'block'; b: Pick<Block, 'source' | 'status'> & Partial<Pick<Block, 'slot'>> }
   | { kind: 'external'; x: ExternalEvent };
 
 export interface EntryIconOptions {
@@ -41,7 +43,7 @@ export function entryIcons(e: EntryLike, opts: EntryIconOptions = {}): EntryIcon
     case 'event':
       return e.ev.date || !e.ev.weekdays?.length ? [] : [ENTRY_ICONS.series];
     case 'block':
-      if (e.b.source.type === 'goal') return [ENTRY_ICONS.goal];
+      if (e.b.source.type === 'goal') return e.b.slot ? [ENTRY_ICONS.goal, ENTRY_ICONS.rhythm] : [ENTRY_ICONS.goal];
       if (e.b.source.type === 'project' && e.b.status !== 'done') return [ENTRY_ICONS.project];
       return [e.b.status === 'done' ? ENTRY_ICONS['task-done'] : ENTRY_ICONS.task];
     case 'external': {

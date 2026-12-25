@@ -145,6 +145,21 @@ describe('Push: Einstellungen und Auswahl', () => {
     }
   });
 
+  it('„Fester Rhythmus“ am Ziel (goal.rhythm.on): Verpasstes verfällt immer – Mitteilung ohne „neu planen?“', () => {
+    const d = data({});
+    d.blocks[1].status = 'done';
+    const now = berlin(19, 5);
+    const due = () => selectDue(buildCandidates(d, TZ, now, true), now, new Set(), false).due;
+    expect(due().map(c => c.title)).toEqual(['Block verpasst – neu planen?']);
+    (d.goals[0] as Record<string, unknown>).rhythm = { on: true, slots: [{ id: 'a', weekday: 4, start: 1080, end: 1140 }] };
+    expect(due().map(c => c.title)).toEqual(['Sport, Laufen; draußen 18:00 verpasst']);
+    // ungültig bzw. aus → wie bisher
+    for (const r of [{ on: false }, 'ja', null]) {
+      (d.goals[0] as Record<string, unknown>).rhythm = r;
+      expect(due().map(c => c.title)).toEqual(['Block verpasst – neu planen?']);
+    }
+  });
+
   it('Briefing-Text und Wochenbilanz', () => {
     const d = data({}, { briefing: true, briefingAt: 6 * 60 + 30, weekly: true });
     d.tasks[0].deadline = '2026-12-12';

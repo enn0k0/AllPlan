@@ -66,6 +66,9 @@ export function relocations(before: Data, after: Data, now: Now): Issue[] {
       usedDest.add(dest.id);
       const why = 'away' in reason ? 'dort jetzt Urlaub ist' : `dort jetzt ${reason.nom} liegt`;
       out.push({ level: 'info', text: `Block „${title}“ verschoben (${at(b)} → ${at(dest)}), weil ${why}.` });
+    } else if (b.slot) {
+      // Fester Rhythmus: fällt diese Woche aus – das sagt die ruhige Zeile „…-Platz fällt diese Woche aus“ (analyze)
+      continue;
     } else {
       const why = 'away' in reason ? 'wegen Urlaub weichen' : `${reason.dat} weichen`;
       out.push({ level: 'warn', text: `Block „${title}“ (${at(b)}) musste ${why} und passt diese Woche nicht mehr in den Plan.` });

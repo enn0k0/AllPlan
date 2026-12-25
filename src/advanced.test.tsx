@@ -55,7 +55,10 @@ describe('Einfache Ansicht: seltene Felder stehen unter „Erweitert“', () => 
       expect(simple).not.toContain(t);
       expect(advanced).toContain(t);
     }
-    expect(html).not.toContain('Verpasstes');
+    expect(html).not.toContain('Verpasstes übertragen');
+    // Fester Rhythmus: Schalter mit einzeiligem Hinweis in der einfachen Ansicht
+    expect(simple).toContain('Fester Rhythmus');
+    expect(simple).toContain('Jede Woche dieselben Plätze – gut für Gewohnheiten; Verpasstes verfällt');
     // Fokuszeit: eigener Abschnitt, nicht unter „Erweitert“
     expect(simple).toContain('Aufgaben in der Fokuszeit erledigen');
     expect(advanced).toContain('<summary>Erweitert');
