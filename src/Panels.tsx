@@ -8,8 +8,9 @@ import { AlarmPicker, extrasSummary, ExtrasFields } from './Details';
 import { Advanced } from './Advanced';
 import { exceptionsOf, resetOccurrence } from './exceptions';
 import { fmtDay, fmtDuration, hmToMin, minToHm, nowInfo, uid, WEEKDAYS } from './time';
-import { Data, FixedEvent, Goal, MissedMode, Task, TimeWindow, WINDOW_LABEL } from './types';
-import { missedModeOf } from './scheduler';
+import { Data, FixedEvent, Goal, MissedMode, RhythmSlot, Task, TimeWindow, WINDOW_LABEL } from './types';
+import { goalSig, missedModeOf, rhythmCapable, sortSlots } from './scheduler';
+import { newSlot, slotMismatch } from './rhythm';
 import { AppleCalendarField } from './appleCalendars';
 import type { AppleCalendarInfo } from './types';
 import { PALETTE } from './theme';
@@ -55,23 +56,42 @@ function upsert<T extends { id: string }>(list: T[], item: T) {
 export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Update; appleCals?: AppleCalendarInfo[] }) {
   const palette = PALETTE;
   const blank = (): Goal => ({ id: uid(), title: '', kind: 'sessions', target: 3, sessionMinutes: 60, window: 'any', days: [0, 1, 2, 3, 4, 5, 6], color: palette[data.goals.length % palette.length] });
-  const [g, setG] = useState<Goal>(blank);
-  const set = (p: Partial<Goal>) => setG({ ...g, ...p });
+  const [g, setG0] = useState<Goal>(blank);
+  // „Fester Rhythmus“: Plätze im Formular von Hand geändert (dann gelten sie, auch bei geänderten Einstellungen)
+  const [slotsEdited, setSlotsEdited] = useState(false);
+  const setG = (x: Goal) => { setG0(x); if (x.id !== g.id) setSlotsEdited(false); };
+  const set = (p: Partial<Goal>) => setG0({ ...g, ...p });
   const editing = data.goals.some(x => x.id === g.id);
   const daily = g.kind === 'daily';
   const badRange = g.earliest != null && g.latest != null && g.latest - g.earliest < g.sessionMinutes;
+  /** Das Ziel, wie es gespeichert würde (ohne Rhythmus-Entscheidung). */
+  const cleaned = (): Goal => ({
+    ...cleanPrefs(cleanExtras(g)),
+    title: g.title.trim(),
+    maxPerDay: g.kind === 'hours' && g.maxPerDay ? g.maxPerDay : undefined,
+    maxBlock: g.kind === 'hours' && g.maxBlock && g.maxBlock >= g.sessionMinutes ? g.maxBlock : undefined,
+    preferredDays: g.preferredDays?.length ? g.preferredDays : undefined,
+    // „Verpasstes übertragen“ entfällt (altes Feld wird beim Speichern entfernt)
+    carryOver: undefined,
+    noConsecutive: g.noConsecutive || undefined,
+    inFocus: !daily && g.inFocus ? true : undefined,
+  });
+  const rhythm = rhythmCapable(g) && g.rhythm?.on ? g.rhythm : undefined;
+  const slots = rhythm?.slots;
+  // Einstellungen geändert, Plätze nicht angefasst: der Planer wählt beim Speichern neu
+  const staleSlots = !!slots && !slotsEdited && rhythm?.sig !== goalSig(cleaned());
+  const setSlots = (xs: RhythmSlot[]) => { set({ rhythm: { on: true, slots: xs, sig: rhythm?.sig } }); setSlotsEdited(true); };
+  const setSlot = (id: string, p: Partial<RhythmSlot>) => setSlots((slots ?? []).map(x => (x.id === id ? { ...x, ...p } : x)));
   const save = () => {
     if (!g.title.trim() || (!daily && g.target <= 0) || !g.days.length || badRange) return;
+    const c = cleaned();
     const clean: Goal = {
-      ...cleanPrefs(cleanExtras(g)),
-      title: g.title.trim(),
-      maxPerDay: g.kind === 'hours' && g.maxPerDay ? g.maxPerDay : undefined,
-      maxBlock: g.kind === 'hours' && g.maxBlock && g.maxBlock >= g.sessionMinutes ? g.maxBlock : undefined,
-      preferredDays: g.preferredDays?.length ? g.preferredDays : undefined,
-      // „Verpasstes übertragen“ entfällt (altes Feld wird beim Speichern entfernt)
-      carryOver: undefined,
-      noConsecutive: g.noConsecutive || undefined,
-      inFocus: !daily && g.inFocus ? true : undefined,
+      ...c,
+      // Fester Rhythmus: von Hand bearbeitete Plätze gelten (Fingerabdruck der neuen Einstellungen), sonst bleibt der
+      // alte Fingerabdruck – haben sich die Einstellungen geändert, wählt der Planer neu. Fehlen Plätze: Planer wählt.
+      rhythm: !rhythmCapable(c) || !rhythm ? undefined
+        : slots && slotsEdited ? { on: true, slots: sortSlots(slots), sig: goalSig(c) }
+          : slots ? { ...rhythm } : { on: true },
     };
     update(d => ({ ...d, goals: upsert(d.goals, clean) }));
     setG(blank());
@@ -91,7 +111,7 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
           <li key={x.id} onClick={() => setG(x)} className={x.id === g.id ? 'sel' : ''}>
             <i style={{ background: x.color }} />
             <span>{x.title}</span>
-            <span className="muted">{x.kind === 'daily' ? `täglich ${x.sessionMinutes} min` : x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {x.inFocus ? 'in der Fokuszeit' : WINDOW_LABEL[x.window]}{(n => (n ? ` · ${n} ${n === 1 ? 'Aufgabe' : 'Aufgaben'}` : ''))((data.projectTasks ?? []).filter(t => !t.done && t.goalId === x.id).length)}</span>
+            <span className="muted">{x.kind === 'daily' ? `täglich ${x.sessionMinutes} min` : x.kind === 'sessions' ? `${x.target}× ${x.sessionMinutes} min` : `${x.target} h`} · {x.inFocus ? 'in der Fokuszeit' : WINDOW_LABEL[x.window]}{x.rhythm?.on && rhythmCapable(x) ? ' · ↻ fester Rhythmus' : ''}{(n => (n ? ` · ${n} ${n === 1 ? 'Aufgabe' : 'Aufgaben'}` : ''))((data.projectTasks ?? []).filter(t => !t.done && t.goalId === x.id).length)}</span>
           </li>
         ))}
       </ul>
@@ -122,6 +142,43 @@ export function GoalsPanel({ data, update, appleCals }: { data: Data; update: Up
         </div>
         <Field label="Erlaubte Tage"><DayPicker value={g.days} onChange={days => set({ days })} /></Field>
         {!daily && <Field label="Bevorzugte Tage (optional)"><DayPicker value={g.preferredDays ?? []} onChange={preferredDays => set({ preferredDays })} /></Field>}
+        {rhythmCapable(g) && (
+          <fieldset className="focus-opt rhythm-opt">
+            {check('Fester Rhythmus', !!rhythm, on => {
+              const stored = data.goals.find(x => x.id === g.id)?.rhythm;
+              set({ rhythm: on ? (stored?.on ? stored : { on: true }) : undefined });
+              setSlotsEdited(false);
+            })}
+            <p className="muted small">Jede Woche dieselben Plätze – gut für Gewohnheiten; Verpasstes verfällt</p>
+            {rhythm && !slots && <p className="muted small rhythm-note">Die Plätze wählt der Planer beim Speichern – aus einer typischen Woche (ohne einmalige Termine).</p>}
+            {rhythm && staleSlots && <p className="muted small rhythm-note">Einstellungen geändert – die Plätze werden beim Speichern neu gewählt (oder hier anpassen, dann gelten sie).</p>}
+            {slots && (
+              <ul className={'rhythm-slots' + (staleSlots ? ' stale' : '')} aria-label="Feste Plätze">
+                {sortSlots(slots).map(x => (
+                  <li key={x.id}>
+                    <select aria-label="Wochentag" value={x.weekday} onChange={e => setSlot(x.id, { weekday: Number(e.target.value) })}>
+                      {WEEKDAYS.map((w, i) => <option key={w} value={i}>{w}</option>)}
+                    </select>
+                    <input type="time" aria-label="Beginn" value={minToHm(x.start)}
+                      onChange={e => { if (!e.target.value) return; const st = hmToMin(e.target.value); setSlot(x.id, { start: st, end: Math.min(24 * 60, st + (x.end - x.start)) }); }} />
+                    <DurationInput unit="min" aria-label="Dauer (min)" className="rhythm-len" value={x.end - x.start}
+                      onValue={v => { if (v && v >= 5) setSlot(x.id, { end: Math.min(24 * 60, x.start + Math.round(v)) }); }} />
+                    <span className="muted small">bis {minToHm(x.end)}</span>
+                    <button type="button" aria-label={`Platz ${WEEKDAYS[x.weekday]} ${minToHm(x.start)} entfernen`} onClick={() => setSlots(slots.filter(y => y.id !== x.id))}>✕</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {slots && !staleSlots && (m => m && <p className="muted small rhythm-note">⚠ {m} – es gelten die Plätze.</p>)(slotMismatch(cleaned(), slots, data.settings.freeDays ?? []))}
+            {rhythm && (
+              <div className="row rhythm-btns">
+                <button type="button" onClick={() => setSlots([...(slots ?? []), newSlot(g, slots ?? [])])}>+ Platz</button>
+                {slots && <button type="button" onClick={() => { set({ rhythm: { on: true } }); setSlotsEdited(false); }}
+                  title="Die Plätze werden beim Speichern neu gewählt">Plätze neu wählen</button>}
+              </div>
+            )}
+          </fieldset>
+        )}
         <Field label="Farbe">
           <div className="colors">{(shown => [...(palette.includes(shown) ? [] : [shown]), ...palette])(g.color).map(c => (
             <button type="button" key={c} style={{ background: c }} className={c === g.color ? 'on' : ''}

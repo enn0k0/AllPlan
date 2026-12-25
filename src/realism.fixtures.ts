@@ -120,7 +120,30 @@ export const studium: Persona = {
   }),
 };
 
-export const PERSONAS: Persona[] = [arbeit, ueberfuellt, urlaub, studium];
+/**
+ * Gewohnheitsmensch mit „Fester Rhythmus“ für Sport und Lesen (Goal.rhythm): Arbeit Mo–Fr, Chor Mi abends,
+ * Meditieren und Fokuszeit normal. In der Folgewoche liegt ein einmaliger Zahnarzttermin Di abends (Kollision).
+ */
+export const rhythmus: Persona = {
+  key: 'rhythmus',
+  title: 'Fester Rhythmus für Sport und Lesen',
+  build: ws => ({
+    ...emptyData(),
+    events: [
+      { id: 'ev-arbeit', title: 'Arbeit', start: h(9), end: h(17), weekdays: WORKDAYS, travelBefore: 30, travelAfter: 30 },
+      { id: 'ev-chor', title: 'Chor', start: h(19), end: h(20, 30), weekdays: [2] },
+      { id: 'ev-zahnarzt', title: 'Zahnarzt', start: h(17, 30), end: h(19), date: addDays(ws, 8) },
+    ],
+    goals: [
+      goal({ id: 'g-sport', title: 'Sport', kind: 'sessions', target: 3, sessionMinutes: 60, window: 'evening', noConsecutive: true, preferredDays: [1, 3, 5], color: '#e0663a', rhythm: { on: true } }),
+      goal({ id: 'g-lesen', title: 'Lesen', kind: 'hours', target: 3, sessionMinutes: 30, maxBlock: 60, window: 'evening', color: '#2a9d6f', rhythm: { on: true } }),
+      goal({ id: 'g-medit', title: 'Meditieren', kind: 'daily', target: 7, sessionMinutes: 10, window: 'morning', color: '#9b5de5' }),
+      focus(5),
+    ],
+  }),
+};
+
+export const PERSONAS: Persona[] = [arbeit, ueberfuellt, urlaub, studium, rhythmus];
 
 /** Woche als Text (Termine in [], Blöcke mit Status) – zum Nachlesen in Fehlermeldungen und im Bericht. */
 export function weekText(d: Data, ws: string): string {

@@ -8,6 +8,8 @@
  *    bisherigen Uhrzeiten, keine wiederverwendeten ids), legt also neu wie beim ersten Planen der Woche ab jetzt.
  *    Die neuen Blöcke sind ab dann der „bisherige Plan“, den das normale Neuplanen (alle 30 s) stabil hält.
  *  - Ein Ziel neu planen: dasselbe nur für die Blöcke eines Ziels (auch der Fokuszeit) in dieser Woche.
+ *  - Fester Rhythmus (Goal.rhythm): „Woche neu planen“ legt die Blöcke wieder aus den gespeicherten Plätzen (es wählt
+ *    nicht neu); „Ein Ziel neu planen“ wählt bei einem Rhythmus-Ziel auch die Plätze neu (gelten dann jede Woche).
  *  - Nur leeren: Tag bzw. Woche leeren und pausieren (`data.pauses`, siehe Pause in types.ts). Der Planer legt dort
  *    nichts hin, bis die Pause aufgehoben wird (pauseOn in scheduler.ts).
  *
@@ -19,7 +21,7 @@
  * und damit mit ↶ rückgängig zu machen – auch das Pausieren (Blöcke und Pause kommen zusammen zurück).
  */
 import { Block, Data, ID, Pause } from './types';
-import { pauseOn, plannedGoals, weekDays, weekPause } from './scheduler';
+import { pauseOn, plannedGoals, rhythmOn, weekDays, weekPause } from './scheduler';
 import { addDays, fmtDay, Now, weekStartOf } from './time';
 import { archiveCutoff } from './archive';
 
@@ -84,6 +86,9 @@ function remove(d: Data, s: ResetScope, now: Now): Data {
 export function resetWeek(d: Data, ws: string, now: Now, goalId?: ID): Data {
   if (!editableWeek(ws, now)) return d;
   const out = remove(d, goalId ? { kind: 'goal', ws, goalId } : { kind: 'week', ws }, now);
+  // Ein Rhythmus-Ziel neu planen: Plätze verwerfen, der Planer wählt sie neu
+  if (goalId && d.goals.some(g => g.id === goalId && rhythmOn(g)))
+    return { ...out, goals: out.goals.map(g => (g.id === goalId ? { ...g, rhythm: { on: true } } : g)) };
   return out === d ? { ...d } : out;
 }
 
@@ -180,10 +185,14 @@ export function preview(d: Data, a: ReplanAction, ws: string, now: Now, plan?: (
     const c = countOf(affected(d, scope, now));
     const when = current ? 'ab jetzt' : 'für die ganze Woche';
     const text = c.n ? removedText(c) : 'Keine offenen Blöcke – der Planer verteilt neu, was fehlt.';
+    const rhythm = g ? rhythmOn(g) : d.goals.some(rhythmOn);
+    const fixed = !rhythm ? '' : g
+      ? ' Fester Rhythmus: Die Plätze werden neu gewählt und gelten ab dann jede Woche.'
+      : ' Ziele mit festem Rhythmus kommen wieder auf ihre festen Plätze.';
     return {
       title: g ? `„${g.title}“ neu planen` : 'Woche neu planen',
       text: g ? `„${g.title}“: ${text}` : text,
-      note: `Der Planer verteilt ${g ? 'das Ziel' : 'die Woche'} ${when} frisch, ohne die bisherige Verteilung.${after(scope)} ${keep}`,
+      note: `Der Planer verteilt ${g ? 'das Ziel' : 'die Woche'} ${when} frisch, ohne die bisherige Verteilung.${fixed}${after(scope)} ${keep}`,
       confirm: 'Neu planen',
       done: g ? `„${g.title}“ neu geplant – ↶ macht es rückgängig.` : 'Woche neu geplant – ↶ macht es rückgängig.',
       count: c,

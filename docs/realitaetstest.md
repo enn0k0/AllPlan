@@ -14,6 +14,7 @@ Wiederholbar: `npm test` führt `src/realism.test.ts` aus (Szenarien in `src/rea
 | **Überfüllt** (`ueberfuellt`) | Arbeit Mo–Fr 8–18 (+30 min Weg); Sport 5× 90 min (nie an Folgetagen – geht gar nicht), Lesen 6 h, Nebenprojekt 12 h, Meditieren täglich, Fokuszeit 10 h |
 | **Urlaub** (`urlaub`) | wie Berufstätige, dazu Urlaub Mi–Do, ganztägiger Geburtstag Mo, Wochenendtrip Sa 10:00 – So 18:00, Zahnarzt mit Fahrtzeit, Bericht (4 h) fällig Fr |
 | **Studium** (`studium`) | Vorlesungen/Seminare, Zeitfenster Gym (Mo/Mi/Fr abends, Sa vormittags) und Bibliothek (Mo/Mi/Fr 13–18); Sport nur im Gym (bevorzugt), Lesen nie im Gym, Vokabeln täglich, Fokuszeit 10 h bevorzugt in der Bibliothek; Fristen morgen/übermorgen |
+| **Fester Rhythmus** (`rhythmus`) | wie Berufstätige (ohne Projekte), aber Sport 3× und Lesen 3 h mit „Fester Rhythmus“; in der Folgewoche ein einmaliger Zahnarzt Di 17:30–19:00. Geprüft: zwei Wochen hintereinander dieselben Plätze, nur der Dienstag weicht am selben Tag aus; wer nichts abhakt, bekommt keine Ersatzblöcke und keine Warnung |
 
 Dazu je Szenario die ganze Woche im Halbstundentakt „durchlebt“ – einmal mit jemandem, der alles erledigt, einmal mit
 jemandem, der nichts abhakt (alles verfällt) –, und spontane Änderungen: neuer Termin über einem Block, früher fertig,

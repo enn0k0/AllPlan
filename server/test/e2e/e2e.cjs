@@ -1390,6 +1390,92 @@ const runningSessionOf = d => (d.focusSessions ?? []).find(s => s.end === undefi
     } catch (e) { await shot(B, 'r-fail-mac'); throw e; }
   });
 
+  await step('Fester Rhythmus (Mac): Schalter am Ziel → feste Plätze; nächste Woche dieselben Zeiten; Block ziehen → „Als festen Platz übernehmen“ → übernächste Woche folgt', async () => {
+    try {
+    await closeSheet(B);
+    // Unabhängig von Wochentag und Uhrzeit: geprüft wird in der nächsten und übernächsten Woche (ganz in der Zukunft),
+    // das Ziel ist an allen Tagen erlaubt.
+    const add = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const wdOf = x => (new Date(`${x}T12:00:00Z`).getUTCDay() + 6) % 7;
+    const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    const cur = add(today0(), -wdOf(today0())), next = add(cur, 7), after = add(cur, 14);
+    // 1. Ziel „E2E-Rhythmus“: 2× 45 min abends, Dauer als „0:45“ eingegeben, Schalter „Fester Rhythmus“
+    await tab(B, 'Ziele');
+    const f = B.locator('.msheet form.form').first();
+    await f.getByLabel('Name').fill('E2E-Rhythmus');
+    await f.getByLabel('Wie oft').fill('2');
+    await f.getByLabel('Dauer (min)', { exact: true }).first().fill('0:45');
+    await f.locator('label.field', { has: B.locator(':scope > span', { hasText: /^Tageszeit$/ }) }).locator('select').selectOption('evening');
+    await f.getByLabel('Fester Rhythmus').check();
+    await f.locator('.rhythm-note', { hasText: 'wählt der Planer beim Speichern' }).waitFor({ timeout: 5000 });
+    await f.getByRole('button', { name: 'Hinzufügen' }).click();
+    const g = await waitFor(async () => { const x = (await localData(B)).goals.find(y => y.title === 'E2E-Rhythmus'); return x?.rhythm?.slots?.length === 2 && x.rhythm.sig && x; }, 'Plätze gewählt und gespeichert', 15000);
+    assert(g.sessionMinutes === 45 && g.rhythm.slots.every(sl => sl.end - sl.start === 45), `Plätze: ${JSON.stringify(g.rhythm)}`);
+    assert(new Set(g.rhythm.slots.map(sl => sl.weekday)).size === 2, `zwei Plätze an einem Tag: ${JSON.stringify(g.rhythm.slots)}`);
+    // Formular zeigt die Plätze
+    await B.locator('.msheet ul.list li', { hasText: 'E2E-Rhythmus' }).first().click();
+    await B.locator('.msheet ul.rhythm-slots li').nth(1).waitFor({ timeout: 5000 });
+    await shot(B, 'rh-mac-formular');
+    await f.getByRole('button', { name: 'Abbrechen' }).click();
+    await closeSheet(B);
+    // 2. Nächste Woche (angezeigt → wird geplant): je Platz ein Block am selben Wochentag, möglichst zur selben Zeit
+    const slotOf = id => g.rhythm.slots.find(sl => sl.id === id);
+    const weekBlocks = async (ws, goal = g) => (await localData(B)).blocks.filter(b => b.weekStart === ws && b.source.id === goal.id && b.status === 'planned');
+    await B.getByRole('button', { name: 'Woche', exact: true }).click();
+    await B.getByRole('button', { name: 'Heute', exact: true }).click();
+    await B.getByRole('button', { name: 'Nächste Woche' }).click();
+    const nb = await waitFor(async () => { const bs = await weekBlocks(next); return bs.length === 2 && bs; }, 'zwei Rhythmus-Blöcke in der nächsten Woche', 15000);
+    for (const b of nb) assert(slotOf(b.slot) && wdOf(b.date) === slotOf(b.slot).weekday, `Block nicht am Wochentag seines Platzes: ${JSON.stringify(b)}`);
+    const exact = nb.filter(b => b.start === slotOf(b.slot).start && b.end === slotOf(b.slot).end);
+    assert(exact.length >= 1, `kein Block auf seinem Platz: ${JSON.stringify(nb)} / ${JSON.stringify(g.rhythm.slots)}`);
+    // Kalender: ↻ am Block
+    const blockEl = id => B.locator(`.week-body .car-pane[data-off="0"] .item.block[data-block="${id}"]`);
+    await blockEl(exact[0].id).locator('.ei-rhythm').waitFor({ state: 'attached', timeout: 5000 });
+    await blockEl(exact[0].id).scrollIntoViewIfNeeded();
+    await shot(B, 'rh-mac-woche');
+    // 3. Block ziehen (eine Stunde früher bzw. später) → nur diese Woche; Popup → „Als festen Platz übernehmen“
+    const b0 = exact[0];
+    const dir = b0.start >= 19 * 60 ? -1 : 1;
+    const bb = await blockEl(b0.id).boundingBox();
+    await mouseDrag(B, bb.x + bb.width / 2, bb.y + 6, bb.x + bb.width / 2, bb.y + 6 + dir * 44);
+    const b1 = await waitFor(async () => { const x = (await localData(B)).blocks.find(b => b.id === b0.id); return x && x.locked && x.start !== b0.start && x; }, 'Block verschoben (fixiert)', 5000);
+    assert(b1.date === b0.date && b1.end - b1.start === 45 && b1.slot === b0.slot, `verschoben: ${JSON.stringify(b1)}`);
+    // ohne Übernehmen bleibt der Platz, wie er war
+    assert(JSON.stringify((await localData(B)).goals.find(y => y.id === g.id).rhythm.slots) === JSON.stringify(g.rhythm.slots), 'Platz ohne Übernehmen geändert');
+    await blockEl(b0.id).click();
+    const adopt = B.getByRole('button', { name: '↻ Als festen Platz übernehmen' });
+    await adopt.waitFor({ timeout: 5000 });
+    await shot(B, 'rh-mac-popup');
+    await adopt.click();
+    const g2 = await waitFor(async () => {
+      const x = (await localData(B)).goals.find(y => y.id === g.id);
+      const sl = x?.rhythm?.slots?.find(y => y.id === b0.slot);
+      return sl && sl.start === b1.start && sl.end === b1.end && sl.weekday === wdOf(b1.date) && x;
+    }, 'Platz übernommen', 5000);
+    assert(g2.rhythm.sig === g.rhythm.sig, 'Plätze wurden neu gewählt statt übernommen');
+    // 4. Übernächste Woche folgt der neuen Zeit (der andere Platz bleibt)
+    await B.getByRole('button', { name: 'Nächste Woche' }).click();
+    const ab = await waitFor(async () => { const bs = await weekBlocks(after); return bs.length === 2 && bs; }, 'zwei Rhythmus-Blöcke in der übernächsten Woche', 15000);
+    const moved = ab.find(b => b.slot === b0.slot);
+    assert(moved && wdOf(moved.date) === wdOf(b1.date), `übernächste Woche: ${JSON.stringify(ab)}`);
+    const follows = moved.start === b1.start && moved.end === b1.end;
+    // weicht nur aus, wenn dort ein Termin liegt (z. B. Apple-Termin aus früheren Schritten) – dann am selben Tag
+    if (!follows) assert(!moved.locked, `übernächste Woche: ${JSON.stringify(moved)}`);
+    await settled(B, 'Rhythmus hochgeladen');
+    // 5. zweites Gerät bekommt die Plätze per Sync
+    await syncNow(A);
+    await waitFor(async () => JSON.stringify((await localData(A)).goals.find(y => y.id === g.id)?.rhythm?.slots) === JSON.stringify(g2.rhythm.slots), 'Plätze auf A', 10000);
+    await tab(A, 'Ziele');
+    await A.locator('.msheet ul.list li', { hasText: 'E2E-Rhythmus' }).first().click();
+    await A.locator('.msheet ul.rhythm-slots li').nth(1).waitFor({ timeout: 5000 });
+    await shot(A, 'rh-iphone-formular');
+    await closeSheet(A);
+    await B.getByRole('button', { name: 'Heute', exact: true }).click();
+    const fmt = sl => `${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][sl.weekday]} ${hm(sl.start)}–${hm(sl.end)}`;
+    return `Plätze ${g.rhythm.slots.map(fmt).join(', ')}; nächste Woche ${exact.length}/2 genau; ${fmt(slotOf(b0.slot))} → ${fmt(g2.rhythm.slots.find(y => y.id === b0.slot))}, übernächste Woche ${follows ? 'folgt' : 'weicht am selben Tag aus'}`;
+    } catch (e) { await shot(B, 'rh-fail-mac'); throw e; }
+  });
+
   await step('CSP: Content-Security-Policy aktiv, keine Verstöße', async () => {
     const meta = await A.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
     assert(meta && meta.includes("script-src 'self'"), 'CSP-meta-Tag fehlt');

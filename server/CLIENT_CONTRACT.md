@@ -522,6 +522,20 @@ Rest losgelassen), `'drop'` nicht nachholen. Der Server liest es nur für die Pu
 Titel „<Titel> HH:MM verpasst“ ohne „neu planen?“, sonst (auch bei unbekannten Werten) wie bisher „Block verpasst – neu
 planen?“. Schlüssel (`m:<Block>:<Tag>:<Ende>`) und Tag (`missed:<Block-ID>`) bleiben gleich.
 
+### „Fester Rhythmus“ je Ziel: `goal.rhythm`, `block.slot`
+
+```ts
+interface Goal { /* … */ rhythm?: { on: true; slots?: RhythmSlot[]; sig?: string } }  // fehlt = aus
+interface RhythmSlot { id: string; weekday: number /* 0 = Mo */; start: number; end: number /* Minuten */ }
+interface Block { /* … */ slot?: string }  // nur Blöcke von Rhythmus-Zielen: id des Platzes
+```
+Gehört dem Client (Planer-Dokument, ohne Versionswechsel; ältere App-Stände reichen die Felder unverändert durch):
+Die App legt die Blöcke eines solchen Ziels jede Woche auf dieselben Plätze; `slots` fehlt = die App wählt sie beim
+nächsten Planen, `sig` = Fingerabdruck der Ziel-Einstellungen bei der Wahl. Die Blöcke sind ganz normale Blöcke (Apple
+Kalender, Erinnerungen, Briefing unverändert). Der Server liest nur `rhythm.on === true` für die Push-Mitteilung
+„verpasst“: Bei Blöcken eines Rhythmus-Ziels verfällt Verpasstes immer – Text wie bei `missedMode: 'drop'` („<Titel>
+HH:MM verpasst“, ohne „neu planen?“), unabhängig von `settings.missedMode`.
+
 ### Nachricht (verschlüsselter Inhalt, JSON)
 
 ```ts

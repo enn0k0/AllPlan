@@ -987,6 +987,15 @@ button.icon-x { border: none; background: none; color: var(--muted); padding: 2p
 .fq-btns { display: flex; gap: 2px; }
 .fq-btns button, .fq-up { padding: 2px 6px; min-width: 0; font-size: 12px; }
 .focus-opt { border: none; padding: 0; margin: 8px 0; }
+/* Fester Rhythmus (Zielformular): Liste der festen Plätze */
+.rhythm-slots { list-style: none; padding: 0; margin: 4px 0; }
+.rhythm-slots li { display: grid; grid-template-columns: 4.6em minmax(0, 1fr) 4.2em auto 2.4em; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.rhythm-slots li > * { min-width: 0; width: 100%; }
+.rhythm-slots li > span { width: auto; white-space: nowrap; }
+.rhythm-slots li button { padding: 2px 0; }
+.rhythm-slots.stale { opacity: .55; }
+.rhythm-note { margin: 4px 0; }
+.rhythm-btns button { font-size: 13px; }
 .focus-done-list { margin: 0; padding-left: 16px; font-size: 13px; }
 .issue-action { margin-left: 8px; padding: 2px 8px; font-size: 12px; }
 

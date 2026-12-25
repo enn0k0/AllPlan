@@ -1,6 +1,6 @@
-import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, ID, MissedMode, Pause, PlacePrefs, ProjectTask, Settings, Task, WINDOWS } from './types';
+import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, ID, MissedMode, Pause, PlacePrefs, ProjectTask, RhythmSlot, Settings, Task, WINDOWS } from './types';
 import { isWindow, placeById, prefsOf } from './places';
-import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
+import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, WEEKDAYS, weekdayOf, weekStartOf } from './time';
 import { segmentOn } from './multiday';
 import { occurrenceKey } from './spans';
 
@@ -243,6 +243,105 @@ export function goalSig(g: Goal): string {
   return h.toString(36);
 }
 
+// --- Fester Rhythmus (Goal.rhythm) ---
+
+/** Kann ein Ziel „Fester Rhythmus“ haben? Nur Ziele mit eigenen Blöcken (nicht die Fokuszeit, ein Pool, und nicht „in der Fokuszeit“). */
+export const rhythmCapable = (g: Goal) => !g.focusTime && !g.inFocus;
+
+/** Ist „Fester Rhythmus“ für das Ziel eingeschaltet (und möglich)? */
+export const rhythmOn = (g: Goal) => g.rhythm?.on === true && rhythmCapable(g);
+
+/**
+ * Muss der Planer die Plätze (neu) wählen? Ja, wenn noch keine gespeichert sind oder sich die Einstellungen des Ziels
+ * seit der Wahl bzw. der letzten Bearbeitung der Plätze geändert haben (Fingerabdruck, siehe goalSig).
+ */
+export const rhythmNeedsPick = (g: Goal) => rhythmOn(g) && (!Array.isArray(g.rhythm!.slots) || g.rhythm!.sig !== goalSig(g));
+
+/** Die maßgeblichen Plätze eines Ziels mit aktivem Rhythmus; null = kein Rhythmus bzw. Wahl steht noch aus. */
+export function rhythmSlots(g: Goal): RhythmSlot[] | null {
+  return rhythmOn(g) && !rhythmNeedsPick(g) ? g.rhythm!.slots! : null;
+}
+
+/** Plätze nach Wochentag und Beginn. */
+export const sortSlots = (xs: RhythmSlot[]) => [...xs].sort((a, b) => a.weekday - b.weekday || a.start - b.start || a.end - b.end);
+
+/**
+ * Wählt die Plätze der Ziele mit „Fester Rhythmus“, die noch keine (gültigen) haben, und speichert sie am Ziel.
+ * Gewählt wird in einer „typischen Woche“ (Tage der Woche ws, alle als Zukunft): nur wöchentliche Termine (ohne
+ * Ausnahmen), wöchentliche Zeitfenster und Apple-Serien (Termine, deren UID an mehreren Tagen vorkommt), keine
+ * einmaligen Termine, kein Urlaub, keine Pausen. Plätze anderer Rhythmus-Ziele gelten als belegt, andere Ziele nicht
+ * (Rhythmus-Blöcke werden zuerst gelegt). Die Ziele werden dabei ganz normal verteilt (planWeek) – Vorlieben,
+ * Tageszeit, Orte, Regeln gelten wie immer. Ergebnis ist auf allen Geräten gleich (feste ids `<Wochentag>-<Beginn>`).
+ */
+export function pickRhythm(d: Data, ws: string): Data {
+  const goals = plannedGoals(d);
+  const need = goals.filter(rhythmNeedsPick);
+  if (!need.length) return d;
+  const events: FixedEvent[] = d.events.filter(e => !e.date).map(e => ({ ...e, skipDates: undefined, overrides: undefined }));
+  const series = new Map<string, ExternalEvent[]>();
+  for (const x of d.external ?? []) if (!x.allDay) series.set(x.uid, [...(series.get(x.uid) ?? []), x]);
+  for (const [u, xs] of series) {
+    if (new Set(xs.map(x => x.date)).size < 2) continue;
+    const seen = new Set<string>();
+    for (const x of xs) {
+      const k = `${weekdayOf(x.date)}|${x.start}|${x.end}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      events.push({ id: `rhythm-ext:${u}:${k}`, title: x.title, start: x.start, end: Math.max(x.start, x.end), weekdays: [weekdayOf(x.date)] });
+    }
+  }
+  for (const g of goals) for (const sl of rhythmSlots(g) ?? []) events.push({ id: `rhythm:${g.id}:${sl.id}`, title: g.title, start: sl.start, end: sl.end, weekdays: [sl.weekday] });
+  const typical: Data = {
+    ...d, events, external: [], absences: [], pauses: [], blocks: [], focusSessions: [],
+    goals: need.map(g => ({ ...g, rhythm: undefined })),
+  };
+  const blocks = planWeek(typical, ws, { date: addDays(ws, -1), min: 0 });
+  const picked = new Map<ID, RhythmSlot[]>();
+  for (const g of need) {
+    const ids = new Set<string>();
+    picked.set(g.id, blocks.filter(b => b.status === 'planned' && isOf(b, 'goal', g.id)).sort(byTime).map(b => {
+      const wd = weekdayOf(b.date);
+      let id = `${wd}-${b.start}`;
+      while (ids.has(id)) id += '+';
+      ids.add(id);
+      return { id, weekday: wd, start: b.start, end: b.end };
+    }));
+  }
+  return { ...d, goals: d.goals.map(g => (picked.has(g.id) ? { ...g, rhythm: { on: true, slots: picked.get(g.id)!, sig: goalSig(g) } } : g)) };
+}
+
+/** Datum eines Platzes in Woche ws. */
+export const slotDate = (ws: string, s: Pick<RhythmSlot, 'weekday'>) => addDays(ws, s.weekday);
+
+/**
+ * Plätze eines Rhythmus-Ziels, die in Woche ws (ab jetzt) ausfallen – und warum: Kein Block des Ziels stammt aus dem
+ * Platz (Block.slot) bzw. liegt an dem Tag (Blöcke ohne Platz, z. B. von Hand angelegt). Vergangene Plätze, Plätze
+ * an pausierten Tagen (bewusst frei) und heute schon vorbei gegangene zählen nicht.
+ */
+export function rhythmSkips(data: Data, ws: string, now: Now): { goal: Goal; slot: RhythmSlot; why: string }[] {
+  const out: { goal: Goal; slot: RhythmSlot; why: string }[] = [];
+  if (weekPause(data, ws)) return out;
+  const wb = data.blocks.filter(b => b.weekStart === ws);
+  for (const g of plannedGoals(data)) {
+    const slots = rhythmSlots(g);
+    if (!slots) continue;
+    const mine = wb.filter(b => isOf(b, 'goal', g.id));
+    const taken = new Set(mine.map(b => b.slot).filter(Boolean));
+    const loose = mine.filter(b => !b.slot || !slots.some(s => s.id === b.slot));
+    for (const s of sortSlots(slots)) {
+      const d = slotDate(ws, s);
+      if (taken.has(s.id) || d < now.date || (d === now.date && s.start < now.min) || pauseOn(data, d)) continue;
+      const i = loose.findIndex(b => b.date === d);
+      if (i >= 0) { loose.splice(i, 1); continue; }
+      const why = absenceOn(data, d) ? 'Urlaub' : (data.settings.freeDays ?? []).includes(s.weekday) ? 'freier Tag'
+        : activeEvents(data, d).some(e => { const sp = eventSpan(e); return sp.start - data.settings.buffer < s.end && s.start < sp.end + data.settings.buffer; }) ? 'Termin'
+          : 'kein Platz';
+      out.push({ goal: g, slot: s, why });
+    }
+  }
+  return out;
+}
+
 /** Titel eines Blocks; (alte) Projektaufgaben als „Projekt: Aufgabe“ (wie in Apple Kalender, siehe server/src/ics/generate.ts). */
 export function titleOf(d: Data, b: Block) {
   const src = blockSource(d, b);
@@ -302,8 +401,13 @@ export function planWeek(data: Data, ws: string, now: Now): Block[] {
 
 function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Block[]; short: number; over: number } {
   const { settings: st } = data;
-  const goals = plannedGoals(data);
-  const planned = new Set(goals.map(g => g.id));
+  const allGoals = plannedGoals(data);
+  // Ziele mit „Fester Rhythmus“ (und gespeicherten Plätzen) legt der Planer zuerst aus ihren Plätzen (siehe unten);
+  // alle übrigen Schritte (Übernehmen, Verteilen, Verpasstes, Fehlbetrag) betreffen nur die anderen Ziele.
+  const rhythmic = allGoals.filter(g => rhythmSlots(g));
+  const rh = new Set(rhythmic.map(g => g.id));
+  const goals = allGoals.filter(g => !rh.has(g.id));
+  const planned = new Set(allGoals.map(g => g.id));
   const freeDays = st.freeDays ?? [];
   const days = weekDays(ws);
   const buf = st.buffer;
@@ -356,6 +460,79 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     free[d] = iv;
     whole[d] = all;
     load[d] = kept.filter(b => b.date === d && counts(b)).reduce((s, b) => s + minutes(b), 0);
+  }
+
+  // --- Fester Rhythmus (Goal.rhythm): Blöcke aus den festen Plätzen, vor allen anderen Zielen ---
+  // Je Platz ein Block am selben Wochentag zur selben Uhrzeit. Ist der Platz belegt (Termin, Apple-Termin, behaltener
+  // Block, Tageslimit), kommt der Block auf die nächstgelegene freie Zeit DESSELBEN Tages (gleich lang, sonst kürzer bis
+  // zum Mindestblock); passt nichts, fällt er diese Woche aus (rhythmSkips) – nie auf einen anderen Tag. Freie Tage,
+  // Urlaub und Pausen: fällt aus. Behaltene Blöcke (erledigt, verpasst, ausgelassen, verschoben/fixiert, begonnen)
+  // verbrauchen ihren Platz: Verpasstes verfällt also immer, unabhängig von „Verpasstes“. Das Ergebnis hängt nur von
+  // Plätzen, Terminen und behaltenen Blöcken ab – das Neuplanen alle 30 s bewegt Rhythmus-Blöcke nicht.
+  const usedPrev = new Set<ID>();
+  /** Beginn/Ende für Platz s an Tag d (nächstgelegene freie Zeit am selben Tag) oder null. */
+  const rhythmFit = (d: string, s: RhythmSlot, g: Goal): Iv | null => {
+    const dur = s.end - s.start;
+    if (dur <= 0) return null;
+    const minLen = Math.min(dur, g.kind === 'hours' ? Math.max(15, Math.round(g.sessionMinutes) || 15) : g.sessionMinutes);
+    // Planungsfenster bzw. früheste/späteste Uhrzeit – ein von Hand gesetzter Platz außerhalb davon gilt trotzdem
+    const lo = Math.min(s.start, Math.max(st.dayStart, g.earliest ?? 0));
+    const hi = Math.max(s.end, Math.min(st.dayEnd, g.latest ?? 24 * 60));
+    let ivs: Iv[] = [[d === now.date ? Math.max(lo, now.min) : lo, hi]];
+    for (const e of activeEvents(data, d)) { const sp = eventSpan(e); ivs = subtract(ivs, sp.start - buf, sp.end + buf); }
+    for (const b of out) if (b.date === d && b.status !== 'missed') ivs = subtract(ivs, b.start - buf, b.end + buf);
+    const room = st.maxPerDay - load[d];
+    if (dur <= room && ivs.some(([a, z]) => a <= s.start && s.end <= z)) return [s.start, s.end];
+    for (let L = Math.min(dur, room); L >= minLen; L = L % 15 ? L - (L % 15) : L - 15) {
+      let best: number | null = null;
+      for (const [a0, z] of ivs) {
+        const a = ceil15(a0), last = Math.floor((z - L) / 15) * 15;
+        let c: number;
+        if (s.start >= a0 && s.start + L <= z) c = s.start;
+        else if (last < a) continue;
+        else c = s.start < a ? a : last;
+        if (best === null || Math.abs(c - s.start) < Math.abs(best - s.start)) best = c;
+      }
+      if (best !== null) return [best, best + L];
+    }
+    return null;
+  };
+  for (const g of rhythmic) {
+    const slots = sortSlots(rhythmSlots(g)!);
+    const mine = kept.filter(b => isOf(b, 'goal', g.id));
+    const consumed = new Set<ID>();
+    const loose: Block[] = [];
+    for (const b of mine) {
+      if (b.slot && slots.some(s => s.id === b.slot) && !consumed.has(b.slot)) consumed.add(b.slot);
+      else loose.push(b);
+    }
+    // Blöcke ohne (gültigen) Platz verbrauchen den nächstgelegenen freien Platz ihres Tages
+    for (const b of loose) {
+      const c = slots.filter(s => !consumed.has(s.id) && slotDate(ws, s) === b.date)
+        .sort((x, y) => Math.abs(x.start - b.start) - Math.abs(y.start - b.start))[0];
+      if (c) consumed.add(c.id);
+    }
+    for (const s of slots) {
+      if (consumed.has(s.id) || !(s.weekday >= 0 && s.weekday <= 6)) continue;
+      const d = slotDate(ws, s);
+      if (d < now.date || freeDays.includes(s.weekday) || absenceOn(data, d) || pauseOn(data, d)) continue;
+      const prev = discarded.find(b => isOf(b, 'goal', g.id) && b.slot === s.id && !usedPrev.has(b.id));
+      // Platz heute schon vorbei (z. B. Rhythmus erst danach eingeschaltet): nicht nachholen. Ein wegen eines Termins
+      // auf später verlegter Block (prev) bleibt dagegen.
+      if (d === now.date && s.start < now.min && !prev) continue;
+      const at = rhythmFit(d, s, g);
+      if (!at) continue;
+      const b: Block = { id: '', weekStart: ws, date: d, start: at[0], end: at[1], source: { type: 'goal', id: g.id }, status: 'planned', slot: s.id };
+      if (prev) {
+        usedPrev.add(prev.id);
+        b.id = prev.id;
+        for (const f of ['location', 'notes', 'url', 'alarms'] as const) if (prev[f] !== undefined) (b as Block)[f] = prev[f] as never;
+      }
+      free[d] = subtract(free[d], b.start - buf, b.end + buf);
+      whole[d] = subtract(whole[d], b.start - buf, b.end + buf);
+      load[d] += minutes(b);
+      out.push(b);
+    }
   }
 
   // --- Orte & Zeitfenster ---
@@ -874,12 +1051,18 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   const carriedIds = new Set(out.filter(b => b.id).map(b => b.id));
   assignIds(out, discarded.filter(b => !carriedIds.has(b.id)));
   // Geplante Zielblöcke bekommen den Fingerabdruck der Einstellungen ihres Ziels (siehe goalSig).
-  const sigs = new Map(goals.map(g => [g.id, goalSig(g)]));
+  const sigs = new Map(allGoals.map(g => [g.id, goalSig(g)]));
   for (let i = 0; i < out.length; i++) {
     const b = out[i];
     if (b.status !== 'planned') continue;
     const sg = b.source.type === 'goal' ? sigs.get(b.source.id) : undefined;
     if (sg && b.sig !== sg) out[i] = { ...b, sig: sg };
+    // Rhythmus ausgeschaltet: übernommene Blöcke verlieren den Verweis auf ihren Platz
+    if (out[i].slot !== undefined && !(b.source.type === 'goal' && rh.has(b.source.id))) {
+      const c = { ...out[i] };
+      delete c.slot;
+      out[i] = c;
+    }
   }
   // Geplante Blöcke, die ganz in einem Zeitfenster liegen, bekommen dessen Ort (Anzeige und LOCATION in Apple).
   for (let i = 0; i < out.length; i++) {
@@ -960,8 +1143,10 @@ export function planWeeks(now: Now, ws?: string): string[] {
 }
 
 /** Plant die aktuelle und ggf. die angezeigte Woche neu. Vergangene Wochen bleiben unverändert. */
-export function replan(d: Data, weeks: string[], now: Now): Data {
+export function replan(d0: Data, weeks: string[], now: Now): Data {
   const cur = weekStartOf(now.date);
+  // „Fester Rhythmus“: fehlende Plätze zuerst wählen (einmalig, danach gelten sie für jede Woche)
+  const d = pickRhythm(d0, cur);
   let blocks = d.blocks;
   for (const ws of new Set(weeks)) {
     if (ws < cur) continue;
@@ -1068,6 +1253,8 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
   const letGo: Issue[] = [];
   if (current && !paused) {
     for (const g of plannedGoals(data)) {
+      // Fester Rhythmus: kein Fehlbetrag – ausgefallene Plätze nennt eine ruhige Zeile (rhythmSkips)
+      if (rhythmSlots(g)) continue;
       const { missing, gone } = gap(g);
       if (missing > 0.01)
         issues.push({
@@ -1079,7 +1266,11 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
     }
   }
 
-  if (ws >= weekStartOf(now.date) && !paused) issues.push(...placeHints(data, ws, now));
+  if (ws >= weekStartOf(now.date) && !paused) {
+    for (const x of rhythmSkips(data, ws, now))
+      issues.push({ level: 'info', text: `${x.goal.title}: ${WEEKDAYS[x.slot.weekday]}-Platz fällt diese Woche aus (${x.why}).` });
+    issues.push(...placeHints(data, ws, now));
+  }
   issues.push(...letGo);
 
   // Verpasste Blöcke: eine Zeile je Ziel/Aufgabe (statt je Block), mit dem tatsächlichen Ergebnis des Neuplanens
@@ -1095,7 +1286,8 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
       const g = src as Goal | undefined;
       // Tägliche Routine: nur am selben Tag nachholbar (vergangene Tage nicht)
       const lost = g?.kind === 'daily' && bs.some(b => !wb.some(x => x.date === b.date && isOf(x, 'goal', g.id) && counts(x)));
-      result = !g ? '' : mode === 'drop' ? ' – verfällt, wird nicht nachgeholt.'
+      result = !g ? '' : rhythmSlots(g) ? ' – verfällt (fester Rhythmus), nächste Woche ist der Platz wieder da.'
+        : mode === 'drop' ? ' – verfällt, wird nicht nachgeholt.'
         : lost ? (mode === 'gentle' ? ' – tägliche Routine, verpasste Tage werden nicht nachgeholt.' : ' – tägliche Routine, vergangene Tage werden nicht nachgeholt.')
           : missingOf(g) > 0.01 ? ' – nicht mehr alles passt in diese Woche.'
             : mode === 'gentle' && gap(g).gone > 0.01 ? ' – nachgeholt, soweit Platz ist; der Rest ist losgelassen.' : ' – neu eingeplant.';

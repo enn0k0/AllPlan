@@ -139,6 +139,35 @@ export interface Goal extends CalendarExtras, AppleTarget, PlacePrefs {
    * mit goalId) bzw. das Ziel selbst stehen in der Fokus-Liste, die Zeit in der Fokuszeit zählt für das Wochenziel.
    */
   inFocus?: boolean;
+  /**
+   * „Fester Rhythmus“ (siehe rhythm.ts und planCore in scheduler.ts): Die Blöcke liegen jede Woche auf denselben
+   * Plätzen (Wochentag + Uhrzeit). Nur für Ziele mit eigenen Blöcken (nicht Fokuszeit, nicht „in der Fokuszeit“).
+   * Fehlt = aus.
+   */
+  rhythm?: Rhythm;
+}
+
+/** Ein fester Platz eines Ziels mit „Fester Rhythmus“: Wochentag (0 = Mo) und Uhrzeit (Minuten ab Mitternacht). */
+export interface RhythmSlot {
+  /** Stabil (Blöcke verweisen über Block.slot darauf); bei der automatischen Wahl `<Wochentag>-<Beginn>`. */
+  id: ID;
+  weekday: number;
+  start: number;
+  end: number;
+}
+
+/**
+ * „Fester Rhythmus“ eines Ziels.
+ *  - `slots` fehlt: Der Planer wählt die Plätze beim nächsten Planen (aus einer typischen Woche: nur wöchentliche
+ *    Termine, Zeitfenster und Vorlieben, keine einmaligen Termine) und speichert sie hier.
+ *  - `sig`: Fingerabdruck der Ziel-Einstellungen (goalSig), unter denen die Plätze gewählt bzw. von Hand bearbeitet
+ *    wurden. Weicht er ab (Umfang, Dauer, Tage, Tageszeit, früheste/späteste Uhrzeit, Orte …), wählt der Planer neu.
+ *  - Die Plätze sind maßgeblich, auch wenn ihre Zahl nicht zum Ziel passt (dann zeigt das Formular einen Hinweis).
+ */
+export interface Rhythm {
+  on: true;
+  slots?: RhythmSlot[];
+  sig?: string;
 }
 
 /**
@@ -248,6 +277,11 @@ export interface Block extends CalendarExtras {
    * scheduler.ts). Weicht er ab, verteilt der Planer das Ziel sofort neu. Fehlt = passt.
    */
   sig?: string;
+  /**
+   * Nur Blöcke von Zielen mit „Fester Rhythmus“: id des Platzes (RhythmSlot.id), aus dem der Block stammt. Bleibt beim
+   * Verschieben erhalten („Als festen Platz übernehmen“ übernimmt die neue Zeit in diesen Platz).
+   */
+  slot?: ID;
 }
 
 export interface Settings {

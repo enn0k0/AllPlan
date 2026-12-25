@@ -1,4 +1,4 @@
-# Planung in AllPlan: wie sie funktioniert, was bei Verpasstem hilft, zwei weitere Varianten
+# Planung in AllPlan: wie sie funktioniert, was bei Verpasstem hilft, zwei weitere Varianten (B ist gebaut)
 
 ## 1. So plant AllPlan heute („Automatisch mit Nachholen“)
 
@@ -47,12 +47,34 @@
 
 ## 3. Zwei weitere Varianten für das Planungssystem
 
-### Variante B: „Fester Rhythmus“ (Wochen-Raster)
+### Variante B: „Fester Rhythmus“ (Wochen-Raster) – gebaut, pro Ziel einschaltbar
 
-**Idee:** Jedes Ziel bekommt feste Plätze in der Woche, z. B. Sport Di/Do 18:00 und Lesen täglich 21:00–21:30.
+**Idee:** Ein Ziel bekommt feste Plätze in der Woche, z. B. Sport Di/Do 18:00 und Lesen täglich 21:00–21:30.
 Diese Plätze wiederholen sich jede Woche gleich. Der Planer sucht sie einmal aus (oder du legst sie fest) und
-verschiebt sie danach nur, wenn ein Termin genau darauf fällt, dann auf den nächsten freien Platz am selben Tag.
+verschiebt einen Block danach nur, wenn ein Termin genau darauf fällt, dann auf die nächste freie Zeit am selben Tag.
 Verpasstes verfällt; nächste Woche ist der Platz wieder da.
+
+**So nutzt du es:**
+
+1. **Einschalten:** Verwalten → Ziele → Ziel öffnen → Schalter **„Fester Rhythmus“** → Speichern. Geht für Anzahl,
+   Stunden und tägliche Routinen, nicht für die Fokuszeit (ein Topf) und nicht für Ziele „in der Fokuszeit“.
+2. **Plätze:** Der Planer wählt sie sofort – nach deinen Regeln (Tageszeit, bevorzugte Tage, Zeitgrenzen, Orte, nie an
+   Folgetagen), aber für eine **typische Woche**: Nur wöchentliche Termine, Zeitfenster und Apple-Serien zählen, ein
+   einmaliger Zahnarzt verschiebt also nicht für immer deinen Sportplatz. Im Ziel siehst du die Liste, z. B.
+   „Di 18:00–19:00“, „Do 18:00–19:00“.
+3. **Anpassen:** In der Liste Wochentag, Beginn und Dauer ändern (Dauer auch als „1:30“ oder „1,5“), **„+ Platz“**,
+   **✕**, oder **„Plätze neu wählen“**. Deine Liste gilt, auch wenn ihre Zahl nicht zum Ziel passt (dann steht ein
+   Hinweis wie „4 Plätze für 3× pro Woche“ da). Änderst du Umfang, Dauer, Tage, Tageszeit, Zeitgrenzen oder Orte, ohne
+   die Liste anzufassen, wählt der Planer neu.
+4. **Im Alltag:**
+   - Rhythmus-Blöcke tragen ein ↻, im Popup steht „Fester Platz Di 18:00–19:00“.
+   - Termin auf dem Platz → der Block weicht am selben Tag aus. Passt nichts, fällt er aus: „Sport: Di-Platz fällt
+     diese Woche aus (Termin)“. Er wandert nie auf einen anderen Tag.
+   - Verpasst → verfällt immer, auch wenn „Verpasstes“ auf Nachholen steht. Keine Warnung, kein Ersatz.
+   - Block gezogen → gilt nur diese Woche. Soll es dauerhaft so sein: im Popup **„Als festen Platz übernehmen“**.
+   - **„Auslassen“** im Popup: Platz diese Woche frei lassen.
+   - „Neu planen…“ → „Woche neu planen“ legt alles wieder auf die Plätze; „Ein Ziel neu planen…“ wählt die Plätze
+     dieses Ziels neu.
 
 - **Vorteile:**
   - Sehr vorhersehbar, gut für Gewohnheiten.
@@ -61,11 +83,8 @@ Verpasstes verfällt; nächste Woche ist der Platz wieder da.
   - Unflexibel in unregelmäßigen Wochen.
   - Bei vielen Terminen gehen Plätze verloren statt umzuziehen.
 - **Passt für:** Sport, Lesen, Meditieren, Sprachen, also alles, was von Routine lebt.
-- **In AllPlan wäre das:**
-  - ein Schalter am Ziel „fester Rhythmus“, und der Planer merkt sich die Uhrzeit pro Wochentag;
-  - zusammen mit „Verpasstes: Verfällt“ für dieses Ziel.
-  - Heute kommst du dem schon nahe, wenn du einen Block fixierst oder einen wöchentlichen Termin anlegst. Der zählt
-    dann aber nicht auf das Ziel.
+- **Mischen:** Du kannst es pro Ziel entscheiden – z. B. Sport und Lesen im festen Rhythmus, Projekt und Fokuszeit
+  automatisch. Rhythmus-Blöcke werden zuerst gelegt, die anderen Ziele planen drumherum.
 
 ### Variante C: „Tagesliste statt Kalenderblöcke“ (Pull-Planung)
 
@@ -90,10 +109,12 @@ wie in der Fokuszeit.
 | | A: Automatisch (heute) | B: Fester Rhythmus | C: Tagesliste |
 |---|---|---|---|
 | Kalender | Blöcke, die bei Bedarf umziehen | Feste Plätze, jede Woche gleich | Nur freie Fenster |
-| Verpasst | Nachholen / sanft / verfällt (einstellbar) | Verfällt | Gibt es nicht |
+| Verpasst | Nachholen / sanft / verfällt (einstellbar) | Verfällt immer | Gibt es nicht |
 | Gut für | Gemischte Wochen | Gewohnheiten | Wechselnde Tage |
 | Aufwand für dich | Abhaken | Kaum | Täglich auswählen |
+| Termin im Weg | Block zieht um (auch an einen anderen Tag) | Weicht am selben Tag aus, sonst fällt er aus | – |
+| In AllPlan | Standard | Schalter „Fester Rhythmus“ am Ziel (gebaut) | Nur für Aufgaben (Fokuszeit) |
 
 **Meine Empfehlung:** Bleib bei A als Grundlage. Stell „Verpasstes“ auf **Sanft nachholen**, und nutze die
-Fokuszeit für alles Projekt-Artige. Das ist im Kern schon Variante C für Aufgaben. Wenn dich das Umziehen bei Sport
-oder Lesen stört, wäre Variante B pro Ziel der nächste sinnvolle Ausbau. Sag Bescheid, dann baue ich sie.
+Fokuszeit für alles Projekt-Artige. Das ist im Kern schon Variante C für Aufgaben. Für Sport, Lesen und andere
+Gewohnheiten schalte am Ziel **„Fester Rhythmus“** ein (Variante B) – dann ziehen diese Blöcke nicht mehr um.

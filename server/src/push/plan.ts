@@ -211,7 +211,12 @@ export function buildCandidates(data: Data, tz: string, now: number, appleActive
   const reminders = s.channel === 'push';
   // App-Einstellung „Verpasstes“ (settings.missedMode): bei 'drop' („Verfällt“) wird nicht nachgeholt – dann kein
   // „neu planen?“. Fehlt/unbekannt = Nachholen (ältere App-Versionen), Text wie bisher.
-  const drops = data.settings?.missedMode === 'drop';
+  // Ziele mit „Fester Rhythmus“ (goal.rhythm.on, siehe CLIENT_CONTRACT.md): Verpasstes verfällt dort immer.
+  const dropAll = data.settings?.missedMode === 'drop';
+  const rhythmGoals = new Set((Array.isArray(data.goals) ? data.goals : [])
+    .filter(g => { const r = (g as { rhythm?: unknown }).rhythm; return !!r && typeof r === 'object' && (r as { on?: unknown }).on === true; })
+    .map(g => g.id));
+  const drops = (b: Block) => dropAll || (b.source?.type === 'goal' && rhythmGoals.has(b.source.id));
 
   for (const date of days) {
     for (const b of plannedOn(data, date).concat(s.missed ? missedOn(data, date) : [])) {
@@ -227,7 +232,7 @@ export function buildCandidates(data: Data, tz: string, now: number, appleActive
       }
       if (s.missed && !pausedOn(data, date)) {
         keep({ key: `m:${b.id}:${date}:${b.end}`, kind: 'missed', at: end, until: end + 2 * 3600_000,
-          ...(drops
+          ...(drops(b)
             ? { title: `${t} ${hm(b.start)} verpasst`, body: 'Nicht als erledigt markiert – wird nicht nachgeholt, die Woche plant ohne.' }
             : { title: 'Block verpasst – neu planen?', body: `${t} (${hm(b.start)}–${hm(b.end)}) ist nicht als erledigt markiert.` }),
           date, ref });
