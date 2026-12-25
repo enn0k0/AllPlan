@@ -511,6 +511,17 @@ Erinnerungen per Push nur, wenn der Apple-Abgleich nicht eingerichtet oder ausge
 Apple, siehe „Kanal der Erinnerungen“); ein `channel` älterer App-Versionen wird ignoriert.
 Wann was gesendet wird: [server/README.md, „Web Push“](README.md#web-push).
 
+### Einstellung „Verpasstes“: `data.settings.missedMode`
+
+```ts
+interface Settings { /* … */ missedMode?: 'catchup' | 'gentle' | 'drop' }  // fehlt = 'catchup'
+```
+Gehört dem Client (Planer-Dokument, wird synchronisiert): wie die App verpasste Zielblöcke behandelt – `'catchup'`
+neu einplanen (Standard, wie ältere Stände ohne das Feld), `'gentle'` nur wo Platz ist (höchstens ein Block pro Tag,
+Rest losgelassen), `'drop'` nicht nachholen. Der Server liest es nur für die Push-Mitteilung „verpasst“: bei `'drop'`
+Titel „<Titel> HH:MM verpasst“ ohne „neu planen?“, sonst (auch bei unbekannten Werten) wie bisher „Block verpasst – neu
+planen?“. Schlüssel (`m:<Block>:<Tag>:<Ende>`) und Tag (`missed:<Block-ID>`) bleiben gleich.
+
 ### Nachricht (verschlüsselter Inhalt, JSON)
 
 ```ts

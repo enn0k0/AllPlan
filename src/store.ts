@@ -1,4 +1,4 @@
-import { Data, Pause, Settings } from './types';
+import { Data, MissedMode, Pause, Settings } from './types';
 import { addDays, nowInfo, uid } from './time';
 import { archiveOld } from './archive';
 import { LEGACY_APPEARANCE_KEYS, normalizeAppearance } from './theme';
@@ -7,6 +7,7 @@ import { linkLocations, normalizePlaces } from './places';
 import { FOCUS_DEFAULTS, FOCUS_GOAL_ID } from './focus';
 
 const KEY = 'allplan:v1';
+const MISSED_MODES: MissedMode[] = ['catchup', 'gentle', 'drop'];
 
 /**
  * Aktuelle Version des Datenformats (Data.version).
@@ -148,6 +149,8 @@ export function normalize(d: Partial<Data>): Data {
   if (!Array.isArray(settings.freeDays)) settings.freeDays = [];
   settings.highlightApple = settings.highlightApple === true;
   settings.appleWindows = settings.appleWindows === true;
+  // „Verpasstes“: nur gültige Werte; fehlt bzw. unbekannt = Nachholen (wie vor der Einstellung)
+  if (!MISSED_MODES.includes(settings.missedMode as MissedMode)) delete settings.missedMode;
   // Erscheinungsbild: nur gültige Werte, Farben nur „#RRGGBB“ (sie landen in CSS). Frühere Farbprofile → accent
   const look = normalizeAppearance(raw);
   Object.assign(settings, look);

@@ -8,7 +8,8 @@ import { AlarmPicker, extrasSummary, ExtrasFields } from './Details';
 import { Advanced } from './Advanced';
 import { exceptionsOf, resetOccurrence } from './exceptions';
 import { fmtDay, fmtDuration, hmToMin, minToHm, nowInfo, uid, WEEKDAYS } from './time';
-import { Data, FixedEvent, Goal, Task, TimeWindow, WINDOW_LABEL } from './types';
+import { Data, FixedEvent, Goal, MissedMode, Task, TimeWindow, WINDOW_LABEL } from './types';
+import { missedModeOf } from './scheduler';
 import { AppleCalendarField } from './appleCalendars';
 import type { AppleCalendarInfo } from './types';
 import { PALETTE } from './theme';
@@ -20,6 +21,13 @@ import { AllDayToggle } from './PopupParts';
 import { DurationInput } from './DurationInput';
 
 type Update = (fn: (d: Data) => Data) => void;
+
+/** Einstellung „Verpasstes“ (Settings.missedMode): Wert, Bezeichnung, Erklärung in einer Zeile. */
+const MISSED_MODES: [MissedMode, string, string][] = [
+  ['catchup', 'Nachholen', 'wird in der restlichen Woche neu eingeplant'],
+  ['gentle', 'Sanft nachholen', 'nur wo Platz ist, höchstens ein Block pro Tag; der Rest wird losgelassen'],
+  ['drop', 'Verfällt', 'wird nicht nachgeholt; die Woche plant ohne'],
+];
 
 const Field = ({ label, children }: { label: string; children: ReactNode }) => (
   <label className="field"><span>{label}</span>{children}</label>
@@ -386,7 +394,13 @@ export function parseBackup(text: string): { data: Data; projects: unknown[] | n
 
 export function SettingsPanel({ data, update, projects }: { data: Data; update: Update; projects?: ProjectsBackup }) {
   const s = data.settings;
-  const set = (p: Partial<typeof s>) => update(d => ({ ...d, settings: { ...d.settings, ...p } }));
+  const set = (p: Partial<typeof s>) => update(d => {
+    const settings = { ...d.settings, ...p };
+    // „Verpasstes“: Standard (Nachholen) wird nicht gespeichert – wie bei älteren Ständen ohne die Einstellung
+    if (settings.missedMode === undefined) delete settings.missedMode;
+    return { ...d, settings };
+  });
+  const missed = missedModeOf(s);
   const exportJson = () => {
     const full = projects ? { ...data, [BACKUP_PROJECTS_KEY]: projects.exportRows() } : data;
     const url = URL.createObjectURL(new Blob([JSON.stringify(full, null, 2)], { type: 'application/json' }));
@@ -416,6 +430,17 @@ export function SettingsPanel({ data, update, projects }: { data: Data; update: 
         <AlarmPicker value={s.defaultAlarms} onChange={defaultAlarms => set({ defaultAlarms: defaultAlarms ?? [] })} />
       </Field>
       <p className="muted small">Gilt für alles ohne eigene Erinnerung (Ziele, Aufgaben, Termine, Apple-Termine). Mehrere Zeiten möglich; „keine“ schaltet sie ab.</p>
+      <div className="field"><span>Verpasstes</span>
+        <div className="seg wide" role="radiogroup" aria-label="Verpasstes">
+          {MISSED_MODES.map(([k, l]) => (
+            <button type="button" key={k} role="radio" aria-checked={missed === k} className={missed === k ? 'on' : ''}
+              onClick={() => set({ missedMode: k === 'catchup' ? undefined : k })}>{l}</button>
+          ))}
+        </div>
+      </div>
+      <ul className="muted small missed-help">
+        {MISSED_MODES.map(([k, l, t]) => <li key={k} className={missed === k ? 'on' : ''}><b>{l}</b> – {t}</li>)}
+      </ul>
       <Advanced form="settings-plan" summary={[
         `Puffer ${s.buffer} min`, `max. ${fmtDuration(s.maxPerDay)}/Tag`, !!s.freeDays?.length && `frei: ${s.freeDays.map(w => WEEKDAYS[w]).join(' ')}`]}>
         <div className="grid2">

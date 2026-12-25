@@ -1,4 +1,4 @@
-import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, ID, Pause, PlacePrefs, ProjectTask, Task, WINDOWS } from './types';
+import { Absence, Block, Data, ExternalEvent, FixedEvent, Goal, ID, MissedMode, Pause, PlacePrefs, ProjectTask, Settings, Task, WINDOWS } from './types';
 import { isWindow, placeById, prefsOf } from './places';
 import { addDays, fmtDay, fmtDuration, minToHm, Now, uid, weekdayOf, weekStartOf } from './time';
 import { segmentOn } from './multiday';
@@ -150,14 +150,34 @@ export function eventSpan(e: FixedEvent): { start: number; end: number } {
   return { start: e.start - Math.max(0, e.travelBefore ?? 0), end: e.end + Math.max(0, e.travelAfter ?? 0) };
 }
 
+/** Einstellung „Verpasstes“ (Settings.missedMode); fehlt bzw. unbekannt = 'catchup' (Nachholen). */
+export const missedModeOf = (s?: Pick<Settings, 'missedMode'>): MissedMode =>
+  s?.missedMode === 'gentle' || s?.missedMode === 'drop' ? s.missedMode : 'catchup';
+
 /**
- * Wurde heute schon zweimal ein Block dieses Ziels verpasst (vorbei, nicht erledigt) – also auch der Ersatz für den
- * ersten? Dann plant der Planer es heute nicht noch einmal ein (siehe planCore), sondern erst an den folgenden Tagen.
+ * Ist heute für dieses Ziel nichts mehr nachzuholen? Bei „Nachholen“ (Standard): heute schon zweimal ein Block
+ * verpasst (vorbei, nicht erledigt) – also auch der Ersatz für den ersten. Bei „Sanft nachholen“ und „Verfällt“
+ * schon nach dem ersten: Es gibt keinen Ersatz am selben Tag (er wäre ein zweiter Block des Ziels an diesem Tag).
+ * Dann plant der Planer das Ziel heute nicht noch einmal ein (siehe planCore), sondern erst an den folgenden Tagen.
  */
-export const missedToday = (d: Pick<Data, 'blocks' | 'goals' | 'focusSessions'>, goalId: ID, now: Now) =>
+export const missedToday = (d: Pick<Data, 'blocks' | 'goals' | 'focusSessions'> & { settings?: Pick<Settings, 'missedMode'> }, goalId: ID, now: Now) =>
   d.blocks.filter(b => b.date === now.date && isOf(b, 'goal', goalId) && (b.status === 'missed'
     // vorbei, aber noch nicht markiert (wird beim Planen verpasst; Fokusblöcke mit Fokus-Einheiten erledigt)
-    || (b.status === 'planned' && b.end <= now.min && !(isFocusBlock(d, b) && sessionIn(d, b.date, b.start, b.end))))).length >= 2;
+    || (b.status === 'planned' && b.end <= now.min && !(isFocusBlock(d, b) && sessionIn(d, b.date, b.start, b.end))))).length
+    >= (missedModeOf(d.settings) === 'catchup' ? 2 : 1);
+
+/**
+ * Verpasste Zeit eines Ziels in Woche ws (Stunden bei 'hours', Anzahl bei 'sessions'; tägliche Routinen 0 – ein
+ * verpasster Tag ist ohnehin vorbei). Verpasstes an pausierten Tagen zählt nicht (der Tag ist bewusst frei, seine
+ * Zeit wandert wie bei jeder Pause auf die anderen Tage). Grundlage für „Sanft nachholen“ und „Verfällt“.
+ */
+export function missedAmount(data: Pick<Data, 'blocks' | 'pauses'>, g: Goal, ws: string, blocks: Block[] = data.blocks): number {
+  if (g.kind === 'daily') return 0;
+  let n = 0;
+  for (const b of blocks)
+    if (b.weekStart === ws && b.status === 'missed' && isOf(b, 'goal', g.id) && !pauseOn(data, b.date)) n += g.kind === 'hours' ? goalMinutes(b) / 60 : 1;
+  return n;
+}
 
 /** Wochentage (0 = Mo), an denen ein Ziel geplant werden darf: erlaubte Tage ohne freie Tage. */
 export const goalDays = (g: Goal, freeDays: number[] = []) => g.days.filter(w => !freeDays.includes(w));
@@ -315,17 +335,26 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
 
   const free: Record<string, Iv[]> = {};
   const load: Record<string, number> = {};
+  // Freie Zeit des ganzen Tages (heute auch vor „jetzt“): nur für die Nachhol-Kapazität bei „Sanft nachholen“
+  // (siehe catchRoom) – sie soll sich nicht im Laufe des Tages ändern, sonst verteilte der Planer ohne Anlass neu.
+  const whole: Record<string, Iv[]> = {};
   for (const d of days) {
     const lo = d === now.date ? Math.max(st.dayStart, ceil15(now.min)) : st.dayStart;
     // Freie Tage, Abwesenheiten und Pausen: keine neuen Ziele (behaltene Blöcke und Termine bleiben unberührt).
     const off = freeDays.includes(weekdayOf(d)) || !!absenceOn(data, d) || !!pauseOn(data, d);
     let iv: Iv[] = d < now.date || lo >= st.dayEnd || off ? [] : [[lo, st.dayEnd]];
+    let all: Iv[] = d < now.date || off ? [] : [[st.dayStart, st.dayEnd]];
     for (const e of activeEvents(data, d)) {
       const sp = eventSpan(e); // Fahrtzeit gilt als belegt, Puffer kommt hinzu
       iv = subtract(iv, sp.start - buf, sp.end + buf);
+      all = subtract(all, sp.start - buf, sp.end + buf);
     }
-    for (const b of kept) if (b.date === d && b.status !== 'missed') iv = subtract(iv, b.start - buf, b.end + buf);
+    for (const b of kept) if (b.date === d && b.status !== 'missed') {
+      iv = subtract(iv, b.start - buf, b.end + buf);
+      all = subtract(all, b.start - buf, b.end + buf);
+    }
     free[d] = iv;
+    whole[d] = all;
     load[d] = kept.filter(b => b.date === d && counts(b)).reduce((s, b) => s + minutes(b), 0);
   }
 
@@ -396,7 +425,8 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     // Stunden-Ziel: sessionMinutes ist der Mindestblock, maxBlock die optionale Obergrenze.
     const minB = g.kind === 'hours' ? Math.max(15, Math.round(g.sessionMinutes) || 15) : g.sessionMinutes;
     const maxB = g.kind === 'hours' ? Math.min(st.maxPerDay, g.maxBlock && g.maxBlock >= minB ? g.maxBlock : Infinity) : g.sessionMinutes;
-    const perDay = g.kind === 'hours' ? Math.max(1, g.maxPerDay ?? Infinity) : 1;
+    // „Sanft nachholen“ mit Nachholen in dieser Woche: höchstens ein Block des Ziels pro Tag (siehe oneADay)
+    const perDay = g.kind === 'hours' && !oneADay.has(g.id) ? Math.max(1, g.maxPerDay ?? Infinity) : 1;
     const allowed = days.filter(d => goalDays(g, freeDays).includes(weekdayOf(d)));
     // Blöcke dieses Ziels aus angrenzenden Wochen zählen für noConsecutive mit.
     const outside = data.blocks.filter(b => b.weekStart !== ws && isOf(b, 'goal', g.id) && counts(b)).map(b => b.date);
@@ -404,11 +434,72 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   };
   const sum = (bs: Block[]) => bs.reduce((s, b) => s + minutes(b), 0);
   const goalHave = (g: Goal) => out.filter(b => isOf(b, 'goal', g.id) && counts(b));
-  /** Tägliche Routine: Tage ab heute, an denen eine Einheit fehlt (heute nicht mehr, wenn heute zweimal verpasst). */
+  /**
+   * Tägliche Routine: Tage ab heute, an denen eine Einheit fehlt (heute nicht mehr, wenn heute zweimal verpasst – bei
+   * „Sanft nachholen“/„Verfällt“ schon nach dem ersten Mal, siehe missedToday).
+   */
   const lostToday = new Set(goals.filter(g => missedToday(data, g.id, now)).map(g => g.id));
   const dailyOpen = (g: Goal, allowed: string[]) => allowed.filter(d => d >= now.date && free[d].length > 0
     && !(d === now.date && lostToday.has(g.id))
     && !out.some(b => b.date === d && isOf(b, 'goal', g.id) && counts(b))).length;
+
+  // --- Verpasstes (Settings.missedMode): Bedarf der Woche für die Planung ---
+  // Grundlage ist das Ziel der Woche (effectiveTarget). Fortschritt und Statistik zählen Verpasstes weiter als nicht
+  // erledigt; nur die Planung (und damit die Warnungen im Assistenten, siehe analyze) sieht den verringerten Bedarf.
+  //  - 'catchup': unverändert – Verpasstes wird in der restlichen Woche neu eingeplant.
+  //  - 'drop': der Bedarf sinkt um die verpasste Zeit (als wäre sie verbraucht).
+  //  - 'gentle': Nachgeholt wird nur, was mit höchstens einem Block des Ziels je Tag (≤ längster Block, Tageslimit,
+  //    früheste/späteste Uhrzeit) an den restlichen Tagen ohne eigenen Block (erledigt, verpasst, fixiert …) Platz
+  //    hat: Bedarf ab jetzt = min(offen, max(Grundbedarf ohne das Verpasste, Kapazität dieser Tage)). Der Rest wird
+  //    für diese Woche losgelassen. Wird nachgeholt, gilt für das Ziel diese Woche höchstens ein Block pro Tag
+  //    (oneADay) – auch für die nicht nachgeholten Blöcke, die dann ebenfalls je Tag einzeln Platz haben.
+  //    Das Nachholen ist „nach Kräften“ (flex): Die Kapazität ist eine Schätzung ohne die anderen Ziele. Was davon am
+  //    Ende doch nicht passt, zählt nicht als Fehlbetrag (kein Umräumen deswegen, siehe short) und ein bisheriger Plan
+  //    des Ziels, der zwischen Grundbedarf und vollem Bedarf liegt, bleibt liegen (siehe carry); der Assistent
+  //    meldet es als losgelassen (siehe analyze).
+  // Die Kapazität hängt nur von Terminen, behaltenen Blöcken und dem Tag ab, nicht vom bisherigen Plan des Ziels
+  // oder der Uhrzeit (siehe whole) – so bleibt der Plan stabil.
+  const mmode = missedModeOf(st);
+  const oneADay = new Set<ID>();
+  const flex = new Map<ID, number>();
+  const planTarget = new Map<ID, number>();
+  /** Nachhol-Kapazität (Minuten bzw. Einheiten) für „Sanft nachholen“: je freiem Tag ohne Block des Ziels ein Block. */
+  const catchRoom = (g: Goal, mine: Block[]) => {
+    const R = goalRules(g);
+    const busy = new Set(mine.map(b => b.date));
+    let room = 0;
+    for (const d of R.allowed) {
+      if (d < now.date || busy.has(d) || !free[d].length || (d === now.date && lostToday.has(g.id))) continue;
+      let best = 0;
+      for (const [a0, b0] of whole[d]) {
+        const a = ceil15(R.hard ? Math.max(a0, R.hard[0]) : a0), b = R.hard ? Math.min(b0, R.hard[1]) : b0;
+        best = Math.max(best, b - a);
+      }
+      const len = Math.min(best, R.maxB, st.maxPerDay - load[d]);
+      if (len >= R.minB) room += g.kind === 'hours' ? len - (len % 15) : 1;
+    }
+    return room;
+  };
+  for (const g of goals) {
+    const t = effectiveTarget(data, g, ws);
+    planTarget.set(g.id, t);
+    if (mmode === 'catchup' || g.kind === 'daily') continue;
+    const mine = kept.filter(b => isOf(b, 'goal', g.id));
+    const hrs = g.kind === 'hours';
+    const missed = Math.round(missedAmount(data, g, ws, mine) * (hrs ? 60 : 1));
+    if (missed <= 0) continue;
+    const T = hrs ? Math.round(t * 60) : t;
+    const open = Math.max(0, T - mine.filter(counts).reduce((s, b) => s + (hrs ? goalMinutes(b) : 1), 0));
+    const base = Math.max(0, open - missed);
+    let rest = base;
+    if (mmode === 'gentle') {
+      rest = Math.min(open, Math.max(base, catchRoom(g, mine)));
+      if (rest > base) { oneADay.add(g.id); flex.set(g.id, rest - base); }
+    }
+    planTarget.set(g.id, (T - (open - rest)) / (hrs ? 60 : 1));
+  }
+  /** Ziel der Woche für die Planung (effectiveTarget, bei „Sanft nachholen“/„Verfällt“ ggf. verringert). */
+  const targetOf = (g: Goal) => planTarget.get(g.id) ?? effectiveTarget(data, g, ws);
 
   const prevOf = new Map<ID, Block[]>();
   for (const b of discarded) prevOf.set(b.source.id, [...(prevOf.get(b.source.id) ?? []), b]);
@@ -446,7 +537,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     const restore = () => { Object.assign(free, snapF); Object.assign(load, snapL); out.length = n0; };
     let rule = false, soft = false;
     const R = goalRules(g);
-    const target = effectiveTarget(data, g, ws);
+    const target = targetOf(g);
     const have = goalHave(g);
     const dates = (taken: Block[]) => new Set([...have, ...taken].map(b => b.date).concat(R.outside));
     // Rest eines Stunden-Zielblocks, dessen erster Teil schon läuft bzw. erledigt ist (z. B. geteilt): gehört zu diesem
@@ -485,10 +576,12 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     /** Übernimmt einen Block im Rahmen des Bedarfs (ggf. gekürzt); null = passt nicht mehr in den Bedarf. */
     let take: (b: Block) => Block | null;
     let totalsOk: (taken: Block[]) => boolean;
+    // „Sanft nachholen“: so viel des Bedarfs ist Nachholen nach Kräften (siehe flex) – weniger ist auch in Ordnung
+    const fx = flex.get(g.id) ?? 0;
     if (g.kind === 'hours') {
       need = Math.round(target * 60) - have.reduce((s, b) => s + goalMinutes(b), 0);
       const n0 = need;
-      totalsOk = taken => { const tot = sum(taken); return tot === n0 || (n0 > 0 && n0 < R.minB && taken.length === 1 && tot === R.minB); };
+      totalsOk = taken => { const tot = sum(taken); return tot === n0 || (n0 > 0 && n0 < R.minB && taken.length === 1 && tot === R.minB) || (tot < n0 && tot >= n0 - fx); };
       take = b => {
         if (need <= 0) return null;
         const len = minutes(b);
@@ -499,7 +592,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
     } else {
       need = g.kind === 'sessions' ? target - have.length : dailyOpen(g, R.allowed);
       const n0 = need;
-      totalsOk = taken => taken.length === n0;
+      totalsOk = taken => taken.length === n0 || (taken.length < n0 && taken.length >= n0 - fx);
       take = b => (need-- > 0 ? b : null);
     }
 
@@ -561,7 +654,7 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   const placeGoal = (g: Goal) => {
     const mine = () => out.filter(b => isOf(b, 'goal', g.id) && counts(b));
     const have = mine();
-    const target = effectiveTarget(data, g, ws);
+    const target = targetOf(g);
     const R = goalRules(g);
     const { hard, wins, outside, perDay } = R;
     const allowed = noToday.has(g.id) ? R.allowed.filter(d => d !== now.date) : R.allowed;
@@ -770,9 +863,10 @@ function planCore(data: Data, ws: string, now: Now, mode: Carry): { blocks: Bloc
   let short = 0, over = 0;
   for (const g of goals) {
     const have = goalHave(g);
-    const diff = Math.round(effectiveTarget(data, g, ws) * 60) - have.reduce((s, b) => s + goalMinutes(b), 0);
-    if (g.kind === 'hours') { short += Math.max(0, diff); over += Math.max(0, -diff); }
-    else if (g.kind === 'sessions') short += Math.max(0, effectiveTarget(data, g, ws) - have.length) * g.sessionMinutes;
+    const diff = Math.round(targetOf(g) * 60) - have.reduce((s, b) => s + goalMinutes(b), 0);
+    const fx = flex.get(g.id) ?? 0; // Nachholen nach Kräften zählt nicht als Fehlbetrag
+    if (g.kind === 'hours') { short += Math.max(0, diff - fx); over += Math.max(0, -diff); }
+    else if (g.kind === 'sessions') short += Math.max(0, targetOf(g) - have.length - fx) * g.sessionMinutes;
     else short += dailyOpen(g, goalRules(g).allowed) * g.sessionMinutes;
   }
 
@@ -956,21 +1050,37 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
   }
 
   const current = ws >= weekStartOf(now.date);
-  const missingOf = (g: Goal) => goalMissing(data, g, ws, wb, now);
+  const mode = missedModeOf(data.settings);
+  /**
+   * Was vom Ziel diese Woche noch fehlt (Ziel − erledigt − geplant) und wie viel davon losgelassen ist: Bei „Sanft
+   * nachholen“ und „Verfällt“ ist ein Fehlbetrag bis zur verpassten Zeit gewollt (nicht nachgeholt) – er ist
+   * „losgelassen“ und keine Warnung wert; gewarnt wird nur, wenn darüber hinaus etwas fehlt.
+   */
+  const gap = (g: Goal) => {
+    const raw = goalMissing(data, g, ws, wb, now);
+    const gone = mode === 'catchup' ? 0 : Math.min(missedAmount(data, g, ws), Math.max(0, raw));
+    return { missing: raw - gone, gone };
+  };
+  const missingOf = (g: Goal) => gap(g).missing;
+  const amount = (g: Goal, n: number) => (g.kind !== 'hours' ? `${Math.round(n * 100) / 100}× ` : fmtDuration(Math.round(n * 60)) + ' ');
   // Pausierte Woche: bewusst leer – keine Warnungen zu offenen Zielen, keine Hinweise zu Zeitfenstern
   const paused = !!weekPause(data, ws);
+  const letGo: Issue[] = [];
   if (current && !paused) {
     for (const g of plannedGoals(data)) {
-      const missing = missingOf(g);
+      const { missing, gone } = gap(g);
       if (missing > 0.01)
         issues.push({
           level: 'warn',
-          text: `„${g.title}“: ${g.kind !== 'hours' ? `${missing}× ` : fmtDuration(missing * 60) + ' '}passen diese Woche nicht mehr in den Plan.`,
+          text: `„${g.title}“: ${amount(g, missing)}passen diese Woche nicht mehr in den Plan.`,
         });
+      // „Sanft nachholen“: eine ruhige Zeile je Ziel (bei „Verfällt“ sagt das die Zeile „Verpasst“)
+      if (mode === 'gentle' && gone > 0.01) letGo.push({ level: 'info', text: `„${g.title}“: ${amount(g, gone)}diese Woche losgelassen (verpasst).` });
     }
   }
 
   if (ws >= weekStartOf(now.date) && !paused) issues.push(...placeHints(data, ws, now));
+  issues.push(...letGo);
 
   // Verpasste Blöcke: eine Zeile je Ziel/Aufgabe (statt je Block), mit dem tatsächlichen Ergebnis des Neuplanens
   const missed = new Map<string, Block[]>();
@@ -985,8 +1095,10 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
       const g = src as Goal | undefined;
       // Tägliche Routine: nur am selben Tag nachholbar (vergangene Tage nicht)
       const lost = g?.kind === 'daily' && bs.some(b => !wb.some(x => x.date === b.date && isOf(x, 'goal', g.id) && counts(x)));
-      result = !g ? '' : lost ? ' – tägliche Routine, vergangene Tage werden nicht nachgeholt.'
-        : missingOf(g) > 0.01 ? ' – nicht mehr alles passt in diese Woche.' : ' – neu eingeplant.';
+      result = !g ? '' : mode === 'drop' ? ' – verfällt, wird nicht nachgeholt.'
+        : lost ? (mode === 'gentle' ? ' – tägliche Routine, verpasste Tage werden nicht nachgeholt.' : ' – tägliche Routine, vergangene Tage werden nicht nachgeholt.')
+          : missingOf(g) > 0.01 ? ' – nicht mehr alles passt in diese Woche.'
+            : mode === 'gentle' && gap(g).gone > 0.01 ? ' – nachgeholt, soweit Platz ist; der Rest ist losgelassen.' : ' – neu eingeplant.';
     } else {
       // alte Aufgaben-Blöcke (bis v3): Aufgaben stehen jetzt in der Fokus-Liste
       const t = src as Task | undefined;
@@ -1001,7 +1113,8 @@ export function analyze(data: Data, ws: string, now: Now): Issue[] {
 /**
  * Wie viel von einem Ziel in Woche ws (noch) fehlt: Ziel − erledigt − geplant (Stunden bzw. Anzahl).
  * Tägliche Routinen: nur Tage ab heute zählen (verpasste vergangene Tage lassen sich nicht nachholen und stehen
- * schon unter „Verpasst“); heute nur, solange das Planungsfenster (dayEnd) nicht vorbei ist.
+ * schon unter „Verpasst“); heute nur, solange das Planungsfenster (dayEnd) nicht vorbei ist (und nicht schon
+ * aufgegeben, siehe missedToday). Verpasstes bei „Sanft nachholen“/„Verfällt“ ist hier noch enthalten (siehe analyze).
  */
 export function goalMissing(data: Data, g: Goal, ws: string, wb: Block[], now: Now): number {
   if (g.kind === 'daily') {

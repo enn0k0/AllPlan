@@ -131,6 +131,20 @@ describe('Push: Einstellungen und Auswahl', () => {
     expect(selectDue(buildCandidates(d, TZ, now, true), now, new Set(), false).due).toHaveLength(0);
   });
 
+  it('„Verpasstes: Verfällt“ (settings.missedMode drop): Mitteilung ohne „neu planen?“; andere Werte wie bisher', () => {
+    const d = data({});
+    d.blocks[1].status = 'done';
+    const now = berlin(19, 5);
+    const due = () => selectDue(buildCandidates(d, TZ, now, true), now, new Set(), false).due;
+    d.settings.missedMode = 'drop';
+    expect(due().map(c => [c.key, c.title])).toEqual([['m:b1:2026-12-11:1140', 'Sport, Laufen; draußen 18:00 verpasst']]);
+    expect(due()[0].body).toBe('Nicht als erledigt markiert – wird nicht nachgeholt, die Woche plant ohne.');
+    for (const m of ['gentle', 'catchup', 'quatsch', undefined]) {
+      d.settings.missedMode = m;
+      expect(due().map(c => c.title)).toEqual(['Block verpasst – neu planen?']);
+    }
+  });
+
   it('Briefing-Text und Wochenbilanz', () => {
     const d = data({}, { briefing: true, briefingAt: 6 * 60 + 30, weekly: true });
     d.tasks[0].deadline = '2026-12-12';
