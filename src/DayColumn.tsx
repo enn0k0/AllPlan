@@ -163,8 +163,12 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
   const sessionLabels = (start: number, end: number) => sessionsIn(data, d, start, end).map(s => {
     const run = s.end === undefined;
     const se = Math.min(end, run ? (d === now.date ? Math.max(now.min, s.start + 5) : s.start + (s.plan ?? 15)) : s.end!);
-    const top = y(Math.max(s.start, start)) - y(start);
-    const h = Math.max(12, y(se) - y(Math.max(s.start, start)) - 1);
+    // Unter der Titelzeile beginnen (sonst überdeckt die Einheit „Fokuszeit“), wenn der Block hoch genug ist
+    const TITLE = 16;
+    const tall = y(end) - y(start) >= 2 * TITLE + 8;
+    const top0 = y(Math.max(s.start, start)) - y(start);
+    const top = tall ? Math.max(top0, TITLE) : top0;
+    const h = Math.max(12, y(se) - y(Math.max(s.start, start)) - 1 - (top - top0));
     return (
       <span key={s.id} className={'focus-session' + (run ? ' run' : '') + (s.done ? ' done' : '')} style={{ top, height: h }} data-session={s.id}
         title={`${s.title} ${minToHm(s.start)}–${run ? 'jetzt' : minToHm(s.end!)}`}>
@@ -262,7 +266,7 @@ export function DayColumn({ data, date: d, ws, now, lo, hi, drag, colRef, onItem
             style={{ ...style, ['--c' as string]: itemColor(data, it) }}
             onPointerDown={movable ? e => onItemDown(e, it, d, 'move') : undefined}
             {...tap(it.key, a => onItemClick({ kind: 'block', id: b.id }, a))}>
-            <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{focus ? '◎ ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc((x => x.place?.name ?? x.location)(blockLocation(data, b)))}
+            <b>{iconsOf(it)}{b.status === 'done' && b.source.type === 'goal' ? '✓ ' : ''}{b.locked ? '📌 ' : ''}{titleOf(data, b)}</b>{!short && <span>{time}</span>}{loc((x => x.place?.name ?? x.location)(blockLocation(data, b)))}
             {focus && sessionLabels(b.start, b.end)}
             {movable && handle}
           </button>
